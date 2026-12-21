@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { ApiBlockedUser, ApiContact, ApiError } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
+import { formatLastSeen } from '../lib/presence';
 import { CallType } from '../lib/useRealtime';
 
 type ContactsFilter = 'all' | 'online' | 'registered' | 'blocked';
@@ -33,6 +34,9 @@ interface ContactsViewProps {
   contacts: ApiContact[];
   blockedUsers: ApiBlockedUser[];
   onlineUserIds: Set<string>;
+  lastSeenMap?: Record<string, string>;
+  typingUserIds?: Set<string>;
+  presenceNowMs?: number;
   loadingContacts: boolean;
   loadingBlocks: boolean;
   contactsError: string;
@@ -95,6 +99,9 @@ export function ContactsView({
   contacts,
   blockedUsers,
   onlineUserIds,
+  lastSeenMap,
+  typingUserIds,
+  presenceNowMs,
   loadingContacts,
   loadingBlocks,
   contactsError,
@@ -316,6 +323,13 @@ export function ContactsView({
     const isOnline = Boolean(
       contact.peerUserId && onlineUserIds.has(contact.peerUserId)
     );
+    const isTyping = Boolean(
+      contact.peerUserId && typingUserIds?.has(contact.peerUserId)
+    );
+    const lastSeenText =
+      !isOnline && contact.peerUserId
+        ? formatLastSeen(lastSeenMap?.[contact.peerUserId], presenceNowMs)
+        : null;
     const initials = getContactInitials(contact);
     const isNumberAsName = contact.nickname === contact.numioNumber;
     const isMenuOpen = openMenuId === contact.id;
@@ -361,7 +375,7 @@ export function ContactsView({
                 : contact.nickname}
             </p>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0 text-[12px] text-[#64748B]">
-              {!isNumberAsName && (
+              {!isNumberAsName && !isTyping && !lastSeenText && (
                 <>
                   <span className="tabular-nums" dir="ltr">
                     {formatNumioNumber(contact.numioNumber)}
@@ -371,18 +385,26 @@ export function ContactsView({
               )}
               <span
                 className={
-                  isOnline
-                    ? 'font-medium text-[#059669]'
-                    : contact.registered
-                      ? 'text-[#525D6A]'
-                      : 'text-[#94A3B8]'
+                  isTyping
+                    ? 'font-medium text-[#1D63ED]'
+                    : isOnline
+                      ? 'font-medium text-[#059669]'
+                      : lastSeenText
+                        ? 'text-[#64748B] tabular-nums'
+                        : contact.registered
+                          ? 'text-[#525D6A]'
+                          : 'text-[#94A3B8]'
                 }
               >
-                {isOnline
-                  ? 'متصل الآن'
-                  : contact.registered
-                    ? 'مسجل'
-                    : 'غير مسجل'}
+                {isTyping
+                  ? 'يكتب الآن...'
+                  : isOnline
+                    ? 'متصل الآن'
+                    : lastSeenText
+                      ? lastSeenText
+                      : contact.registered
+                        ? 'مسجل'
+                        : 'غير مسجل'}
               </span>
             </div>
           </div>

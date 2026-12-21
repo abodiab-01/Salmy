@@ -76,6 +76,9 @@ export function useRealtime({
   const wsRef = useRef<WebSocket | null>(null);
   const [connected, setConnected] = useState(false);
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => new Set());
+  const [lastSeenMap, setLastSeenMap] = useState<Record<string, string>>({});
+  const [typingUserIds, setTypingUserIds] = useState<Set<string>>(() => new Set());
+  const typingTimersRef = useRef<Map<string, number>>(new Map());
 
   const callbacksRef = useRef({
     onNewMessage,
@@ -163,12 +166,20 @@ export function useRealtime({
               new Set(data.onlinePeerIds.filter((id): id is string => typeof id === 'string'))
             );
           }
+          if (data.lastSeenByPeerId && typeof data.lastSeenByPeerId === 'object') {
+            const incoming: Record<string, string> = {};
+            for (const [k, v] of Object.entries(data.lastSeenByPeerId as Record<string, unknown>)) {
+              if (typeof v === 'string' && v) incoming[k] = v;
+            }
+            setLastSeenMap(incoming);
+          }
           return;
         }
 
         if (type === 'presence:update') {
           const uid = typeof data.userId === 'string' ? data.userId : '';
           const online = Boolean(data.online);
+          const lastSeenAt = typeof data.lastSeenAt === 'string' ? data.lastSeenAt : '';
           if (uid) {
             setOnlineUserIds((prev) => {
               const next = new Set(prev);
@@ -176,11 +187,74 @@ export function useRealtime({
               else next.delete(uid);
               return next;
             });
+            if (lastSeenAt) {
+              setLastSeenMap((prev) => ({ ...prev, [uid]: lastSeenAt }));
+            }
+            if (!online) {
+              const timer = typingTimersRef.current.get(uid);
+              if (timer !== undefined) {
+                window.clearTimeout(timer);
+                typingTimersRef.current.delete(uid);
+              }
+              setTypingUserIds((prev) => {
+                if (!prev.has(uid)) return prev;
+                const next = new Set(prev);
+                next.delete(uid);
+                return next;
+              });
+            }
+          }
+          return;
+        }
+
+        if (type === 'typing:update') {
+          const uid = typeof data.fromUserId === 'string' ? data.fromUserId : '';
+          const isTyping = Boolean(data.typing);
+          if (uid) {
+            const prevTimer = typingTimersRef.current.get(uid);
+            if (prevTimer !== undefined) {
+              window.clearTimeout(prevTimer);
+              typingTimersRef.current.delete(uid);
+            }
+            setTypingUserIds((prev) => {
+              const has = prev.has(uid);
+              if (isTyping === has) return prev;
+              const next = new Set(prev);
+              if (isTyping) next.add(uid);
+              else next.delete(uid);
+              return next;
+            });
+            if (isTyping) {
+              const expireTimer = window.setTimeout(() => {
+                typingTimersRef.current.delete(uid);
+                setTypingUserIds((prev) => {
+                  if (!prev.has(uid)) return prev;
+                  const next = new Set(prev);
+                  next.delete(uid);
+                  return next;
+                });
+              }, 6000);
+              typingTimersRef.current.set(uid, expireTimer);
+            }
           }
           return;
         }
 
         if (type === 'message:new') {
+          const senderUid = typeof data.senderUserId === 'string' ? data.senderUserId : '';
+          if (senderUid) {
+            const prevTimer = typingTimersRef.current.get(senderUid);
+            if (prevTimer !== undefined) {
+              window.clearTimeout(prevTimer);
+              typingTimersRef.current.delete(senderUid);
+            }
+            setTypingUserIds((prev) => {
+              if (!prev.has(senderUid)) return prev;
+              const next = new Set(prev);
+              next.delete(senderUid);
+              return next;
+            });
+          }
           callbacksRef.current.onNewMessage?.(data as unknown as RealtimeIncomingMessage);
           return;
         }
@@ -284,9 +358,14 @@ export function useRealtime({
         }
         wsRef.current = null;
       }
+      for (const t of typingTimersRef.current.values()) {
+        window.clearTimeout(t);
+      }
+      typingTimersRef.current.clear();
+      setTypingUserIds(new Set());
       setConnected(false);
     };
   }, [enabled, token]);
 
-  return { connected, onlineUserIds, sendEvent };
+  return { connected, onlineUserIds, lastSeenMap, typingUserIds, sendEvent };
 }

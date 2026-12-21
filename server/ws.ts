@@ -239,6 +239,81 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     return undefined;
   };
 
+  const updateLastSeen = (userId: string, isoTime: string) => {
+    if (!isDatabaseConfigured()) return;
+    void (async () => {
+      try {
+        await ensureSchema();
+        const sql = getSql();
+        await sql`
+          UPDATE users SET last_seen_at = ${isoTime}::timestamptz WHERE id = ${userId}
+        `;
+      } catch {
+        // non-fatal presence write
+      }
+    })();
+  };
+
+  const getPeerLastSeenMap = async (peerIds: string[]): Promise<Record<string, string>> => {
+    if (!isDatabaseConfigured() || peerIds.length === 0) return {};
+    try {
+      await ensureSchema();
+      const sql = getSql();
+      const rows = await sql`
+        SELECT id, last_seen_at
+        FROM users
+        WHERE id = ANY(${peerIds}::uuid[])
+          AND last_seen_at IS NOT NULL
+      `;
+      const result: Record<string, string> = {};
+      for (const row of rows) {
+        if (row.id && row.last_seen_at) {
+          const d = new Date(String(row.last_seen_at));
+          if (!Number.isNaN(d.getTime())) {
+            result[String(row.id)] = d.toISOString();
+          }
+        }
+      }
+      return result;
+    } catch {
+      return {};
+    }
+  };
+
+  const typingCheckCache = new Map<string, { allowed: boolean; expiresAt: number }>();
+
+  const isTypingAllowed = async (sender: AuthenticatedUser, peerUserId: string): Promise<boolean> => {
+    const cacheKey = `${sender.id}:${peerUserId}`;
+    const cached = typingCheckCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.allowed;
+    }
+    if (!isDatabaseConfigured()) return true;
+    try {
+      await ensureSchema();
+      const sql = getSql();
+      const peerRows = await sql`
+        SELECT numio_number FROM users WHERE id = ${peerUserId} LIMIT 1
+      `;
+      if (peerRows.length === 0) {
+        typingCheckCache.set(cacheKey, { allowed: false, expiresAt: Date.now() + 30_000 });
+        return false;
+      }
+      const peerNumioNumber = String(peerRows[0].numio_number ?? '');
+      const blockRows = await sql`
+        SELECT 1 FROM blocked_users
+        WHERE (blocker_user_id = ${sender.id} AND blocked_numio_number = ${peerNumioNumber})
+           OR (blocker_user_id = ${peerUserId} AND blocked_numio_number = ${sender.numioNumber})
+        LIMIT 1
+      `;
+      const allowed = blockRows.length === 0;
+      typingCheckCache.set(cacheKey, { allowed, expiresAt: Date.now() + 20_000 });
+      return allowed;
+    } catch {
+      return false;
+    }
+  };
+
   const getRelatedPeerIds = async (userId: string): Promise<string[]> => {
     if (!isDatabaseConfigured()) return [];
     try {
@@ -279,11 +354,16 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     }
     set.add(ws);
 
+    const nowIso = new Date().toISOString();
+    updateLastSeen(user.id, nowIso);
+
     const peerIds = await getRelatedPeerIds(user.id);
+    const lastSeenByPeerId = await getPeerLastSeenMap(peerIds);
     safeSend(ws, {
       type: 'auth:ok',
       userId: user.id,
       onlinePeerIds: getOnlineUsers(peerIds),
+      lastSeenByPeerId,
     });
 
     if (!wasOnline) {
@@ -292,6 +372,7 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
           type: 'presence:update',
           userId: user.id,
           online: true,
+          lastSeenAt: nowIso,
         });
       }
     }
@@ -583,6 +664,25 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
 
       if (!ws.userId) return;
 
+      if (type === 'typing:start' || type === 'typing:stop') {
+        const sender = ws.user;
+        const peerUserId = typeof msg.peerUserId === 'string' ? msg.peerUserId.trim() : '';
+        if (!sender || !peerUserId || peerUserId === sender.id || !isUserOnline(peerUserId)) {
+          return;
+        }
+        const isTyping = type === 'typing:start';
+        void isTypingAllowed(sender, peerUserId).then((allowed) => {
+          if (!allowed) return;
+          sendToUser(peerUserId, {
+            type: 'typing:update',
+            fromUserId: sender.id,
+            fromNumioNumber: sender.numioNumber,
+            typing: isTyping,
+          });
+        });
+        return;
+      }
+
       if (type === 'call:invite') {
         void handleCallInvite(ws, msg);
         return;
@@ -614,6 +714,8 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         set.delete(ws);
         if (set.size === 0) {
           userSockets.delete(userId);
+          const lastSeenAt = new Date().toISOString();
+          updateLastSeen(userId, lastSeenAt);
           // End any active calls if the user fully disconnected
           for (const [callId, call] of activeCalls.entries()) {
             if (call.callerId === userId || call.calleeId === userId) {
@@ -625,9 +727,15 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
           void getRelatedPeerIds(userId).then((peerIds) => {
             for (const peerId of peerIds) {
               sendToUser(peerId, {
+                type: 'typing:update',
+                fromUserId: userId,
+                typing: false,
+              });
+              sendToUser(peerId, {
                 type: 'presence:update',
                 userId,
                 online: false,
+                lastSeenAt,
               });
             }
           });
@@ -665,6 +773,12 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     getOnlineUsers,
     sendToUser,
     notifyNewMessage: ({ userId, threadId, message, senderUserId, senderNumioNumber }) => {
+      sendToUser(userId, {
+        type: 'typing:update',
+        fromUserId: senderUserId,
+        fromNumioNumber: senderNumioNumber,
+        typing: false,
+      });
       sendToUser(userId, {
         type: 'message:new',
         threadId,

@@ -70,6 +70,7 @@ import {
   RealtimeReadReceipt,
   useRealtime,
 } from '../lib/useRealtime';
+import { AccountView } from './AccountView';
 import { ContactsView } from './ContactsView';
 import { ActiveCallSession, CallOverlay } from './CallOverlay';
 import { ChatComposer, type OutgoingAttachmentPayload } from './ChatComposer';
@@ -84,8 +85,7 @@ import { ThreadContextMenu } from './ThreadContextMenu';
 import { NumioLogo } from './NumioLogo';
 import { QrCodeModal } from './QrCodeModal';
 import { QrScannerModal } from './QrScannerModal';
-import { SecuritySection } from './SecuritySection';
-import { SoundSettingsSection } from './SoundSettingsSection';
+import { formatLastSeen } from '../lib/presence';
 
 type AppTab = 'chats' | 'contacts' | 'account';
 type ChatFilter = 'all' | 'unread';
@@ -324,8 +324,11 @@ export function NumioAppShell({
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
 
-  // Account state
-  const [copiedAccountNum, setCopiedAccountNum] = useState(false);
+  // Presence clock tick (refreshes relative "آخر ظهور" display every 60s)
+  const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
+  const typingStopTimerRef = useRef<number | null>(null);
+  const typingSentForPeerRef = useRef<string | null>(null);
+  const lastTypingSentAtRef = useRef<number>(0);
 
   // Blocks state
   const [blockedUsers, setBlockedUsers] = useState<ApiBlockedUser[]>([]);
@@ -1290,7 +1293,7 @@ export function NumioAppShell({
     [buildPeerConnection, cleanupMediaAndRtc, flushPendingCandidates, scheduleCallClose]
   );
 
-  const { onlineUserIds, sendEvent } = useRealtime({
+  const { connected, onlineUserIds, lastSeenMap, typingUserIds, sendEvent } = useRealtime({
     token,
     enabled: Boolean(user?.id),
     onNewMessage: handleRealtimeMessage,
@@ -1306,6 +1309,28 @@ export function NumioAppShell({
   });
 
   sendRealtimeEventRef.current = sendEvent;
+
+  useEffect(() => {
+    const id = window.setInterval(() => setPresenceNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const stopTypingForPeer = useCallback(() => {
+    if (typingStopTimerRef.current !== null) {
+      window.clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = null;
+    }
+    const peerId = typingSentForPeerRef.current;
+    if (peerId) {
+      typingSentForPeerRef.current = null;
+      lastTypingSentAtRef.current = 0;
+      sendRealtimeEventRef.current({ type: 'typing:stop', peerUserId: peerId });
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => stopTypingForPeer();
+  }, [activeThreadId, stopTypingForPeer]);
 
   // Start an outgoing voice or video call (acquires camera/mic immediately inside click gesture)
   const startCall = useCallback(
@@ -1716,11 +1741,44 @@ export function NumioAppShell({
     });
   };
 
+  const handleDraftChange = useCallback(
+    (nextValue: string) => {
+      setDraft(nextValue);
+      const peerId = activeThread?.peerUserId;
+      const isBlocked = Boolean(
+        activeThread?.peerNumioNumber &&
+          blockedUsers.some((b) => b.numioNumber === activeThread.peerNumioNumber)
+      );
+      if (!peerId || isBlocked || peerId === user.id) {
+        stopTypingForPeer();
+        return;
+      }
+      if (!nextValue.trim()) {
+        stopTypingForPeer();
+        return;
+      }
+      const now = Date.now();
+      if (typingSentForPeerRef.current !== peerId || now - lastTypingSentAtRef.current > 2000) {
+        typingSentForPeerRef.current = peerId;
+        lastTypingSentAtRef.current = now;
+        sendRealtimeEventRef.current({ type: 'typing:start', peerUserId: peerId });
+      }
+      if (typingStopTimerRef.current !== null) {
+        window.clearTimeout(typingStopTimerRef.current);
+      }
+      typingStopTimerRef.current = window.setTimeout(() => {
+        stopTypingForPeer();
+      }, 2800);
+    },
+    [activeThread?.peerUserId, activeThread?.peerNumioNumber, blockedUsers, user.id, stopTypingForPeer]
+  );
+
   const handleSendMessage = async () => {
     const text = draft.trim();
     if (!text || !activeThread || sending) return;
 
     const targetId = activeThread.id;
+    stopTypingForPeer();
     setSending(true);
     setSendError('');
     setUnreadDividerMsgId(null);
@@ -2189,6 +2247,13 @@ export function NumioAppShell({
   const activePeerOnline = Boolean(
     activeThread?.peerUserId && onlineUserIds.has(activeThread.peerUserId)
   );
+  const activePeerTyping = Boolean(
+    activeThread?.peerUserId && typingUserIds.has(activeThread.peerUserId)
+  );
+  const activePeerLastSeenText =
+    !activePeerOnline && activeThread?.peerUserId
+      ? formatLastSeen(lastSeenMap[activeThread.peerUserId], presenceNowMs)
+      : null;
   const blockedNumbersSet = useMemo(
     () => new Set(blockedUsers.map((b) => b.numioNumber)),
     [blockedUsers]
@@ -2424,6 +2489,9 @@ export function NumioAppShell({
                     const isOnline = Boolean(
                       thread.peerUserId && onlineUserIds.has(thread.peerUserId)
                     );
+                    const isTyping = Boolean(
+                      thread.peerUserId && typingUserIds.has(thread.peerUserId)
+                    );
                     const isPinnedTop = pinnedSet.has(thread.id);
                     const isMutedThread = mutedSet.has(thread.id);
                     return (
@@ -2507,29 +2575,39 @@ export function NumioAppShell({
                           <div className="mt-0.5 flex items-center justify-between gap-2">
                             <p
                               className={`flex min-w-0 items-center gap-1 truncate text-[12px] ${
-                                unread > 0 ? 'font-medium text-[#1E293B]' : 'text-[#64748B]'
+                                isTyping
+                                  ? 'font-medium text-[#1D63ED]'
+                                  : unread > 0
+                                    ? 'font-medium text-[#1E293B]'
+                                    : 'text-[#64748B]'
                               }`}
                             >
-                              {lastMsg?.sender === 'me' &&
-                                (lastMsg.read ? (
-                                  <CheckCheck
-                                    className="h-3.5 w-3.5 shrink-0 text-[#1D63ED]"
-                                    aria-label="مقروءة"
-                                  />
-                                ) : (
-                                  <Check
-                                    className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]"
-                                    aria-label="تم الإرسال"
-                                  />
-                                ))}
-                              <span className="truncate">
-                                {lastMsg
-                                  ? lastMsg.text ||
-                                    (lastMsg.attachment
-                                      ? getAttachmentPreviewLabel(lastMsg.attachment)
-                                      : '')
-                                  : thread.subtitle}
-                              </span>
+                              {isTyping ? (
+                                <span className="truncate">يكتب الآن...</span>
+                              ) : (
+                                <>
+                                  {lastMsg?.sender === 'me' &&
+                                    (lastMsg.read ? (
+                                      <CheckCheck
+                                        className="h-3.5 w-3.5 shrink-0 text-[#1D63ED]"
+                                        aria-label="مقروءة"
+                                      />
+                                    ) : (
+                                      <Check
+                                        className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]"
+                                        aria-label="تم الإرسال"
+                                      />
+                                    ))}
+                                  <span className="truncate">
+                                    {lastMsg
+                                      ? lastMsg.text ||
+                                        (lastMsg.attachment
+                                          ? getAttachmentPreviewLabel(lastMsg.attachment)
+                                          : '')
+                                      : thread.subtitle}
+                                  </span>
+                                </>
+                              )}
                             </p>
 
                             {unread > 0 && (
@@ -2592,6 +2670,32 @@ export function NumioAppShell({
                         >
                           {activeThread.name}
                         </p>
+                        {!activePeerBlocked && (activePeerTyping || activePeerOnline || activePeerLastSeenText) && (
+                          <p
+                            className={`mt-0.5 flex items-center gap-1 truncate text-[11px] leading-tight ${
+                              activePeerTyping
+                                ? 'font-medium text-[#1D63ED]'
+                                : activePeerOnline
+                                  ? 'font-medium text-[#059669]'
+                                  : 'text-[#64748B] tabular-nums'
+                            }`}
+                          >
+                            {activePeerTyping ? (
+                              <>
+                                <span>يكتب الآن</span>
+                                <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                                  <span className="h-1 w-1 animate-bounce rounded-full bg-[#1D63ED]" />
+                                  <span className="h-1 w-1 animate-bounce rounded-full bg-[#1D63ED] [animation-delay:120ms]" />
+                                  <span className="h-1 w-1 animate-bounce rounded-full bg-[#1D63ED] [animation-delay:240ms]" />
+                                </span>
+                              </>
+                            ) : activePeerOnline ? (
+                              'متصل الآن'
+                            ) : (
+                              activePeerLastSeenText
+                            )}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -2914,7 +3018,7 @@ export function NumioAppShell({
                   ) : (
                     <ChatComposer
                       draft={draft}
-                      onDraftChange={setDraft}
+                      onDraftChange={handleDraftChange}
                       sending={sending}
                       onSendText={handleSendMessage}
                       onSendAttachment={handleSendAttachment}
@@ -3103,6 +3207,9 @@ export function NumioAppShell({
             contacts={contacts}
             blockedUsers={blockedUsers}
             onlineUserIds={onlineUserIds}
+            lastSeenMap={lastSeenMap}
+            typingUserIds={typingUserIds}
+            presenceNowMs={presenceNowMs}
             loadingContacts={loadingContacts}
             loadingBlocks={loadingBlocks}
             contactsError={contactsError}
@@ -3119,86 +3226,25 @@ export function NumioAppShell({
           />
         )}
 
-        {/* ACCOUNT TAB — Compact 2-Column Open Canvas */}
+        {/* ACCOUNT TAB — Modernized Profile, Protection Checklist & Settings */}
         {activeTab === 'account' && (
-          <div className="h-full w-full overflow-y-auto bg-white">
-            <div className="grid min-h-full w-full grid-cols-1 lg:grid-cols-[340px_1fr] xl:grid-cols-[370px_1fr]">
-              {/* Identity, QR, Admin (ONLY for ADMIN_NUMBER user), Logout */}
-              <div className="flex flex-col border-b border-[#E5E9F0] px-4 py-5 sm:px-6 lg:border-b-0 lg:border-l lg:px-7 lg:py-7">
-                <div className="flex items-center justify-between gap-2.5">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <Avatar initials="N" alt={user.numioNumber} sizeClass="h-11 w-11" />
-                    <div className="min-w-0">
-                      <p className="text-[11px] text-[#64748B]">رقمك الشخصي</p>
-                      <h2
-                        className="mt-0.5 truncate text-[18px] font-bold tracking-[0.03em] text-[#0D1117] tabular-nums"
-                        dir="ltr"
-                      >
-                        {user.numioNumber}
-                      </h2>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void copyText(user.numioNumber, setCopiedAccountNum)}
-                    className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE2EA] bg-white px-2.5 text-[12px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
-                  >
-                    {copiedAccountNum ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-[#1D63ED]" aria-hidden="true" />
-                        <span>نُسخ</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>نسخ</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <div className="mt-5 space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => setQrModalOpen(true)}
-                    className="inline-flex h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-[#F3F5F8] px-3.5 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#EFF4FF] hover:text-[#1D63ED]"
-                  >
-                    <QrCode className="h-4 w-4" aria-hidden="true" />
-                    <span>رمز QR Code</span>
-                  </button>
-
-                  {/* Admin Dashboard button — visible ONLY for ADMIN_NUMBER account */}
-                  {user.isAdmin && onOpenAdmin && (
-                    <button
-                      type="button"
-                      onClick={onOpenAdmin}
-                      className="inline-flex h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-[#1D63ED] px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9]"
-                    >
-                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                      <span>لوحة التحكم</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={onLogout}
-                    className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-[#F0D4D1] bg-white px-4 text-[13px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF6F5]"
-                  >
-                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>تسجيل الخروج</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Security & Sound Settings */}
-              <div className="px-4 py-5 sm:px-6 lg:px-10 lg:py-7">
-                <div className="max-w-[680px]">
-                  <SecuritySection token={token} user={user} onUserUpdated={onUserUpdated} />
-                  <SoundSettingsSection />
-                </div>
-              </div>
-            </div>
-          </div>
+          <AccountView
+            token={token}
+            user={user}
+            connected={connected}
+            threadsCount={threads.length}
+            contactsCount={contacts.length}
+            blockedCount={blockedUsers.length}
+            onUserUpdated={onUserUpdated}
+            onOpenQrModal={() => setQrModalOpen(true)}
+            onOpenTab={(tab) => {
+              setActiveTab(tab);
+              if (tab === 'chats') setMobileThreadOpen(false);
+            }}
+            onOpenAdmin={onOpenAdmin}
+            onLogout={onLogout}
+            onNotify={showActionToast}
+          />
         )}
       </main>
 

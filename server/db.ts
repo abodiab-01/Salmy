@@ -326,6 +326,7 @@ export async function ensureSchema(): Promise<void> {
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE`;
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_reason TEXT`;
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at TIMESTAMPTZ`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ`;
     await sql`ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL`;
     await sql`ALTER TABLE users ALTER COLUMN contact_method DROP NOT NULL`;
     await sql`ALTER TABLE users ALTER COLUMN contact_value DROP NOT NULL`;
