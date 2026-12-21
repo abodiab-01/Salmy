@@ -213,6 +213,45 @@ export function decryptSessionMetadata(
   }
 }
 
+export function encryptScopedSecret(aadContext: string, plaintext: string): string {
+  const { encKey } = getKeyRing();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', encKey, iv);
+  cipher.setAAD(Buffer.from(aadContext, 'utf8'));
+  const ciphertext = Buffer.concat([
+    cipher.update(Buffer.from(plaintext, 'utf8')),
+    cipher.final(),
+  ]);
+  const authTag = cipher.getAuthTag();
+  return `v${KEY_VERSION}.${iv.toString('base64url')}.${authTag.toString('base64url')}.${ciphertext.toString('base64url')}`;
+}
+
+export function decryptScopedSecret(
+  aadContext: string,
+  envelope: string | null | undefined
+): string | null {
+  if (!envelope) return null;
+  const parts = envelope.split('.');
+  if (parts.length !== 4 || !parts[0].startsWith('v')) return null;
+
+  try {
+    const { encKey } = getKeyRing();
+    const iv = Buffer.from(parts[1], 'base64url');
+    const authTag = Buffer.from(parts[2], 'base64url');
+    const ciphertext = Buffer.from(parts[3], 'base64url');
+    if (iv.length !== 12 || authTag.length !== 16 || ciphertext.length === 0) {
+      return null;
+    }
+
+    const decipher = crypto.createDecipheriv('aes-256-gcm', encKey, iv);
+    decipher.setAAD(Buffer.from(aadContext, 'utf8'));
+    decipher.setAuthTag(authTag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
 function parseCookieHeader(header: string | undefined): Record<string, string> {
   const result: Record<string, string> = {};
   if (!header) return result;

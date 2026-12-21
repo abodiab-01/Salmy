@@ -4,8 +4,6 @@ import {
   Check,
   CheckCheck,
   Copy,
-  Eye,
-  EyeOff,
   Info,
   Lock,
   LogOut,
@@ -41,6 +39,7 @@ import { toEnglishDigits } from '../lib/digits';
 import { NumioLogo } from './NumioLogo';
 import { QrCodeModal } from './QrCodeModal';
 import { QrScannerModal } from './QrScannerModal';
+import { SecuritySection } from './SecuritySection';
 
 type AppTab = 'chats' | 'contacts' | 'account';
 
@@ -130,18 +129,14 @@ export function NumioAppShell({
 
   // Account state
   const [displayName, setDisplayName] = useState(user.displayName);
-  const [email, setEmail] = useState(user.email ?? '');
-  const [newPassword, setNewPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [copiedAccountNum, setCopiedAccountNum] = useState(false);
-  const [savingAccount, setSavingAccount] = useState(false);
-  const [accountError, setAccountError] = useState('');
-  const [accountSaved, setAccountSaved] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [profileSaved, setProfileSaved] = useState('');
 
   useEffect(() => {
     setDisplayName(user.displayName);
-    setEmail(user.email ?? '');
-  }, [user.displayName, user.email]);
+  }, [user.displayName]);
 
   const loadThreads = useCallback(
     async (preferredThreadId?: string) => {
@@ -348,55 +343,31 @@ export function NumioAppShell({
     }
   };
 
-  const handleSaveAccount = async (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (savingAccount) return;
+    if (savingProfile) return;
 
-    const payload: { displayName?: string; email?: string; password?: string } = {};
     const trimmedName = displayName.trim();
-    const trimmedEmail = email.trim();
-
-    if (trimmedName && trimmedName !== user.displayName) {
-      if (trimmedName.length < 2) {
-        setAccountError('الاسم يجب أن يتكون من حرفين على الأقل.');
-        return;
-      }
-      payload.displayName = trimmedName;
+    if (trimmedName.length < 2) {
+      setProfileError('الاسم يجب أن يتكون من حرفين على الأقل.');
+      return;
     }
-
-    if (trimmedEmail && trimmedEmail.toLowerCase() !== (user.email ?? '').toLowerCase()) {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-        setAccountError('يرجى إدخال بريد إلكتروني صحيح.');
-        return;
-      }
-      payload.email = trimmedEmail;
-    }
-
-    if (newPassword) {
-      if (newPassword.length < 6) {
-        setAccountError('كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.');
-        return;
-      }
-      payload.password = newPassword;
-    }
-
-    if (!payload.displayName && !payload.email && !payload.password) {
-      setAccountError('لم تقم بإدخال أي تغيير لحفظه.');
+    if (trimmedName === user.displayName) {
+      setProfileError('لم تقم بتغيير الاسم الظاهر.');
       return;
     }
 
-    setAccountError('');
-    setAccountSaved('');
-    setSavingAccount(true);
+    setProfileError('');
+    setProfileSaved('');
+    setSavingProfile(true);
     try {
-      const updated = await updateAccountSettings(token, payload);
+      const updated = await updateAccountSettings(token, { displayName: trimmedName });
       onUserUpdated(updated);
-      setNewPassword('');
-      setAccountSaved('تم حفظ تحديثات حسابك بنجاح.');
+      setProfileSaved('تم حفظ الاسم الظاهر بنجاح.');
     } catch (err) {
-      setAccountError(err instanceof ApiError ? err.message : 'تعذر حفظ التغييرات.');
+      setProfileError(err instanceof ApiError ? err.message : 'تعذر حفظ الاسم الظاهر.');
     } finally {
-      setSavingAccount(false);
+      setSavingProfile(false);
     }
   };
 
@@ -1035,11 +1006,24 @@ export function NumioAppShell({
                 <div className="mt-6 divide-y divide-[#EEF1F5] border-t border-[#EEF1F5] text-[13px]">
                   <div className="flex items-center justify-between py-3.5">
                     <span className="flex items-center gap-2 text-[#687382]">
-                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                      <Lock className="h-4 w-4" aria-hidden="true" />
                       <span>كلمة المرور</span>
                     </span>
                     <span className="font-medium text-[#0D1117]">
                       {user.hasPassword ? 'مفعّلة' : 'غير معيّنة'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-3.5">
+                    <span className="flex items-center gap-2 text-[#687382]">
+                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                      <span>المصادقة الثنائية</span>
+                    </span>
+                    <span
+                      className={`font-medium ${
+                        user.totpEnabled ? 'text-[#1D63ED]' : 'text-[#0D1117]'
+                      }`}
+                    >
+                      {user.totpEnabled ? 'مفعّلة' : 'غير مفعّلة'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between py-3.5">
@@ -1075,18 +1059,21 @@ export function NumioAppShell({
                 </button>
               </div>
 
-              {/* Wide Open Edit Form Column */}
+              {/* Wide Open Account & Security Column */}
               <div className="px-5 py-7 sm:px-8 lg:px-12 lg:py-9">
                 <div className="max-w-[760px]">
-                  <div>
-                    <h2 className="text-[20px] font-semibold text-[#0D1117]">إعدادات الحساب</h2>
-                    <p className="mt-1.5 text-[14px] text-[#525D6A]">
-                      حدّث اسمك الظاهر، أو عيّن كلمة مرور لحسابك، أو اربط بريداً إلكترونياً للاسترداد.
-                    </p>
-                  </div>
+                  {/* Profile Section */}
+                  <section aria-labelledby="profile-heading">
+                    <div>
+                      <h2 id="profile-heading" className="text-[20px] font-semibold text-[#0D1117]">
+                        الملف الشخصي
+                      </h2>
+                      <p className="mt-1.5 text-[14px] text-[#525D6A]">
+                        حدّث الاسم الظاهر لجهات إتصالك داخل Numio.
+                      </p>
+                    </div>
 
-                  <form onSubmit={handleSaveAccount} className="mt-7 space-y-6" noValidate>
-                    <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                    <form onSubmit={handleSaveProfile} className="mt-6 max-w-md space-y-4" noValidate>
                       <div>
                         <label
                           htmlFor="profile-name"
@@ -1098,91 +1085,41 @@ export function NumioAppShell({
                           id="profile-name"
                           type="text"
                           value={displayName}
-                          onChange={(e) => setDisplayName(e.target.value)}
+                          onChange={(e) => {
+                            setDisplayName(e.target.value);
+                            setProfileError('');
+                            setProfileSaved('');
+                          }}
                           maxLength={50}
                           className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[14px] text-[#0D1117] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                         />
                       </div>
 
-                      <div>
-                        <label
-                          htmlFor="profile-email"
-                          className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                        >
-                          البريد الإلكتروني (اختياري للاسترداد)
-                        </label>
-                        <input
-                          id="profile-email"
-                          type="email"
-                          dir="ltr"
-                          value={email}
-                          onChange={(e) => setEmail(e.target.value)}
-                          placeholder="name@example.com"
-                          maxLength={120}
-                          className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="max-w-md">
-                      <label
-                        htmlFor="profile-password"
-                        className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                      >
-                        {user.hasPassword ? 'تغيير كلمة المرور' : 'تعيين كلمة مرور'}
-                      </label>
-                      <div className="relative" dir="ltr">
-                        <input
-                          id="profile-password"
-                          type={showPassword ? 'text' : 'password'}
-                          value={newPassword}
-                          onChange={(e) => setNewPassword(e.target.value)}
-                          placeholder="6 أحرف على الأقل"
-                          autoComplete="new-password"
-                          maxLength={128}
-                          className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((prev) => !prev)}
-                          aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                          className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[#687382] hover:text-[#0D1117]"
-                        >
-                          {showPassword ? (
-                            <EyeOff className="h-4 w-4" aria-hidden="true" />
-                          ) : (
-                            <Eye className="h-4 w-4" aria-hidden="true" />
-                          )}
-                        </button>
-                      </div>
-                      {!user.hasPassword && (
-                        <p className="mt-1.5 text-[12px] text-[#687382]">
-                          تم تخطي كلمة المرور عند التسجيل — يفضّل تعيينها الآن للتمكن من الدخول لاحقاً.
+                      {profileError && (
+                        <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
+                          {profileError}
                         </p>
                       )}
-                    </div>
+                      {profileSaved && (
+                        <p className="text-[13px] font-medium text-[#1D63ED]" role="status">
+                          {profileSaved}
+                        </p>
+                      )}
 
-                    {accountError && (
-                      <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
-                        {accountError}
-                      </p>
-                    )}
-                    {accountSaved && (
-                      <p className="text-[13px] font-medium text-[#1D63ED]" role="status">
-                        {accountSaved}
-                      </p>
-                    )}
+                      <div>
+                        <button
+                          type="submit"
+                          disabled={savingProfile}
+                          className="h-10 min-w-[140px] rounded-xl bg-[#1D63ED] px-5 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+                        >
+                          {savingProfile ? 'جاري الحفظ...' : 'حفظ الاسم'}
+                        </button>
+                      </div>
+                    </form>
+                  </section>
 
-                    <div className="border-t border-[#EEF1F5] pt-5">
-                      <button
-                        type="submit"
-                        disabled={savingAccount}
-                        className="h-11 min-w-[180px] rounded-xl bg-[#1D63ED] px-6 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
-                      >
-                        {savingAccount ? 'جاري الحفظ...' : 'حفظ التغييرات'}
-                      </button>
-                    </div>
-                  </form>
+                  {/* Security & Protection Section */}
+                  <SecuritySection token={token} user={user} onUserUpdated={onUserUpdated} />
                 </div>
               </div>
             </div>

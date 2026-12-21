@@ -198,6 +198,9 @@ export async function ensureSchema(): Promise<void> {
     // Safe idempotent migrations for databases created under the earlier schema
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS numio_number TEXT`;
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret_encrypted TEXT`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_secret_encrypted TEXT`;
     await sql`ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL`;
     await sql`ALTER TABLE users ALTER COLUMN contact_method DROP NOT NULL`;
     await sql`ALTER TABLE users ALTER COLUMN contact_value DROP NOT NULL`;

@@ -31,11 +31,23 @@ export interface ApiUser {
   displayName: string;
   email: string | null;
   hasPassword: boolean;
+  totpEnabled?: boolean;
 }
 
 export interface AuthResponse {
   token: string;
   user: ApiUser;
+}
+
+export interface LoginResponse {
+  requiresTwoFactor?: boolean;
+  token?: string;
+  user?: ApiUser;
+}
+
+export interface TwoFactorSetupResponse {
+  secret: string;
+  otpauthUri: string;
 }
 
 export interface GenerateNumberResponse {
@@ -130,8 +142,9 @@ export async function signupWithApi(payload: {
 export async function loginWithApi(payload: {
   numioNumber: string;
   password: string;
-}): Promise<AuthResponse> {
-  return requestJson<AuthResponse>('/api/auth/login', {
+  totpCode?: string;
+}): Promise<LoginResponse> {
+  return requestJson<LoginResponse>('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -170,6 +183,31 @@ export async function updateAccountSettings(
     method: 'PATCH',
     headers: { Authorization: `Bearer ${token}` },
     body: JSON.stringify(payload),
+  });
+  return data.user;
+}
+
+export async function setupTwoFactor(token: string): Promise<TwoFactorSetupResponse> {
+  return requestJson<TwoFactorSetupResponse>('/api/auth/2fa/setup', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function enableTwoFactor(token: string, code: string): Promise<ApiUser> {
+  const data = await requestJson<{ user: ApiUser }>('/api/auth/2fa/enable', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ code }),
+  });
+  return data.user;
+}
+
+export async function disableTwoFactor(token: string, code: string): Promise<ApiUser> {
+  const data = await requestJson<{ user: ApiUser }>('/api/auth/2fa/disable', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ code }),
   });
   return data.user;
 }

@@ -26,6 +26,7 @@ export interface AuthenticatedUser {
   displayName: string;
   email: string | null;
   hasPassword: boolean;
+  totpEnabled: boolean;
 }
 
 declare global {
@@ -268,7 +269,8 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
         u.numio_number,
         u.display_name,
         u.email,
-        u.password_hash
+        u.password_hash,
+        u.totp_enabled
       FROM sessions s
       INNER JOIN users u ON u.id = s.user_id
       WHERE s.id = ${verified.sessionId}
@@ -343,6 +345,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       displayName: String(row.display_name),
       email: row.email ? String(row.email) : null,
       hasPassword: Boolean(row.password_hash),
+      totpEnabled: Boolean(row.totp_enabled),
     };
     req.sessionId = sessionId;
     req.sessionTokenHash = verified.tokenHash;

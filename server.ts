@@ -27,6 +27,13 @@ import {
   verifyAdminPasscode,
 } from './server/admin.ts';
 import {
+  buildOtpAuthUri,
+  decryptTotpSecret,
+  encryptTotpSecret,
+  generateTotpSecret,
+  verifyTotpCode,
+} from './server/totp.ts';
+import {
   DatabaseConfigError,
   ensureSchema,
   generateUniqueNumioNumber,
@@ -82,6 +89,14 @@ const signupSchema = z.object({
 const loginSchema = z.object({
   numioNumber: numioNumberSchema,
   password: z.string().min(1, 'يرجى إدخال كلمة المرور.').max(128),
+  totpCode: z.string().max(16).optional(),
+});
+
+const totpCodeSchema = z.object({
+  code: z
+    .string()
+    .transform((v) => v.replace(/\D/g, ''))
+    .refine((v) => /^\d{6}$/.test(v), 'أدخل رمز المصادقة الثنائية المكون من 6 أرقام.'),
 });
 
 const lookupSchema = z.object({
@@ -362,6 +377,7 @@ async function createApp() {
           displayName,
           email: normalizedEmail,
           hasPassword: Boolean(passwordHash),
+          totpEnabled: false,
         },
       });
     } catch (err) {
@@ -389,7 +405,7 @@ async function createApp() {
       const sql = getSql();
 
       const rows = await sql`
-        SELECT id, numio_number, display_name, email, password_hash
+        SELECT id, numio_number, display_name, email, password_hash, totp_enabled, totp_secret_encrypted
         FROM users
         WHERE numio_number = ${numioNumber}
         LIMIT 1
@@ -415,6 +431,24 @@ async function createApp() {
       }
 
       const userId = String(userRow.id);
+      const totpEnabled = Boolean(userRow.totp_enabled);
+
+      if (totpEnabled) {
+        const cleanCode = (parsed.data.totpCode ?? '').replace(/\D/g, '');
+        if (!cleanCode) {
+          res.json({ requiresTwoFactor: true });
+          return;
+        }
+        const secret = decryptTotpSecret(
+          userId,
+          userRow.totp_secret_encrypted ? String(userRow.totp_secret_encrypted) : null
+        );
+        if (!secret || !verifyTotpCode(secret, cleanCode)) {
+          res.status(401).json({ error: 'رمز المصادقة الثنائية غير صحيح.' });
+          return;
+        }
+      }
+
       const token = await createSession(userId, req, res);
 
       res.json({
@@ -425,6 +459,7 @@ async function createApp() {
           displayName: String(userRow.display_name),
           email: userRow.email ? String(userRow.email) : null,
           hasPassword: true,
+          totpEnabled,
         },
       });
     } catch (err) {
@@ -650,7 +685,7 @@ async function createApp() {
       }
 
       const updatedRows = await sql`
-        SELECT id, numio_number, display_name, email, password_hash
+        SELECT id, numio_number, display_name, email, password_hash, totp_enabled
         FROM users WHERE id = ${userId} LIMIT 1
       `;
       const row = updatedRows[0];
@@ -662,10 +697,136 @@ async function createApp() {
           displayName: String(row.display_name),
           email: row.email ? String(row.email) : null,
           hasPassword: Boolean(row.password_hash),
+          totpEnabled: Boolean(row.totp_enabled),
         },
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحديث بيانات الحساب.');
+    }
+  });
+
+  // Two-Factor Authentication (TOTP) endpoints
+  app.post('/api/auth/2fa/setup', requireAuth, async (req: Request, res: Response) => {
+    try {
+      const sql = getSql();
+      const userId = req.user!.id;
+      const secret = generateTotpSecret();
+      const encryptedPending = encryptTotpSecret(userId, secret);
+
+      await sql`
+        UPDATE users
+        SET totp_pending_secret_encrypted = ${encryptedPending}
+        WHERE id = ${userId}
+      `;
+
+      res.json({
+        secret,
+        otpauthUri: buildOtpAuthUri(req.user!.numioNumber, secret),
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تجهيز المصادقة الثنائية حالياً.');
+    }
+  });
+
+  app.post('/api/auth/2fa/enable', requireAuth, async (req: Request, res: Response) => {
+    const parsed = totpCodeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'رمز غير صالح.' });
+      return;
+    }
+
+    try {
+      const sql = getSql();
+      const userId = req.user!.id;
+      const rows = await sql`
+        SELECT id, numio_number, display_name, email, password_hash, totp_pending_secret_encrypted
+        FROM users
+        WHERE id = ${userId}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      if (!row?.totp_pending_secret_encrypted) {
+        res.status(400).json({ error: 'ابدأ إعداد المصادقة الثنائية أولاً.' });
+        return;
+      }
+
+      const secret = decryptTotpSecret(userId, String(row.totp_pending_secret_encrypted));
+      if (!secret || !verifyTotpCode(secret, parsed.data.code)) {
+        res.status(400).json({ error: 'الرمز المدخل غير صحيح. تأكد من تطبيق المصادقة.' });
+        return;
+      }
+
+      const activeEncrypted = encryptTotpSecret(userId, secret);
+      await sql`
+        UPDATE users
+        SET totp_enabled = TRUE,
+            totp_secret_encrypted = ${activeEncrypted},
+            totp_pending_secret_encrypted = NULL
+        WHERE id = ${userId}
+      `;
+      await revokeOtherUserSessions(userId, req.sessionTokenHash);
+
+      res.json({
+        user: {
+          id: String(row.id),
+          numioNumber: String(row.numio_number),
+          displayName: String(row.display_name),
+          email: row.email ? String(row.email) : null,
+          hasPassword: Boolean(row.password_hash),
+          totpEnabled: true,
+        },
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تفعيل المصادقة الثنائية حالياً.');
+    }
+  });
+
+  app.post('/api/auth/2fa/disable', requireAuth, async (req: Request, res: Response) => {
+    const parsed = totpCodeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'رمز غير صالح.' });
+      return;
+    }
+
+    try {
+      const sql = getSql();
+      const userId = req.user!.id;
+      const rows = await sql`
+        SELECT id, numio_number, display_name, email, password_hash, totp_secret_encrypted
+        FROM users
+        WHERE id = ${userId}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      const secret = decryptTotpSecret(
+        userId,
+        row?.totp_secret_encrypted ? String(row.totp_secret_encrypted) : null
+      );
+      if (!secret || !verifyTotpCode(secret, parsed.data.code)) {
+        res.status(400).json({ error: 'الرمز المدخل غير صحيح.' });
+        return;
+      }
+
+      await sql`
+        UPDATE users
+        SET totp_enabled = FALSE,
+            totp_secret_encrypted = NULL,
+            totp_pending_secret_encrypted = NULL
+        WHERE id = ${userId}
+      `;
+
+      res.json({
+        user: {
+          id: String(row.id),
+          numioNumber: String(row.numio_number),
+          displayName: String(row.display_name),
+          email: row.email ? String(row.email) : null,
+          hasPassword: Boolean(row.password_hash),
+          totpEnabled: false,
+        },
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تعطيل المصادقة الثنائية حالياً.');
     }
   });
 

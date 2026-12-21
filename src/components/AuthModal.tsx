@@ -6,6 +6,7 @@ import {
   EyeOff,
   Mail,
   RefreshCw,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import {
@@ -50,6 +51,8 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
   // Login state
   const [loginNumber, setLoginNumber] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
+  const [totpCode, setTotpCode] = useState('');
 
   // Shared UI state
   const [showPassword, setShowPassword] = useState(false);
@@ -84,6 +87,8 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
     setError('');
     setSubmitting(false);
     setShowPassword(false);
+    setRequiresTwoFactor(false);
+    setTotpCode('');
     if (initialMode === 'signup' && !generatedNumber) {
       void fetchNewNumber();
     }
@@ -104,6 +109,8 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
     setMode(next);
     setError('');
     setShowPassword(false);
+    setRequiresTwoFactor(false);
+    setTotpCode('');
     if (prefillLoginNumber) {
       setLoginNumber(prefillLoginNumber);
     }
@@ -188,6 +195,12 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
       return;
     }
 
+    const cleanTotp = toEnglishDigits(totpCode).replace(/\D/g, '');
+    if (requiresTwoFactor && !/^\d{6}$/.test(cleanTotp)) {
+      setError('أدخل رمز التحقق المكون من 6 أرقام.');
+      return;
+    }
+
     setError('');
     setSubmitting(true);
 
@@ -195,9 +208,22 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
       const result = await loginWithApi({
         numioNumber: cleanNum,
         password: loginPassword,
+        totpCode: requiresTwoFactor ? cleanTotp : undefined,
       });
 
+      if (result.requiresTwoFactor) {
+        setRequiresTwoFactor(true);
+        setTotpCode('');
+        return;
+      }
+
+      if (!result.token || !result.user) {
+        throw new Error('استجابة غير مكتملة من الخادم.');
+      }
+
       setLoginPassword('');
+      setTotpCode('');
+      setRequiresTwoFactor(false);
       onSuccess({ mode: 'login', token: result.token, user: result.user });
       onClose();
     } catch (err) {
@@ -450,94 +476,174 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
               </form>
             ) : (
               <form onSubmit={handleLogin} className="mt-5 space-y-4" noValidate>
-                <div>
-                  <h2 id="numio-auth-title" className="text-[20px] font-semibold text-[#0D1117]">
-                    مرحباً بعودتك
-                  </h2>
-                  <p className="mt-1 text-[14px] text-[#525D6A]">
-                    سجّل دخولك باستخدام رقم Numio وكلمة المرور.
-                  </p>
-                </div>
+                {requiresTwoFactor ? (
+                  <>
+                    <div className="flex items-start gap-3">
+                      <ShieldCheck
+                        className="mt-0.5 h-5 w-5 shrink-0 text-[#1D63ED]"
+                        aria-hidden="true"
+                      />
+                      <div>
+                        <h2
+                          id="numio-auth-title"
+                          className="text-[20px] font-semibold text-[#0D1117]"
+                        >
+                          التحقق الثنائي
+                        </h2>
+                        <p className="mt-1 text-[14px] text-[#525D6A]">
+                          أدخل الرمز المكون من 6 أرقام من تطبيق المصادقة الخاص بك.
+                        </p>
+                      </div>
+                    </div>
 
-                <div>
-                  <label
-                    htmlFor="login-numio-number"
-                    className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                  >
-                    رقم Numio
-                  </label>
-                  <input
-                    id="login-numio-number"
-                    type="text"
-                    inputMode="numeric"
-                    dir="ltr"
-                    value={loginNumber}
-                    onChange={(e) =>
-                      setLoginNumber(
-                        toEnglishDigits(e.target.value).replace(/[^\d\s]/g, '').slice(0, 14)
-                      )
-                    }
-                    placeholder="01188265411"
-                    autoComplete="username"
-                    className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[15px] font-medium tracking-[0.04em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                  />
-                </div>
+                    <div>
+                      <label
+                        htmlFor="login-totp-code"
+                        className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
+                      >
+                        رمز التحقق
+                      </label>
+                      <input
+                        id="login-totp-code"
+                        type="text"
+                        inputMode="numeric"
+                        dir="ltr"
+                        maxLength={6}
+                        autoComplete="one-time-code"
+                        autoFocus
+                        value={totpCode}
+                        onChange={(e) => {
+                          setTotpCode(
+                            toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6)
+                          );
+                          setError('');
+                        }}
+                        placeholder="123456"
+                        className="h-12 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-center text-[20px] font-semibold tracking-[0.26em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-[0.14em] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                      />
+                    </div>
 
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <label
-                      htmlFor="login-password"
-                      className="text-[13px] font-medium text-[#0D1117]"
+                    {error && (
+                      <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
+                        {error}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
                     >
-                      كلمة المرور
-                    </label>
+                      {submitting ? 'جاري التحقق...' : 'تأكيد الدخول'}
+                    </button>
+
                     <button
                       type="button"
-                      onClick={() => switchMode('forgot')}
-                      className="whitespace-nowrap text-[12px] font-medium text-[#1D63ED] hover:underline"
+                      onClick={() => {
+                        setRequiresTwoFactor(false);
+                        setTotpCode('');
+                        setError('');
+                      }}
+                      className="h-10 w-full rounded-xl text-[13px] font-medium text-[#525D6A] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117]"
                     >
-                      نسيت كلمة المرور؟
+                      العودة لتعديل الرقم أو كلمة المرور
                     </button>
-                  </div>
-                  <div className="relative" dir="ltr">
-                    <input
-                      id="login-password"
-                      type={showPassword ? 'text' : 'password'}
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="••••••••"
-                      autoComplete="current-password"
-                      maxLength={128}
-                      className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                      className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[#687382] hover:text-[#0D1117]"
-                    >
-                      {showPassword ? (
-                        <EyeOff className="h-4 w-4" aria-hidden="true" />
-                      ) : (
-                        <Eye className="h-4 w-4" aria-hidden="true" />
-                      )}
-                    </button>
-                  </div>
-                </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <h2
+                        id="numio-auth-title"
+                        className="text-[20px] font-semibold text-[#0D1117]"
+                      >
+                        مرحباً بعودتك
+                      </h2>
+                      <p className="mt-1 text-[14px] text-[#525D6A]">
+                        سجّل دخولك باستخدام رقم Numio وكلمة المرور.
+                      </p>
+                    </div>
 
-                {error && (
-                  <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
-                    {error}
-                  </p>
+                    <div>
+                      <label
+                        htmlFor="login-numio-number"
+                        className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
+                      >
+                        رقم Numio
+                      </label>
+                      <input
+                        id="login-numio-number"
+                        type="text"
+                        inputMode="numeric"
+                        dir="ltr"
+                        value={loginNumber}
+                        onChange={(e) =>
+                          setLoginNumber(
+                            toEnglishDigits(e.target.value).replace(/[^\d\s]/g, '').slice(0, 14)
+                          )
+                        }
+                        placeholder="01188265411"
+                        autoComplete="username"
+                        className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[15px] font-medium tracking-[0.04em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="login-password"
+                          className="text-[13px] font-medium text-[#0D1117]"
+                        >
+                          كلمة المرور
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => switchMode('forgot')}
+                          className="whitespace-nowrap text-[12px] font-medium text-[#1D63ED] hover:underline"
+                        >
+                          نسيت كلمة المرور؟
+                        </button>
+                      </div>
+                      <div className="relative" dir="ltr">
+                        <input
+                          id="login-password"
+                          type={showPassword ? 'text' : 'password'}
+                          value={loginPassword}
+                          onChange={(e) => setLoginPassword(e.target.value)}
+                          placeholder="••••••••"
+                          autoComplete="current-password"
+                          maxLength={128}
+                          className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                          className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[#687382] hover:text-[#0D1117]"
+                        >
+                          {showPassword ? (
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {error && (
+                      <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
+                        {error}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+                    >
+                      {submitting ? 'جاري الدخول...' : 'دخول'}
+                    </button>
+                  </>
                 )}
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
-                >
-                  {submitting ? 'جاري الدخول...' : 'دخول'}
-                </button>
               </form>
             )}
           </div>
