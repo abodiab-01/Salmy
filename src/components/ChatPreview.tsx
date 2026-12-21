@@ -166,23 +166,23 @@ export function ChatPreview({ authToken }: ChatPreviewProps) {
 
   return (
     <div
-      className="mx-auto flex w-full max-w-[460px] flex-col overflow-hidden rounded-[24px] border border-[#E4E8EE] bg-white shadow-[0_20px_50px_-28px_rgba(13,17,23,0.18)] lg:mx-0 lg:ms-auto lg:max-w-[560px]"
+      className="flex h-full w-full flex-col bg-[#FAFBFD]"
       aria-label="معاينة تفاعلية لمحادثات Numio"
     >
       {/* Thread Switcher Header */}
-      <div className="flex items-center justify-between gap-3 border-b border-[#EEF1F5] px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E8EE] bg-white px-5 py-4 sm:px-8">
+        <div className="flex min-w-0 items-center gap-3">
           <Avatar
             src={activeThread.avatar}
             alt={activeThread.name}
             initials={activeThread.initials}
-            sizeClass="h-9 w-9"
+            sizeClass="h-10 w-10"
           />
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-[#0D1117] leading-tight">
+            <p className="truncate text-[15px] font-semibold leading-tight text-[#0D1117]">
               {activeThread.name}
             </p>
-            <p className="mt-0.5 flex items-center gap-1 text-[12px] text-[#525D6A] leading-tight">
+            <p className="mt-0.5 flex items-center gap-1 text-[12px] leading-tight text-[#525D6A]">
               <Lock className="h-3 w-3 shrink-0 text-[#525D6A]" aria-hidden="true" />
               <span className="truncate">{activeThread.subtitle}</span>
             </p>
@@ -190,7 +190,7 @@ export function ChatPreview({ authToken }: ChatPreviewProps) {
         </div>
 
         <div
-          className="flex shrink-0 items-center gap-1 rounded-xl bg-[#F5F7FA] p-1"
+          className="flex shrink-0 items-center gap-1 bg-[#F5F7FA] p-1"
           role="tablist"
           aria-label="اختيار محادثة"
         >
@@ -203,9 +203,9 @@ export function ChatPreview({ authToken }: ChatPreviewProps) {
                 role="tab"
                 aria-selected={selected}
                 onClick={() => setActiveId(thread.id)}
-                className={`whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors duration-150 ${
+                className={`whitespace-nowrap shrink-0 px-3 py-1.5 text-[12px] font-medium transition-colors duration-150 ${
                   selected
-                    ? 'bg-white text-[#0D1117] shadow-[0_1px_2px_rgba(13,17,23,0.08)]'
+                    ? 'bg-white text-[#0D1117] border border-[#E4E8EE]'
                     : 'text-[#525D6A] hover:text-[#0D1117]'
                 }`}
               >
@@ -219,7 +219,7 @@ export function ChatPreview({ authToken }: ChatPreviewProps) {
       {/* Messages Area */}
       <div
         ref={scrollRef}
-        className="flex h-[280px] flex-col gap-2.5 overflow-y-auto bg-[#FAFBFD] px-4 py-4 sm:h-[300px]"
+        className="flex min-h-[320px] flex-1 flex-col gap-3 overflow-y-auto px-5 py-6 sm:px-8 lg:min-h-[420px]"
       >
         <p className="mx-auto mb-1 text-[12px] text-[#687382]">اليوم</p>
 
@@ -228,15 +228,15 @@ export function ChatPreview({ authToken }: ChatPreviewProps) {
           return (
             <div
               key={msg.id}
-              className={`animate-msg-enter flex max-w-[82%] flex-col ${
+              className={`animate-msg-enter flex max-w-[min(82%,520px)] flex-col ${
                 isMe ? 'self-start items-start' : 'self-end items-end'
               }`}
             >
               <div
-                className={`rounded-2xl px-3.5 py-2.5 text-[14px] leading-[1.55] ${
+                className={`rounded-2xl px-4 py-2.5 text-[14px] leading-[1.6] ${
                   isMe
                     ? 'rounded-tr-md bg-[#1D63ED] text-white'
-                    : 'rounded-tl-md bg-white text-[#0D1117] border border-[#E8ECF2]'
+                    : 'rounded-tl-md border border-[#E4E8EE] bg-white text-[#0D1117]'
                 }`}
               >
                 {msg.text}
@@ -257,7 +257,7 @@ export function ChatPreview({ authToken }: ChatPreviewProps) {
 
       {sendError && (
         <p
-          className="border-t border-[#F6D6D3] bg-[#FFF5F4] px-4 py-2 text-[12px] font-medium text-[#B42318]"
+          className="border-t border-[#F6D6D3] bg-[#FFF5F4] px-5 py-2 text-[12px] font-medium text-[#B42318] sm:px-8"
           role="alert"
         >
           {sendError}
@@ -267,22 +267,22 @@ export function ChatPreview({ authToken }: ChatPreviewProps) {
       {/* Composer */}
       <form
         onSubmit={handleSend}
-        className="flex items-center gap-2 border-t border-[#EEF1F5] bg-white px-3 py-2.5"
+        className="flex items-center gap-2.5 border-t border-[#E4E8EE] bg-white px-5 py-3.5 sm:px-8"
       >
         <input
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder={authToken ? 'اكتب رسالة لحفظها...' : 'جرّب كتابة رسالة...'}
+          placeholder={authToken ? 'اكتب رسالة لحفظها...' : 'جرّب كتابة رسالة مباشرة...'}
           aria-label="كتابة رسالة في المحادثة"
           maxLength={1000}
-          className="h-10 min-w-0 flex-1 rounded-xl bg-[#F5F7FA] px-3.5 text-[14px] text-[#0D1117] placeholder:text-[#6B7685] transition-colors focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/25"
+          className="h-11 min-w-0 flex-1 rounded-xl bg-[#F5F7FA] px-4 text-[14px] text-[#0D1117] placeholder:text-[#6B7685] transition-colors focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/25"
         />
         <button
           type="submit"
           aria-label="إرسال الرسالة"
           disabled={!draft.trim() || sending}
-          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1D63ED] text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#DCE3ED] disabled:text-[#7D8896]"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#1D63ED] text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#DCE3ED] disabled:text-[#7D8896]"
         >
           <SendHorizontal className="h-4 w-4 scale-x-[-1]" aria-hidden="true" />
         </button>

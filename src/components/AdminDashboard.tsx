@@ -524,9 +524,9 @@ export function AdminDashboard({ onBackToApp }: AdminDashboardProps) {
     );
   }
 
-  // Authenticated full-screen Admin Dashboard
+  // Authenticated full-screen Admin Dashboard (Edge-to-Edge, Zero Cards)
   return (
-    <div className="flex min-h-screen w-full flex-col bg-[#F5F7FA] text-[#0D1117]">
+    <div className="flex min-h-screen w-full flex-col bg-white text-[#0D1117]">
       <header className="sticky top-0 z-20 w-full border-b border-[#E4E8EE] bg-white">
         <div className="flex h-16 w-full items-center justify-between gap-4 px-5 sm:px-8 lg:px-12">
           <div className="flex min-w-0 items-center gap-3">
@@ -572,53 +572,53 @@ export function AdminDashboard({ onBackToApp }: AdminDashboardProps) {
         </div>
       </header>
 
-      <main className="w-full flex-1 space-y-6 px-5 py-6 sm:px-8 lg:px-12 lg:py-8">
+      <main className="w-full flex-1">
         {overviewError && (
           <div
-            className="rounded-2xl border border-[#F3D3CF] bg-[#FFF6F5] px-4 py-3 text-[14px] font-medium text-[#C0362C]"
+            className="border-b border-[#F3D3CF] bg-[#FFF6F5] px-5 py-3 text-[14px] font-medium text-[#C0362C] sm:px-8 lg:px-12"
             role="alert"
           >
             {overviewError}
           </div>
         )}
 
-        {/* 4-Column KPI Strip */}
+        {/* Full-Width 4-Column KPI Strip */}
         <section
           aria-label="ملخص التطبيق"
-          className="grid w-full grid-cols-2 divide-y divide-[#E4E8EE] overflow-hidden rounded-[22px] border border-[#E4E8EE] bg-white lg:grid-cols-4 lg:divide-x lg:divide-x-reverse lg:divide-y-0"
+          className="grid w-full grid-cols-2 divide-y divide-[#E4E8EE] border-b border-[#E4E8EE] bg-white lg:grid-cols-4 lg:divide-x lg:divide-x-reverse lg:divide-y-0"
         >
-          <div className="p-5 sm:p-6">
+          <div className="px-5 py-6 sm:px-8 lg:px-12">
             <p className="text-[13px] text-[#687382]">إجمالي المستخدمين</p>
-            <p className="mt-2 text-[28px] font-bold text-[#0D1117] tabular-nums">
+            <p className="mt-2 text-[30px] font-bold text-[#0D1117] tabular-nums">
               {overview ? overview.stats.totalUsers : '—'}
             </p>
           </div>
-          <div className="border-r border-[#E4E8EE] p-5 sm:p-6 lg:border-r-0">
+          <div className="border-r border-[#E4E8EE] px-5 py-6 sm:px-8 lg:border-r-0 lg:px-12">
             <p className="text-[13px] text-[#687382]">الخانات المسموحة</p>
-            <p className="mt-2 text-[28px] font-bold text-[#1D63ED] tabular-nums">
+            <p className="mt-2 text-[30px] font-bold text-[#1D63ED] tabular-nums">
               {overview ? overview.allowedPrefixes.length : '—'}
             </p>
           </div>
-          <div className="p-5 sm:p-6">
+          <div className="px-5 py-6 sm:px-8 lg:px-12">
             <p className="text-[13px] text-[#687382]">إجمالي الرسائل</p>
-            <p className="mt-2 text-[28px] font-bold text-[#0D1117] tabular-nums">
+            <p className="mt-2 text-[30px] font-bold text-[#0D1117] tabular-nums">
               {overview ? overview.stats.totalMessages : '—'}
             </p>
           </div>
-          <div className="border-r border-[#E4E8EE] p-5 sm:p-6 lg:border-r-0">
+          <div className="border-r border-[#E4E8EE] px-5 py-6 sm:px-8 lg:border-r-0 lg:px-12">
             <p className="text-[13px] text-[#687382]">جهات الاتصال</p>
-            <p className="mt-2 text-[28px] font-bold text-[#0D1117] tabular-nums">
+            <p className="mt-2 text-[30px] font-bold text-[#0D1117] tabular-nums">
               {overview ? overview.stats.totalContacts : '—'}
             </p>
           </div>
         </section>
 
-        {/* Primary Configuration Panel: Allowed 2-Digit Prefixes */}
+        {/* Full-Width Split: Allowed 2-Digit Prefixes & Live Examples */}
         <section
           aria-labelledby="prefixes-heading"
-          className="grid w-full grid-cols-1 gap-6 lg:grid-cols-12"
+          className="grid w-full grid-cols-1 divide-y divide-[#E4E8EE] border-b border-[#E4E8EE] lg:grid-cols-12 lg:divide-x lg:divide-x-reverse lg:divide-y-0"
         >
-          <div className="rounded-[22px] border border-[#E4E8EE] bg-white p-5 sm:p-7 lg:col-span-7">
+          <div className="px-5 py-7 sm:px-8 lg:col-span-7 lg:px-12 lg:py-9">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2
@@ -643,7 +643,7 @@ export function AdminDashboard({ onBackToApp }: AdminDashboardProps) {
               className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-end"
               noValidate
             >
-              <div className="flex-1">
+              <div className="flex-1 max-w-xs">
                 <label
                   htmlFor="new-prefix-input"
                   className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
@@ -696,11 +696,11 @@ export function AdminDashboard({ onBackToApp }: AdminDashboardProps) {
               </div>
 
               {draftPrefixes.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-[#D4DBE5] px-4 py-6 text-center text-[13px] text-[#687382]">
+                <p className="border-y border-dashed border-[#D4DBE5] px-4 py-6 text-center text-[13px] text-[#687382]">
                   {loadingOverview ? 'جاري تحميل الخانات...' : 'لا توجد خانات مضافة بعد.'}
                 </p>
               ) : (
-                <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-6">
+                <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5 md:grid-cols-7">
                   {draftPrefixes.map((prefix) => (
                     <button
                       key={prefix}
@@ -754,7 +754,7 @@ export function AdminDashboard({ onBackToApp }: AdminDashboardProps) {
           </div>
 
           {/* Live Preview of Generated Numbers */}
-          <div className="flex flex-col rounded-[22px] border border-[#E4E8EE] bg-white p-5 sm:p-7 lg:col-span-5">
+          <div className="flex flex-col bg-[#FAFBFD] px-5 py-7 sm:px-8 lg:col-span-5 lg:px-12 lg:py-9">
             <h2 className="text-[16px] font-semibold text-[#0D1117]">
               معاينة الأرقام المولّدة للمستخدمين
             </h2>
@@ -763,7 +763,7 @@ export function AdminDashboard({ onBackToApp }: AdminDashboardProps) {
               فريدة.
             </p>
 
-            <div className="mt-5 flex-1 divide-y divide-[#EEF1F5] border-t border-[#EEF1F5]">
+            <div className="mt-5 flex-1 divide-y divide-[#E4E8EE] border-t border-[#E4E8EE]">
               {previewExamples.length === 0 ? (
                 <p className="py-6 text-[13px] text-[#687382]">
                   أضف خانة واحدة على الأقل لمعاينة شكل الأرقام.
@@ -794,12 +794,9 @@ export function AdminDashboard({ onBackToApp }: AdminDashboardProps) {
           </div>
         </section>
 
-        {/* Recent Users Table */}
-        <section
-          aria-labelledby="recent-users-heading"
-          className="overflow-hidden rounded-[22px] border border-[#E4E8EE] bg-white"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEF1F5] px-5 py-4 sm:px-7">
+        {/* Full-Width Recent Users Table */}
+        <section aria-labelledby="recent-users-heading" className="w-full bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E4E8EE] px-5 py-4 sm:px-8 lg:px-12">
             <h2 id="recent-users-heading" className="text-[16px] font-semibold text-[#0D1117]">
               أحدث الحسابات المسجلة
             </h2>
@@ -812,23 +809,23 @@ export function AdminDashboard({ onBackToApp }: AdminDashboardProps) {
             <table className="w-full min-w-[640px] text-right text-[14px]">
               <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[12px] font-medium text-[#687382]">
                 <tr>
-                  <th className="px-5 py-3 sm:px-7">رقم Numio</th>
-                  <th className="px-5 py-3">الاسم</th>
-                  <th className="px-5 py-3">كلمة المرور</th>
-                  <th className="px-5 py-3">بريد الاسترداد</th>
-                  <th className="px-5 py-3 sm:px-7">تاريخ الإنشاء</th>
+                  <th className="px-5 py-3.5 sm:px-8 lg:px-12">رقم Numio</th>
+                  <th className="px-5 py-3.5">الاسم</th>
+                  <th className="px-5 py-3.5">كلمة المرور</th>
+                  <th className="px-5 py-3.5">بريد الاسترداد</th>
+                  <th className="px-5 py-3.5 sm:px-8 lg:px-12">تاريخ الإنشاء</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EEF1F5]">
                 {loadingOverview && !overview ? (
                   <tr>
-                    <td colSpan={5} className="px-5 py-10 text-center text-[#687382]">
+                    <td colSpan={5} className="px-5 py-12 text-center text-[#687382]">
                       جاري تحميل قائمة الحسابات...
                     </td>
                   </tr>
                 ) : !overview || overview.recentUsers.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-5 py-10 text-center text-[#687382]">
+                    <td colSpan={5} className="px-5 py-12 text-center text-[#687382]">
                       لا توجد حسابات مسجلة بعد.
                     </td>
                   </tr>
@@ -836,7 +833,7 @@ export function AdminDashboard({ onBackToApp }: AdminDashboardProps) {
                   overview.recentUsers.map((account) => (
                     <tr key={account.id} className="hover:bg-[#FAFBFD]">
                       <td
-                        className="px-5 py-3.5 font-semibold tracking-[0.04em] text-[#0D1117] tabular-nums sm:px-7"
+                        className="px-5 py-3.5 font-semibold tracking-[0.04em] text-[#0D1117] tabular-nums sm:px-8 lg:px-12"
                         dir="ltr"
                       >
                         <span className="text-[#1D63ED]">{account.numioNumber.slice(0, 2)}</span>
@@ -849,7 +846,7 @@ export function AdminDashboard({ onBackToApp }: AdminDashboardProps) {
                       <td className="px-5 py-3.5 text-[#525D6A]">
                         {account.hasEmail ? 'مربوط' : 'غير مربوط'}
                       </td>
-                      <td className="px-5 py-3.5 text-[#687382] tabular-nums sm:px-7">
+                      <td className="px-5 py-3.5 text-[#687382] tabular-nums sm:px-8 lg:px-12">
                         {formatDate(account.createdAt)}
                       </td>
                     </tr>

@@ -435,27 +435,17 @@ export function NumioAppShell({
             </span>
 
             {activeTab === 'chats' && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void loadThreads(activeThreadId ?? undefined)}
-                  aria-label="تحديث الدردشات"
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-[#525D6A] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117]"
-                >
-                  <RefreshCw
-                    className={`h-4 w-4 ${loadingThreads ? 'animate-spin' : ''}`}
-                    aria-hidden="true"
-                  />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('contacts')}
-                  className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#1D63ED] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9]"
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  <span className="hidden sm:inline">محادثة جديدة</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => void loadThreads(activeThreadId ?? undefined)}
+                aria-label="تحديث الدردشات"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-[#525D6A] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117]"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${loadingThreads ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
             )}
 
             {activeTab === 'contacts' && (
@@ -845,133 +835,130 @@ export function NumioAppShell({
           </div>
         )}
 
-        {/* CONTACTS TAB — Full-Screen Grid + Floating + Action Button */}
+        {/* CONTACTS TAB — Full-Screen Edge-to-Edge Cardless List + Floating + Button */}
         {activeTab === 'contacts' && (
-          <div className="relative h-full w-full overflow-y-auto px-4 py-6 pb-24 sm:px-6 lg:px-8">
-            <div className="w-full space-y-5">
-              {/* Top Search & Compact Summary Row */}
-              <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                <div className="relative flex-1 md:max-w-[460px]">
-                  <Search
-                    className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#687382]"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="text"
-                    value={contactSearch}
-                    onChange={(e) => setContactSearch(e.target.value)}
-                    placeholder="ابحث في جهات إتصالك بالاسم أو الرقم..."
-                    aria-label="ابحث في جهات إتصالك"
-                    className="h-11 w-full rounded-2xl border border-[#E4E8EE] bg-white pl-4 pr-10 text-[14px] text-[#0D1117] placeholder:text-[#6B7685] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center gap-4 text-[13px] text-[#687382] tabular-nums">
-                  <span>
-                    إجمالي الجهات:{' '}
-                    <strong className="font-semibold text-[#0D1117]">{contacts.length}</strong>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    مستخدمون مسجلون:{' '}
-                    <strong className="font-semibold text-[#1D63ED]">
-                      {registeredContactsCount}
-                    </strong>
-                  </span>
-                </div>
+          <div className="relative h-full w-full overflow-y-auto bg-white pb-24">
+            {/* Full-Width Top Search & Summary Strip */}
+            <div className="flex flex-col gap-3 border-b border-[#E4E8EE] px-4 py-4 sm:px-6 md:flex-row md:items-center md:justify-between lg:px-10">
+              <div className="relative flex-1 md:max-w-[460px]">
+                <Search
+                  className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#687382]"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={contactSearch}
+                  onChange={(e) => setContactSearch(e.target.value)}
+                  placeholder="ابحث في جهات إتصالك بالاسم أو الرقم..."
+                  aria-label="ابحث في جهات إتصالك"
+                  className="h-11 w-full rounded-xl bg-[#F5F7FA] pl-4 pr-10 text-[14px] text-[#0D1117] placeholder:text-[#6B7685] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                />
               </div>
 
-              {contactsError && (
-                <p
-                  className="rounded-xl border border-[#F3D3CF] bg-[#FFF6F5] px-4 py-2.5 text-[13px] font-medium text-[#C0362C]"
-                  role="alert"
-                >
-                  {contactsError}
+              <div className="flex flex-wrap items-center gap-4 text-[13px] text-[#687382] tabular-nums">
+                <span>
+                  إجمالي الجهات:{' '}
+                  <strong className="font-semibold text-[#0D1117]">{contacts.length}</strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  مستخدمون مسجلون:{' '}
+                  <strong className="font-semibold text-[#1D63ED]">
+                    {registeredContactsCount}
+                  </strong>
+                </span>
+              </div>
+            </div>
+
+            {contactsError && (
+              <p
+                className="border-b border-[#F3D3CF] bg-[#FFF6F5] px-4 py-3 text-[13px] font-medium text-[#C0362C] sm:px-6 lg:px-10"
+                role="alert"
+              >
+                {contactsError}
+              </p>
+            )}
+
+            {loadingContacts ? (
+              <div className="px-4 py-20 text-center text-[14px] text-[#687382]">
+                جاري تحميل جهات الاتصال...
+              </div>
+            ) : filteredContacts.length === 0 ? (
+              <div className="px-5 py-24 text-center">
+                <Users className="mx-auto h-10 w-10 text-[#9AA8BF]" aria-hidden="true" />
+                <p className="mt-3 text-[16px] font-semibold text-[#0D1117]">
+                  {contacts.length === 0 ? 'لا توجد جهات اتصال بعد' : 'لا توجد نتائج مطابقة'}
                 </p>
-              )}
-
-              {loadingContacts ? (
-                <div className="rounded-[20px] border border-[#E4E8EE] bg-white px-6 py-16 text-center text-[14px] text-[#687382]">
-                  جاري تحميل جهات الاتصال...
-                </div>
-              ) : filteredContacts.length === 0 ? (
-                <div className="rounded-[20px] border border-[#E4E8EE] bg-white px-6 py-16 text-center">
-                  <Users className="mx-auto h-10 w-10 text-[#9AA8BF]" aria-hidden="true" />
-                  <p className="mt-3 text-[16px] font-semibold text-[#0D1117]">
-                    {contacts.length === 0 ? 'لا توجد جهات اتصال بعد' : 'لا توجد نتائج مطابقة'}
-                  </p>
-                  <p className="mx-auto mt-1 max-w-[40ch] text-[14px] text-[#525D6A]">
-                    {contacts.length === 0
-                      ? 'اضغط زر + العائم لإضافة رقم Numio أو مسح رمز QR الخاص بأصدقائك.'
-                      : 'جرّب البحث باسم أو رقم آخر.'}
-                  </p>
-                  {contacts.length === 0 && (
-                    <button
-                      type="button"
-                      onClick={openAddContactModal}
-                      className="mt-5 inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9]"
-                    >
-                      <Plus className="h-4 w-4" aria-hidden="true" />
-                      <span>إضافة جهة اتصال</span>
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {filteredContacts.map((contact) => (
-                    <div
-                      key={contact.id}
-                      className="flex flex-col justify-between gap-4 rounded-[20px] border border-[#E4E8EE] bg-white p-5 transition-colors hover:border-[#D0D8E4]"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <Avatar
-                            initials={contact.nickname.slice(0, 1) || 'N'}
-                            alt={contact.nickname}
-                            sizeClass="h-11 w-11"
-                          />
-                          <div className="min-w-0">
-                            <p className="truncate text-[15px] font-semibold text-[#0D1117]">
-                              {contact.nickname}
-                            </p>
-                            <p
-                              className="mt-0.5 text-[13px] text-[#525D6A] tabular-nums"
-                              dir="ltr"
-                            >
-                              {contact.numioNumber}
-                            </p>
-                          </div>
+                <p className="mx-auto mt-1 max-w-[40ch] text-[14px] text-[#525D6A]">
+                  {contacts.length === 0
+                    ? 'اضغط زر + العائم لإضافة رقم Numio أو مسح رمز QR الخاص بأصدقائك.'
+                    : 'جرّب البحث باسم أو رقم آخر.'}
+                </p>
+                {contacts.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={openAddContactModal}
+                    className="mt-5 inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9]"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    <span>إضافة جهة اتصال</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="divide-y divide-[#EEF1F5] border-b border-[#EEF1F5]">
+                {filteredContacts.map((contact) => (
+                  <div
+                    key={contact.id}
+                    className="flex items-center justify-between gap-4 px-4 py-4 transition-colors hover:bg-[#FAFBFD] sm:px-6 lg:px-10"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                      <Avatar
+                        initials={contact.nickname.slice(0, 1) || 'N'}
+                        alt={contact.nickname}
+                        sizeClass="h-11 w-11"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                          <p className="truncate text-[15px] font-semibold text-[#0D1117]">
+                            {contact.nickname}
+                          </p>
+                          <span className="text-[12px] text-[#687382]">
+                            {contact.registered ? 'مستخدم مسجل' : 'غير مسجل بعد'}
+                          </span>
                         </div>
-
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteContact(contact.id)}
-                          aria-label={`حذف ${contact.nickname}`}
-                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#687382] transition-colors hover:bg-[#FFF5F4] hover:text-[#C0362C]"
+                        <p
+                          className="mt-0.5 text-[13px] text-[#525D6A] tabular-nums"
+                          dir="ltr"
                         >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 border-t border-[#F1F3F7] pt-3.5">
-                        <span className="text-[12px] text-[#687382]">
-                          {contact.registered ? 'مستخدم مسجل' : 'غير مسجل بعد'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleMessageContact(contact.id)}
-                          disabled={openingChatId === contact.id}
-                          className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#EEF4FF] px-3.5 text-[13px] font-medium text-[#1D63ED] transition-colors hover:bg-[#DFEAFE] disabled:opacity-60"
-                        >
-                          <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>مراسلة</span>
-                        </button>
+                          {contact.numioNumber}
+                        </p>
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleMessageContact(contact.id)}
+                        disabled={openingChatId === contact.id}
+                        className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#EEF4FF] px-3.5 text-[13px] font-medium text-[#1D63ED] transition-colors hover:bg-[#DFEAFE] disabled:opacity-60"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>مراسلة</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteContact(contact.id)}
+                        aria-label={`حذف ${contact.nickname}`}
+                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#687382] transition-colors hover:bg-[#FFF5F4] hover:text-[#C0362C]"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Floating + Action Button */}
             <button
@@ -985,221 +972,218 @@ export function NumioAppShell({
           </div>
         )}
 
-        {/* ACCOUNT TAB — Full-Screen 2-Column Smart Profile Layout */}
+        {/* ACCOUNT TAB — Full-Screen Edge-to-Edge 2-Column Open Canvas (Zero Cards) */}
         {activeTab === 'account' && (
-          <div className="h-full w-full overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
-            <div className="grid w-full grid-cols-1 gap-6 lg:grid-cols-[380px_1fr] xl:grid-cols-[420px_1fr]">
-              {/* Identity & Security Summary Card */}
-              <div className="space-y-4">
-                <div className="rounded-[24px] border border-[#E4E8EE] bg-white p-6">
-                  <div className="flex items-center gap-3.5">
-                    <Avatar
-                      initials={user.displayName.slice(0, 1) || 'N'}
-                      alt={user.displayName}
-                      sizeClass="h-14 w-14"
-                    />
-                    <div className="min-w-0">
-                      <h2 className="truncate text-[18px] font-semibold text-[#0D1117]">
-                        {user.displayName}
-                      </h2>
-                      <p className="text-[13px] text-[#687382]">عضو Numio</p>
-                    </div>
+          <div className="h-full w-full overflow-y-auto bg-white">
+            <div className="grid min-h-full w-full grid-cols-1 lg:grid-cols-[400px_1fr] xl:grid-cols-[440px_1fr]">
+              {/* Identity & QR Column */}
+              <div className="flex flex-col border-b border-[#E4E8EE] px-5 py-7 sm:px-8 lg:border-b-0 lg:border-l lg:px-10 lg:py-9">
+                <div className="flex items-center gap-3.5">
+                  <Avatar
+                    initials={user.displayName.slice(0, 1) || 'N'}
+                    alt={user.displayName}
+                    sizeClass="h-14 w-14"
+                  />
+                  <div className="min-w-0">
+                    <h2 className="truncate text-[19px] font-semibold text-[#0D1117]">
+                      {user.displayName}
+                    </h2>
+                    <p className="text-[13px] text-[#687382]">عضو Numio</p>
                   </div>
+                </div>
 
-                  <div className="mt-5 rounded-2xl border border-[#E4E8EE] bg-[#F5F7FA] p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-[12px] text-[#687382]">رقمك الشخصي</p>
-                        <p
-                          className="mt-0.5 text-[22px] font-bold tracking-[0.05em] text-[#0D1117] tabular-nums"
-                          dir="ltr"
-                        >
-                          {user.numioNumber}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void copyText(user.numioNumber, setCopiedAccountNum)}
-                        className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#F8FAFC]"
+                <div className="mt-7 border-t border-[#EEF1F5] pt-6">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[12px] text-[#687382]">رقمك الشخصي</p>
+                      <p
+                        className="mt-1 text-[24px] font-bold tracking-[0.05em] text-[#0D1117] tabular-nums"
+                        dir="ltr"
                       >
-                        {copiedAccountNum ? (
-                          <>
-                            <Check className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                            <span>تم النسخ</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-4 w-4" aria-hidden="true" />
-                            <span>نسخ</span>
-                          </>
-                        )}
-                      </button>
+                        {user.numioNumber}
+                      </p>
                     </div>
-
                     <button
                       type="button"
-                      onClick={() => setQrModalOpen(true)}
-                      className="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-4 text-[13px] font-medium text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EEF4FF] hover:text-[#1D63ED]"
+                      onClick={() => void copyText(user.numioNumber, setCopiedAccountNum)}
+                      className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
                     >
-                      <QrCode className="h-4 w-4" aria-hidden="true" />
-                      <span>رمز QR Code</span>
+                      {copiedAccountNum ? (
+                        <>
+                          <Check className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
+                          <span>تم النسخ</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-4 w-4" aria-hidden="true" />
+                          <span>نسخ</span>
+                        </>
+                      )}
                     </button>
-                  </div>
-
-                  <div className="mt-5 divide-y divide-[#EEF1F5] border-t border-[#EEF1F5] text-[13px]">
-                    <div className="flex items-center justify-between py-3">
-                      <span className="flex items-center gap-2 text-[#687382]">
-                        <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                        <span>كلمة المرور</span>
-                      </span>
-                      <span className="font-medium text-[#0D1117]">
-                        {user.hasPassword ? 'مفعّلة' : 'غير معيّنة'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between py-3">
-                      <span className="flex items-center gap-2 text-[#687382]">
-                        <Mail className="h-4 w-4" aria-hidden="true" />
-                        <span>بريد الاسترداد</span>
-                      </span>
-                      <span className="font-medium text-[#0D1117]" dir="ltr">
-                        {user.email ?? 'غير مربوط'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="mt-5 grid grid-cols-2 gap-3 rounded-2xl bg-[#F5F7FA] p-4">
-                    <div>
-                      <p className="text-[12px] text-[#687382]">الدردشات</p>
-                      <p className="mt-0.5 text-[20px] font-bold text-[#0D1117] tabular-nums">
-                        {threads.length}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[12px] text-[#687382]">جهات الاتصال</p>
-                      <p className="mt-0.5 text-[20px] font-bold text-[#0D1117] tabular-nums">
-                        {contacts.length}
-                      </p>
-                    </div>
                   </div>
 
                   <button
                     type="button"
-                    onClick={onLogout}
-                    className="mt-5 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#F0D4D1] bg-white px-5 text-[14px] font-medium text-[#C0362C] transition-colors hover:bg-[#FFF6F5]"
+                    onClick={() => setQrModalOpen(true)}
+                    className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#F5F7FA] px-4 text-[14px] font-medium text-[#0D1117] transition-colors hover:bg-[#EEF4FF] hover:text-[#1D63ED]"
                   >
-                    <LogOut className="h-4 w-4" aria-hidden="true" />
-                    <span>تسجيل الخروج</span>
+                    <QrCode className="h-4 w-4" aria-hidden="true" />
+                    <span>رمز QR Code</span>
                   </button>
                 </div>
-              </div>
 
-              {/* Wide Edit Form Panel */}
-              <div className="rounded-[24px] border border-[#E4E8EE] bg-white p-6 sm:p-8">
-                <div>
-                  <h2 className="text-[18px] font-semibold text-[#0D1117]">إعدادات الحساب</h2>
-                  <p className="mt-1 text-[14px] text-[#525D6A]">
-                    حدّث اسمك الظاهر، أو عيّن كلمة مرور لحسابك، أو اربط بريداً إلكترونياً للاسترداد.
-                  </p>
+                <div className="mt-6 divide-y divide-[#EEF1F5] border-t border-[#EEF1F5] text-[13px]">
+                  <div className="flex items-center justify-between py-3.5">
+                    <span className="flex items-center gap-2 text-[#687382]">
+                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                      <span>كلمة المرور</span>
+                    </span>
+                    <span className="font-medium text-[#0D1117]">
+                      {user.hasPassword ? 'مفعّلة' : 'غير معيّنة'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-3.5">
+                    <span className="flex items-center gap-2 text-[#687382]">
+                      <Mail className="h-4 w-4" aria-hidden="true" />
+                      <span>بريد الاسترداد</span>
+                    </span>
+                    <span className="font-medium text-[#0D1117]" dir="ltr">
+                      {user.email ?? 'غير مربوط'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-3.5">
+                    <span className="text-[#687382]">الدردشات</span>
+                    <span className="font-semibold text-[#0D1117] tabular-nums">
+                      {threads.length}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-3.5">
+                    <span className="text-[#687382]">جهات الاتصال</span>
+                    <span className="font-semibold text-[#0D1117] tabular-nums">
+                      {contacts.length}
+                    </span>
+                  </div>
                 </div>
 
-                <form onSubmit={handleSaveAccount} className="mt-6 space-y-5" noValidate>
-                  <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-                    <div>
-                      <label
-                        htmlFor="profile-name"
-                        className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                      >
-                        الاسم الظاهر
-                      </label>
-                      <input
-                        id="profile-name"
-                        type="text"
-                        value={displayName}
-                        onChange={(e) => setDisplayName(e.target.value)}
-                        maxLength={50}
-                        className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[14px] text-[#0D1117] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                      />
-                    </div>
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="mt-6 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#F0D4D1] bg-white px-5 text-[14px] font-medium text-[#C0362C] transition-colors hover:bg-[#FFF6F5]"
+                >
+                  <LogOut className="h-4 w-4" aria-hidden="true" />
+                  <span>تسجيل الخروج</span>
+                </button>
+              </div>
 
-                    <div>
-                      <label
-                        htmlFor="profile-email"
-                        className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                      >
-                        البريد الإلكتروني (اختياري للاسترداد)
-                      </label>
-                      <input
-                        id="profile-email"
-                        type="email"
-                        dir="ltr"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="name@example.com"
-                        maxLength={120}
-                        className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                      />
-                    </div>
+              {/* Wide Open Edit Form Column */}
+              <div className="px-5 py-7 sm:px-8 lg:px-12 lg:py-9">
+                <div className="max-w-[760px]">
+                  <div>
+                    <h2 className="text-[20px] font-semibold text-[#0D1117]">إعدادات الحساب</h2>
+                    <p className="mt-1.5 text-[14px] text-[#525D6A]">
+                      حدّث اسمك الظاهر، أو عيّن كلمة مرور لحسابك، أو اربط بريداً إلكترونياً للاسترداد.
+                    </p>
                   </div>
 
-                  <div className="max-w-md">
-                    <label
-                      htmlFor="profile-password"
-                      className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                    >
-                      {user.hasPassword ? 'تغيير كلمة المرور' : 'تعيين كلمة مرور'}
-                    </label>
-                    <div className="relative" dir="ltr">
-                      <input
-                        id="profile-password"
-                        type={showPassword ? 'text' : 'password'}
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        placeholder="6 أحرف على الأقل"
-                        autoComplete="new-password"
-                        maxLength={128}
-                        className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[#687382] hover:text-[#0D1117]"
-                      >
-                        {showPassword ? (
-                          <EyeOff className="h-4 w-4" aria-hidden="true" />
-                        ) : (
-                          <Eye className="h-4 w-4" aria-hidden="true" />
-                        )}
-                      </button>
+                  <form onSubmit={handleSaveAccount} className="mt-7 space-y-6" noValidate>
+                    <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="profile-name"
+                          className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
+                        >
+                          الاسم الظاهر
+                        </label>
+                        <input
+                          id="profile-name"
+                          type="text"
+                          value={displayName}
+                          onChange={(e) => setDisplayName(e.target.value)}
+                          maxLength={50}
+                          className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[14px] text-[#0D1117] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="profile-email"
+                          className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
+                        >
+                          البريد الإلكتروني (اختياري للاسترداد)
+                        </label>
+                        <input
+                          id="profile-email"
+                          type="email"
+                          dir="ltr"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="name@example.com"
+                          maxLength={120}
+                          className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                        />
+                      </div>
                     </div>
-                    {!user.hasPassword && (
-                      <p className="mt-1.5 text-[12px] text-[#687382]">
-                        تم تخطي كلمة المرور عند التسجيل — يفضّل تعيينها الآن للتمكن من الدخول لاحقاً.
+
+                    <div className="max-w-md">
+                      <label
+                        htmlFor="profile-password"
+                        className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
+                      >
+                        {user.hasPassword ? 'تغيير كلمة المرور' : 'تعيين كلمة مرور'}
+                      </label>
+                      <div className="relative" dir="ltr">
+                        <input
+                          id="profile-password"
+                          type={showPassword ? 'text' : 'password'}
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          placeholder="6 أحرف على الأقل"
+                          autoComplete="new-password"
+                          maxLength={128}
+                          className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                          className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[#687382] hover:text-[#0D1117]"
+                        >
+                          {showPassword ? (
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+                      {!user.hasPassword && (
+                        <p className="mt-1.5 text-[12px] text-[#687382]">
+                          تم تخطي كلمة المرور عند التسجيل — يفضّل تعيينها الآن للتمكن من الدخول لاحقاً.
+                        </p>
+                      )}
+                    </div>
+
+                    {accountError && (
+                      <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
+                        {accountError}
                       </p>
                     )}
-                  </div>
+                    {accountSaved && (
+                      <p className="text-[13px] font-medium text-[#1D63ED]" role="status">
+                        {accountSaved}
+                      </p>
+                    )}
 
-                  {accountError && (
-                    <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
-                      {accountError}
-                    </p>
-                  )}
-                  {accountSaved && (
-                    <p className="text-[13px] font-medium text-[#1D63ED]" role="status">
-                      {accountSaved}
-                    </p>
-                  )}
-
-                  <div className="border-t border-[#EEF1F5] pt-5">
-                    <button
-                      type="submit"
-                      disabled={savingAccount}
-                      className="h-11 min-w-[180px] rounded-xl bg-[#1D63ED] px-6 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
-                    >
-                      {savingAccount ? 'جاري الحفظ...' : 'حفظ التغييرات'}
-                    </button>
-                  </div>
-                </form>
+                    <div className="border-t border-[#EEF1F5] pt-5">
+                      <button
+                        type="submit"
+                        disabled={savingAccount}
+                        className="h-11 min-w-[180px] rounded-xl bg-[#1D63ED] px-6 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+                      >
+                        {savingAccount ? 'جاري الحفظ...' : 'حفظ التغييرات'}
+                      </button>
+                    </div>
+                  </form>
+                </div>
               </div>
             </div>
           </div>
