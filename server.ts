@@ -12,6 +12,8 @@ import {
   maskEmailAddress,
   normalizeNumioNumber,
   requireAuth,
+  revokeOtherUserSessions,
+  revokeSessionByHash,
   sendResetCodeEmail,
   timingSafeHashEquals,
   verifyPassword,
@@ -21,6 +23,7 @@ import {
   getAdminSetupStatus,
   getEnvAdminPasscode,
   requireAdmin,
+  revokeAdminSessionByHash,
   verifyAdminPasscode,
 } from './server/admin.ts';
 import {
@@ -349,7 +352,7 @@ async function createApp() {
       `;
 
       await seedStarterThreadsForUser(userId);
-      const token = await createSession(userId);
+      const token = await createSession(userId, req, res);
 
       res.status(201).json({
         token,
@@ -412,7 +415,7 @@ async function createApp() {
       }
 
       const userId = String(userRow.id);
-      const token = await createSession(userId);
+      const token = await createSession(userId, req, res);
 
       res.json({
         token,
@@ -642,6 +645,8 @@ async function createApp() {
       if (parsed.data.password) {
         const newHash = await hashPassword(parsed.data.password);
         await sql`UPDATE users SET password_hash = ${newHash} WHERE id = ${userId}`;
+        // Immediately revoke all other active sessions for this user when password changes
+        await revokeOtherUserSessions(userId, req.sessionTokenHash);
       }
 
       const updatedRows = await sql`
@@ -819,10 +824,7 @@ async function createApp() {
 
   app.post('/api/auth/logout', requireAuth, async (req: Request, res: Response) => {
     try {
-      const sql = getSql();
-      if (req.sessionTokenHash) {
-        await sql`DELETE FROM sessions WHERE token_hash = ${req.sessionTokenHash}`;
-      }
+      await revokeSessionByHash(req.sessionTokenHash, req, res);
       res.json({ ok: true });
     } catch (err) {
       handleDbError(res, err, 'تعذر إنهاء الجلسة حالياً.');
@@ -961,7 +963,7 @@ async function createApp() {
         return;
       }
 
-      const token = await createAdminSession();
+      const token = await createAdminSession(req, res);
       res.status(201).json({ token });
     } catch (err) {
       handleDbError(res, err, 'تعذر إعداد لوحة التحكم.');
@@ -986,7 +988,7 @@ async function createApp() {
         res.status(401).json({ error: 'كلمة مرور لوحة التحكم غير صحيحة.' });
         return;
       }
-      const token = await createAdminSession();
+      const token = await createAdminSession(req, res);
       res.json({ token });
     } catch (err) {
       handleDbError(res, err, 'تعذر تسجيل الدخول إلى لوحة التحكم.');
@@ -995,10 +997,7 @@ async function createApp() {
 
   app.post('/api/admin/logout', requireAdmin, async (req: Request, res: Response) => {
     try {
-      const sql = getSql();
-      if (req.adminSessionTokenHash) {
-        await sql`DELETE FROM admin_sessions WHERE token_hash = ${req.adminSessionTokenHash}`;
-      }
+      await revokeAdminSessionByHash(req.adminSessionTokenHash, req, res);
       res.json({ ok: true });
     } catch (err) {
       handleDbError(res, err, 'تعذر إنهاء جلسة الإدارة.');

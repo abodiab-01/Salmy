@@ -217,13 +217,26 @@ export async function ensureSchema(): Promise<void> {
         id UUID PRIMARY KEY,
         user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         token_hash TEXT NOT NULL UNIQUE,
+        encrypted_payload TEXT,
+        key_version INT NOT NULL DEFAULT 1,
+        last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        revoked_at TIMESTAMPTZ,
         expires_at TIMESTAMPTZ NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `;
 
+    // Safe idempotent migrations for existing Neon databases
+    await sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS encrypted_payload TEXT`;
+    await sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS key_version INT NOT NULL DEFAULT 1`;
+    await sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`;
+    await sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ`;
+
     await sql`
       CREATE INDEX IF NOT EXISTS sessions_user_id_idx ON sessions(user_id)
+    `;
+    await sql`
+      CREATE INDEX IF NOT EXISTS sessions_expires_at_idx ON sessions(expires_at)
     `;
 
     await sql`
@@ -269,9 +282,21 @@ export async function ensureSchema(): Promise<void> {
       CREATE TABLE IF NOT EXISTS admin_sessions (
         id UUID PRIMARY KEY,
         token_hash TEXT NOT NULL UNIQUE,
+        encrypted_payload TEXT,
+        key_version INT NOT NULL DEFAULT 1,
+        last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        revoked_at TIMESTAMPTZ,
         expires_at TIMESTAMPTZ NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
+    `;
+
+    await sql`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS encrypted_payload TEXT`;
+    await sql`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS key_version INT NOT NULL DEFAULT 1`;
+    await sql`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`;
+    await sql`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ`;
+    await sql`
+      CREATE INDEX IF NOT EXISTS admin_sessions_expires_at_idx ON admin_sessions(expires_at)
     `;
 
     await sql`
