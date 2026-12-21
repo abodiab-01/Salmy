@@ -9,6 +9,7 @@ import {
   PinOff,
   ShieldCheck,
   Trash2,
+  UserPlus,
 } from 'lucide-react';
 import type { ApiThread } from '../lib/api';
 
@@ -17,8 +18,10 @@ interface ThreadContextMenuProps {
   isPinned: boolean;
   isMuted: boolean;
   isBlocked: boolean;
+  isSavedContact?: boolean;
   hasUnread: boolean;
   onClose: () => void;
+  onSaveContact?: (thread: ApiThread) => void;
   onTogglePin: (thread: ApiThread) => void;
   onToggleMute: (thread: ApiThread) => void;
   onToggleRead: (thread: ApiThread) => void;
@@ -31,8 +34,10 @@ export function ThreadContextMenu({
   isPinned,
   isMuted,
   isBlocked,
+  isSavedContact = true,
   hasUnread,
   onClose,
+  onSaveContact,
   onTogglePin,
   onToggleMute,
   onToggleRead,
@@ -51,6 +56,7 @@ export function ThreadContextMenu({
   if (!thread) return null;
 
   const canBlock = Boolean(thread.peerNumioNumber);
+  const canAddContact = Boolean(thread.peerNumioNumber && !isSavedContact && onSaveContact);
 
   return (
     <div
@@ -101,6 +107,17 @@ export function ThreadContextMenu({
 
         {/* Action Sheet */}
         <div className="overflow-hidden rounded-2xl border border-[#E5E9F0] bg-white/95 shadow-[0_18px_40px_-12px_rgba(13,17,23,0.28)] backdrop-blur-md">
+          {canAddContact && (
+            <button
+              type="button"
+              onClick={() => onSaveContact?.(thread)}
+              className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#EFF4FF]"
+            >
+              <UserPlus className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>إضافة إلى جهات الاتصال</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => onTogglePin(thread)}

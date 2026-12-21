@@ -182,11 +182,16 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     return result;
   };
 
-  const sendToUser = (userId: string, event: Record<string, unknown>): boolean => {
+  const sendToUser = (
+    userId: string,
+    event: Record<string, unknown>,
+    excludeWs?: WebSocket
+  ): boolean => {
     const set = userSockets.get(userId);
     if (!set || set.size === 0) return false;
     let delivered = false;
     for (const sock of set) {
+      if (excludeWs && sock === excludeWs) continue;
       if (sock.readyState === WebSocket.OPEN) {
         safeSend(sock, event);
         delivered = true;
@@ -462,8 +467,8 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
       call.status = 'active';
       call.answeredAt = Date.now();
       sendToUser(otherId, { type: 'call:accepted', callId, fromUserId: userId });
-      // Also dismiss incoming modal on callee's other browser tabs
-      sendToUser(userId, { type: 'call:accepted_elsewhere', callId });
+      // Dismiss incoming modal ONLY on the callee's other browser tabs, never the answering socket
+      sendToUser(userId, { type: 'call:accepted_elsewhere', callId }, ws);
       return;
     }
 

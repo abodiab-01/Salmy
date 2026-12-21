@@ -6,10 +6,8 @@ import {
   Check,
   CheckCheck,
   Copy,
-  Info,
   Lock,
   LogOut,
-  Mail,
   Megaphone,
   MessageSquare,
   Phone,
@@ -21,6 +19,7 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  UserPlus,
   UserRound,
   Users,
   Video,
@@ -799,7 +798,7 @@ export function NumioAppShell({
       }
 
       if (event.type === 'call:accepted_elsewhere') {
-        if (current && current.callId === event.callId) {
+        if (current && current.callId === event.callId && current.phase === 'incoming') {
           cleanupMediaAndRtc();
           setCallSession(null);
         }
@@ -1410,29 +1409,14 @@ export function NumioAppShell({
     }
   };
 
-  const handleMarkActiveUnread = async () => {
-    if (!activeThread) return;
-    try {
-      const res = await markThreadUnread(token, activeThread.id);
-      setThreads((prev) =>
-        prev.map((t) => {
-          if (t.id !== activeThread.id) return t;
-          const lastIncomingIdx = [...t.messages].reverse().findIndex((m) => m.sender === 'them');
-          const actualIdx = lastIncomingIdx >= 0 ? t.messages.length - 1 - lastIncomingIdx : -1;
-          return {
-            ...t,
-            unreadCount: res.unreadCount,
-            messages:
-              actualIdx >= 0
-                ? t.messages.map((m, i) => (i === actualIdx ? { ...m, read: false } : m))
-                : t.messages,
-          };
-        })
-      );
-      setMobileThreadOpen(false);
-    } catch (err) {
-      setSendError(err instanceof ApiError ? err.message : 'تعذر تحديد المحادثة كغير مقروءة.');
-    }
+  const handleOpenSaveContactModal = (numioNumber: string, suggestedName?: string) => {
+    setNewContactNumber(numioNumber);
+    const cleanSuggested =
+      suggestedName && suggestedName !== numioNumber ? suggestedName : '';
+    setNewContactName(cleanSuggested);
+    setAddContactError('');
+    setQrScannedNote(false);
+    setAddContactOpen(true);
   };
 
   const handleMarkAllRead = async () => {
@@ -1940,8 +1924,17 @@ export function NumioAppShell({
     () => new Set(blockedUsers.map((b) => b.numioNumber)),
     [blockedUsers]
   );
+  const contactsNumbersSet = useMemo(
+    () => new Set(contacts.map((c) => c.numioNumber)),
+    [contacts]
+  );
   const activePeerBlocked = Boolean(
     activeThread?.peerNumioNumber && blockedNumbersSet.has(activeThread.peerNumioNumber)
+  );
+  const activePeerIsUnsaved = Boolean(
+    activeThread?.peerNumioNumber &&
+      activeThread.peerNumioNumber !== user.numioNumber &&
+      !contactsNumbersSet.has(activeThread.peerNumioNumber)
   );
   const activePinnedMessage = useMemo(() => {
     if (!activeThread?.pinnedMessageId) return null;
@@ -2315,7 +2308,7 @@ export function NumioAppShell({
 
                       <div className="min-w-0">
                         <p
-                          className={`truncate text-[13.5px] font-semibold leading-tight text-[#0D1117] ${
+                          className={`truncate text-[14px] font-semibold leading-tight text-[#0D1117] ${
                             activeThread.peerNumioNumber &&
                             activeThread.name === activeThread.peerNumioNumber
                               ? 'tabular-nums'
@@ -2330,27 +2323,15 @@ export function NumioAppShell({
                         >
                           {activeThread.name}
                         </p>
-                        <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] leading-tight text-[#64748B]">
-                          {activePeerOnline ? (
-                            <span className="font-medium text-[#059669]">متصل الآن</span>
-                          ) : (
-                            <>
-                              <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-                              <span dir={activeThread.peerNumioNumber ? 'ltr' : undefined}>
-                                {activeThread.peerNumioNumber ?? activeThread.subtitle}
-                              </span>
-                            </>
-                          )}
-                        </p>
                       </div>
                     </div>
 
-                    {/* Action Icons beside name: Voice Call, Video Call, Mark Unread, Info */}
-                    <div className="flex shrink-0 items-center gap-1">
+                    {/* Top chat bar actions: strictly Voice Call & Video Call */}
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() =>
-                          startCall('audio', {
+                          void startCall('audio', {
                             threadId: activeThread.id,
                             peerUserId: activeThread.peerUserId,
                             name: activeThread.name,
@@ -2361,7 +2342,7 @@ export function NumioAppShell({
                         }
                         aria-label="مكالمة صوتية"
                         title="مكالمة صوتية"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#EFF4FF] text-[#1D63ED] transition-colors hover:bg-[#DCE9FF]"
+                        className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-lg bg-[#EFF4FF] text-[#1D63ED] transition-colors hover:bg-[#DCE9FF]"
                       >
                         <Phone className="h-4 w-4" aria-hidden="true" />
                       </button>
@@ -2369,7 +2350,7 @@ export function NumioAppShell({
                       <button
                         type="button"
                         onClick={() =>
-                          startCall('video', {
+                          void startCall('video', {
                             threadId: activeThread.id,
                             peerUserId: activeThread.peerUserId,
                             name: activeThread.name,
@@ -2380,48 +2361,37 @@ export function NumioAppShell({
                         }
                         aria-label="مكالمة فيديو"
                         title="مكالمة فيديو"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#EFF4FF] text-[#1D63ED] transition-colors hover:bg-[#DCE9FF]"
+                        className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-lg bg-[#EFF4FF] text-[#1D63ED] transition-colors hover:bg-[#DCE9FF]"
                       >
                         <Video className="h-4 w-4" aria-hidden="true" />
                       </button>
-
-                      {activeThread.messages.some((m) => m.sender === 'them') && (
-                        <button
-                          type="button"
-                          onClick={() => void handleMarkActiveUnread()}
-                          aria-label="تحديد كغير مقروء"
-                          title="تحديد كغير مقروء"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117]"
-                        >
-                          <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => setDeleteThreadTarget(activeThread)}
-                        aria-label="حذف المحادثة"
-                        title="حذف المحادثة"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-[#FFF5F4] hover:text-[#DC2626]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setShowThreadInfo((prev) => !prev)}
-                        aria-label={showThreadInfo ? 'إخفاء التفاصيل' : 'عرض التفاصيل'}
-                        title="تفاصيل المحادثة"
-                        className={`hidden h-8 w-8 items-center justify-center rounded-lg transition-colors xl:inline-flex ${
-                          showThreadInfo
-                            ? 'bg-[#EFF4FF] text-[#1D63ED]'
-                            : 'text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0D1117]'
-                        }`}
-                      >
-                        <Info className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
                     </div>
                   </div>
+
+                  {/* Save to Contacts Banner for unsaved senders */}
+                  {activePeerIsUnsaved &&
+                    !activePeerBlocked &&
+                    activeThread.peerNumioNumber &&
+                    activeThread.messages.some((m) => m.sender === 'them') && (
+                      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E5E9F0] bg-[#FAFBFD] px-3.5 py-2 sm:px-4">
+                        <p className="min-w-0 truncate text-[12px] text-[#475569]">
+                          رسالة من رقم غير مسجل في جهات اتصالك
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleOpenSaveContactModal(
+                              activeThread.peerNumioNumber!,
+                              activeThread.name
+                            )
+                          }
+                          className="inline-flex h-7.5 shrink-0 items-center gap-1.5 rounded-lg bg-[#1D63ED] px-3 text-[12px] font-semibold text-white transition-colors hover:bg-[#1652C9]"
+                        >
+                          <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>حفظ إلى جهات الاتصال</span>
+                        </button>
+                      </div>
+                    )}
 
                   {/* Single Pinned Message Bar */}
                   {activePinnedMessage && (
@@ -3607,11 +3577,22 @@ export function NumioAppShell({
           threadMenuTarget?.peerNumioNumber &&
             blockedNumbersSet.has(threadMenuTarget.peerNumioNumber)
         )}
+        isSavedContact={Boolean(
+          !threadMenuTarget?.peerNumioNumber ||
+            threadMenuTarget.peerNumioNumber === user.numioNumber ||
+            contactsNumbersSet.has(threadMenuTarget.peerNumioNumber)
+        )}
         hasUnread={Boolean(
           threadMenuTarget &&
             (threadMenuTarget.unreadCount ?? computeUnreadCount(threadMenuTarget.messages)) > 0
         )}
         onClose={() => setThreadMenuTarget(null)}
+        onSaveContact={(t) => {
+          setThreadMenuTarget(null);
+          if (t.peerNumioNumber) {
+            handleOpenSaveContactModal(t.peerNumioNumber, t.name);
+          }
+        }}
         onTogglePin={handleTogglePinThreadTop}
         onToggleMute={handleToggleMuteThread}
         onToggleRead={(t) => void handleToggleReadThreadFromMenu(t)}
