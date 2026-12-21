@@ -1,0 +1,289 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ApiMessage } from './api';
+
+export type CallType = 'audio' | 'video';
+
+export interface RealtimeIncomingMessage {
+  threadId: string;
+  message: ApiMessage;
+  senderUserId: string;
+  senderNumioNumber: string;
+}
+
+export interface RealtimeReadReceipt {
+  threadId: string;
+  messageIds: string[];
+  readAt: string;
+}
+
+export interface RealtimeCallEvent {
+  type:
+    | 'call:incoming'
+    | 'call:ringing'
+    | 'call:unavailable'
+    | 'call:accepted'
+    | 'call:accepted_elsewhere'
+    | 'call:rejected'
+    | 'call:ended'
+    | 'call:offer'
+    | 'call:answer'
+    | 'call:ice';
+  callId: string;
+  fromUserId?: string;
+  fromNumioNumber?: string;
+  fromName?: string;
+  threadId?: string;
+  callType?: CallType;
+  reason?: string;
+  peerUserId?: string;
+  peerOnline?: boolean;
+  sdp?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit;
+}
+
+interface UseRealtimeOptions {
+  token: string;
+  enabled: boolean;
+  onNewMessage?: (event: RealtimeIncomingMessage) => void;
+  onMessagesRead?: (event: RealtimeReadReceipt) => void;
+  onUnreadChanged?: (event: { threadId: string; unreadCount: number }) => void;
+  onMessageDeleted?: (event: {
+    threadId: string;
+    messageId: string;
+    mode: 'me' | 'everyone';
+  }) => void;
+  onPinChanged?: (event: { threadId: string; pinnedMessageId: string | null }) => void;
+  onThreadDeleted?: (event: { threadId: string }) => void;
+  onBlockChanged?: (event: { blockedNumioNumber: string; blocked: boolean }) => void;
+  onCallEvent?: (event: RealtimeCallEvent) => void;
+}
+
+export function useRealtime({
+  token,
+  enabled,
+  onNewMessage,
+  onMessagesRead,
+  onUnreadChanged,
+  onMessageDeleted,
+  onPinChanged,
+  onThreadDeleted,
+  onBlockChanged,
+  onCallEvent,
+}: UseRealtimeOptions) {
+  const wsRef = useRef<WebSocket | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => new Set());
+
+  const callbacksRef = useRef({
+    onNewMessage,
+    onMessagesRead,
+    onUnreadChanged,
+    onMessageDeleted,
+    onPinChanged,
+    onThreadDeleted,
+    onBlockChanged,
+    onCallEvent,
+  });
+  callbacksRef.current = {
+    onNewMessage,
+    onMessagesRead,
+    onUnreadChanged,
+    onMessageDeleted,
+    onPinChanged,
+    onThreadDeleted,
+    onBlockChanged,
+    onCallEvent,
+  };
+
+  const sendEvent = useCallback((payload: Record<string, unknown>): boolean => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify(payload));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }, []);
+
+  useEffect(() => {
+    if (!enabled || typeof window === 'undefined') return;
+
+    let closed = false;
+    let reconnectTimer: number | null = null;
+    let pingTimer: number | null = null;
+    let attempt = 0;
+
+    const connect = () => {
+      if (closed) return;
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = `${protocol}//${window.location.host}/ws`;
+
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(url);
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        attempt = 0;
+        // Fallback explicit auth message if cookie wasn't attached on upgrade
+        if (token && token.length >= 32) {
+          ws.send(JSON.stringify({ type: 'auth', token }));
+        }
+        if (pingTimer !== null) window.clearInterval(pingTimer);
+        pingTimer = window.setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ping' }));
+          }
+        }, 25_000);
+      };
+
+      ws.onmessage = (event) => {
+        let data: Record<string, unknown>;
+        try {
+          data = JSON.parse(String(event.data)) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+
+        const type = typeof data.type === 'string' ? data.type : '';
+        if (type === 'auth:ok') {
+          setConnected(true);
+          if (Array.isArray(data.onlinePeerIds)) {
+            setOnlineUserIds(
+              new Set(data.onlinePeerIds.filter((id): id is string => typeof id === 'string'))
+            );
+          }
+          return;
+        }
+
+        if (type === 'presence:update') {
+          const uid = typeof data.userId === 'string' ? data.userId : '';
+          const online = Boolean(data.online);
+          if (uid) {
+            setOnlineUserIds((prev) => {
+              const next = new Set(prev);
+              if (online) next.add(uid);
+              else next.delete(uid);
+              return next;
+            });
+          }
+          return;
+        }
+
+        if (type === 'message:new') {
+          callbacksRef.current.onNewMessage?.(data as unknown as RealtimeIncomingMessage);
+          return;
+        }
+
+        if (type === 'messages:read') {
+          callbacksRef.current.onMessagesRead?.(data as unknown as RealtimeReadReceipt);
+          return;
+        }
+
+        if (type === 'thread:unread_changed') {
+          if (typeof data.threadId === 'string' && typeof data.unreadCount === 'number') {
+            callbacksRef.current.onUnreadChanged?.({
+              threadId: data.threadId,
+              unreadCount: data.unreadCount,
+            });
+          }
+          return;
+        }
+
+        if (type === 'message:deleted') {
+          if (typeof data.threadId === 'string' && typeof data.messageId === 'string') {
+            callbacksRef.current.onMessageDeleted?.({
+              threadId: data.threadId,
+              messageId: data.messageId,
+              mode: data.mode === 'everyone' ? 'everyone' : 'me',
+            });
+          }
+          return;
+        }
+
+        if (type === 'thread:pin_changed') {
+          if (typeof data.threadId === 'string') {
+            callbacksRef.current.onPinChanged?.({
+              threadId: data.threadId,
+              pinnedMessageId:
+                typeof data.pinnedMessageId === 'string' ? data.pinnedMessageId : null,
+            });
+          }
+          return;
+        }
+
+        if (type === 'thread:deleted') {
+          if (typeof data.threadId === 'string') {
+            callbacksRef.current.onThreadDeleted?.({ threadId: data.threadId });
+          }
+          return;
+        }
+
+        if (type === 'block:changed') {
+          if (typeof data.blockedNumioNumber === 'string') {
+            callbacksRef.current.onBlockChanged?.({
+              blockedNumioNumber: data.blockedNumioNumber,
+              blocked: Boolean(data.blocked),
+            });
+          }
+          return;
+        }
+
+        if (type.startsWith('call:')) {
+          callbacksRef.current.onCallEvent?.(data as unknown as RealtimeCallEvent);
+        }
+      };
+
+      ws.onclose = () => {
+        setConnected(false);
+        if (pingTimer !== null) {
+          window.clearInterval(pingTimer);
+          pingTimer = null;
+        }
+        if (wsRef.current === ws) {
+          wsRef.current = null;
+        }
+        if (!closed) {
+          scheduleReconnect();
+        }
+      };
+
+      ws.onerror = () => {
+        // onclose handles reconnect
+      };
+    };
+
+    const scheduleReconnect = () => {
+      if (closed) return;
+      const delay = Math.min(12_000, 1200 * Math.pow(1.5, attempt));
+      attempt += 1;
+      reconnectTimer = window.setTimeout(connect, delay);
+    };
+
+    connect();
+
+    return () => {
+      closed = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      if (pingTimer !== null) window.clearInterval(pingTimer);
+      if (wsRef.current) {
+        try {
+          wsRef.current.close();
+        } catch {
+          // ignore
+        }
+        wsRef.current = null;
+      }
+      setConnected(false);
+    };
+  }, [enabled, token]);
+
+  return { connected, onlineUserIds, sendEvent };
+}

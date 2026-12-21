@@ -1,862 +1,2247 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   ArrowRight,
+  Ban,
   Check,
-  Eye,
-  EyeOff,
+  ChevronLeft,
+  ChevronRight,
+  Database,
+  FileAudio,
+  FileText,
+  HardDrive,
+  Hash,
+  Image as ImageIcon,
+  KeyRound,
+  LayoutDashboard,
   LogOut,
+  Menu,
+  MessageSquare,
+  Phone,
+  PhoneCall,
+  Pin,
   Plus,
   RefreshCw,
+  Search,
+  Settings,
+  Shield,
   ShieldCheck,
+  ShieldOff,
+  Trash2,
+  UserCheck,
+  Users,
+  Video,
   X,
 } from 'lucide-react';
 import {
+  AdminAttachmentItem,
+  AdminAuditLog,
+  AdminBlockItem,
+  AdminCallItem,
+  AdminMessageItem,
   AdminOverviewResponse,
-  AdminStatusResponse,
+  AdminSessionItem,
+  AdminThreadItem,
+  AdminUserItem,
   ApiError,
+  SiteConfig,
+  deleteAdminAttachment,
+  deleteAdminBlock,
+  deleteAdminMessage,
+  deleteAdminSession,
+  deleteAdminThread,
+  deleteAdminUser,
+  fetchAdminAttachments,
+  fetchAdminBlocks,
+  fetchAdminCalls,
+  fetchAdminLogs,
+  fetchAdminMessages,
   fetchAdminOverview,
-  fetchAdminStatus,
-  loginAdmin,
-  logoutAdmin,
+  fetchAdminSessions,
+  fetchAdminThreads,
+  fetchAdminUsers,
+  revokeAdminUserSessions,
+  revokeAllAdminSessions,
   saveAdminPrefixes,
-  setupAdminPasscode,
+  saveAdminSiteConfig,
+  updateAdminUser,
 } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
 import { NumioLogo } from './NumioLogo';
 
 interface AdminDashboardProps {
   onBackToApp: () => void;
+  sessionAuthenticated?: boolean;
+  authToken?: string;
 }
 
-const SAMPLE_SUFFIXES = ['482910374', '751039482', '918304721', '360482915', '824195063'];
-const MAX_PREFIXES = 50;
+type AdminTab =
+  | 'overview'
+  | 'users'
+  | 'moderation'
+  | 'storage'
+  | 'calls'
+  | 'sessions'
+  | 'settings'
+  | 'logs';
 
-function formatDate(iso: string): string {
-  try {
-    return new Intl.DateTimeFormat('ar-EG-u-nu-latn', {
-      numberingSystem: 'latn',
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    }).format(new Date(iso));
-  } catch {
-    return iso.slice(0, 10);
+interface ConfirmDialogState {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  danger?: boolean;
+  onConfirm: () => Promise<void>;
+}
+
+const NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: typeof LayoutDashboard }> = [
+  { id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard },
+  { id: 'users', label: 'المستخدمون', icon: Users },
+  { id: 'moderation', label: 'المحادثات والرسائل', icon: MessageSquare },
+  { id: 'storage', label: 'المرفقات والتخزين', icon: HardDrive },
+  { id: 'calls', label: 'المكالمات والحظر', icon: PhoneCall },
+  { id: 'sessions', label: 'الجلسات النشطة', icon: Activity },
+  { id: 'settings', label: 'الأرقام والإعدادات', icon: Settings },
+  { id: 'logs', label: 'سجل العمليات', icon: Shield },
+];
+
+const USERS_PAGE_SIZE = 20;
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function formatDuration(sec: number): string {
+  if (!sec || sec <= 0) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('ar-EG', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function formatShortDay(dayStr: string): string {
+  const parts = dayStr.split('-');
+  if (parts.length !== 3) return dayStr;
+  return `${Number(parts[2])}/${Number(parts[1])}`;
+}
+
+function callStatusLabel(status: string): { text: string; tone: string } {
+  switch (status) {
+    case 'completed':
+      return { text: 'مكتملة', tone: 'bg-[#EEF6F0] text-[#17693E]' };
+    case 'missed':
+      return { text: 'فائتة', tone: 'bg-[#FFF5E8] text-[#9A5800]' };
+    case 'rejected':
+      return { text: 'مرفوضة', tone: 'bg-[#FFF2F0] text-[#B42318]' };
+    case 'busy':
+      return { text: 'مشغول', tone: 'bg-[#F3F5F8] text-[#525D6A]' };
+    default:
+      return { text: status, tone: 'bg-[#F3F5F8] text-[#525D6A]' };
   }
 }
 
-export function AdminDashboard({ onBackToApp }: AdminDashboardProps) {
-  const [status, setStatus] = useState<AdminStatusResponse | null>(null);
-  const [loadingStatus, setLoadingStatus] = useState(true);
-  const [statusError, setStatusError] = useState('');
+function actionLabel(action: string): string {
+  const map: Record<string, string> = {
+    'user.ban': 'حظر مستخدم',
+    'user.unban': 'رفع حظر',
+    'user.update': 'تعديل مستخدم',
+    'user.delete': 'حذف مستخدم',
+    'user.reset_password': 'تصفير كلمة المرور',
+    'user.disable_2fa': 'تعطيل 2FA',
+    'user.revoke_sessions': 'إنهاء جلسات مستخدم',
+    'message.delete': 'حذف رسالة',
+    'thread.delete': 'حذف محادثة',
+    'attachment.delete': 'حذف مرفق',
+    'block.delete': 'رفع حظر بين مستخدمين',
+    'session.revoke': 'إنهاء جلسة',
+    'sessions.revoke_all': 'إنهاء جميع الجلسات',
+    'prefixes.update': 'تحديث البدايات',
+    'settings.update': 'تحديث الإعدادات',
+  };
+  return map[action] ?? action;
+}
 
-  // Admin session token strictly in React memory (never persisted to storage)
-  const [token, setToken] = useState<string | null>(null);
+function generatePreviewNumber(prefixes: string[]): string {
+  const list = prefixes.length > 0 ? prefixes : ['01'];
+  const prefix = list[Math.floor(Math.random() * list.length)];
+  const rest = Math.floor(Math.random() * 1_000_000_000)
+    .toString()
+    .padStart(9, '0');
+  return `${prefix}${rest}`;
+}
 
-  // Auth form state
-  const [passcode, setPasscode] = useState('');
-  const [confirmPasscode, setConfirmPasscode] = useState('');
-  const [showPasscode, setShowPasscode] = useState(false);
-  const [authSubmitting, setAuthSubmitting] = useState(false);
-  const [authError, setAuthError] = useState('');
+function ToggleSwitch({
+  checked,
+  onChange,
+  disabled,
+  label,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  disabled?: boolean;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-150 disabled:opacity-50 ${
+        checked ? 'bg-[#1D63ED]' : 'bg-[#CBD5E1]'
+      }`}
+    >
+      <span
+        className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-xs transition-transform duration-150 ${
+          checked ? '-translate-x-1' : '-translate-x-5.5'
+        }`}
+      />
+    </button>
+  );
+}
 
-  // Overview & prefix editor state
+export function AdminDashboard({
+  onBackToApp,
+  authToken = '',
+}: AdminDashboardProps) {
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  // Overview
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
-  const [loadingOverview, setLoadingOverview] = useState(false);
-  const [overviewError, setOverviewError] = useState('');
+  const [loadingOverview, setLoadingOverview] = useState(true);
+  const [globalError, setGlobalError] = useState('');
+  const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
+  const [hoveredDay, setHoveredDay] = useState<{ day: string; users: number; messages: number } | null>(null);
 
-  const [savedPrefixes, setSavedPrefixes] = useState<string[]>([]);
-  const [draftPrefixes, setDraftPrefixes] = useState<string[]>([]);
-  const [prefixInput, setPrefixInput] = useState('');
-  const [prefixError, setPrefixError] = useState('');
-  const [prefixSuccess, setPrefixSuccess] = useState('');
+  // Users
+  const [users, setUsers] = useState<AdminUserItem[]>([]);
+  const [usersTotal, setUsersTotal] = useState(0);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [userSearch, setUserSearch] = useState('');
+  const [userStatusFilter, setUserStatusFilter] = useState('all');
+  const [usersPage, setUsersPage] = useState(0);
+  const [selectedUser, setSelectedUser] = useState<AdminUserItem | null>(null);
+  const [editDisplayName, setEditDisplayName] = useState('');
+  const [editBanReason, setEditBanReason] = useState('');
+  const [editNewPassword, setEditNewPassword] = useState('');
+  const [userActionBusy, setUserActionBusy] = useState(false);
+
+  // Moderation (messages + threads)
+  const [modSubTab, setModSubTab] = useState<'messages' | 'threads'>('messages');
+  const [messages, setMessages] = useState<AdminMessageItem[]>([]);
+  const [msgSearch, setMsgSearch] = useState('');
+  const [msgKind, setMsgKind] = useState('all');
+  const [threads, setThreads] = useState<AdminThreadItem[]>([]);
+  const [threadSearch, setThreadSearch] = useState('');
+  const [modLoading, setModLoading] = useState(false);
+
+  // Storage
+  const [attachments, setAttachments] = useState<AdminAttachmentItem[]>([]);
+  const [storageLoading, setStorageLoading] = useState(false);
+
+  // Calls & Blocks
+  const [callsSubTab, setCallsSubTab] = useState<'calls' | 'blocks'>('calls');
+  const [calls, setCalls] = useState<AdminCallItem[]>([]);
+  const [blocks, setBlocks] = useState<AdminBlockItem[]>([]);
+  const [callsLoading, setCallsLoading] = useState(false);
+
+  // Sessions
+  const [sessions, setSessions] = useState<AdminSessionItem[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+
+  // Settings & Prefixes
+  const [prefixesDraft, setPrefixesDraft] = useState<string[]>([]);
+  const [newPrefix, setNewPrefix] = useState('');
+  const [previewNumber, setPreviewNumber] = useState('');
   const [savingPrefixes, setSavingPrefixes] = useState(false);
+  const [configDraft, setConfigDraft] = useState<SiteConfig>({
+    registrationOpen: true,
+    maintenanceMode: false,
+    callsEnabled: true,
+    attachmentsEnabled: true,
+    requirePasswordOnSignup: false,
+    siteNotice: '',
+  });
+  const [savingConfig, setSavingConfig] = useState(false);
 
-  const loadStatus = useCallback(async () => {
-    setLoadingStatus(true);
-    setStatusError('');
-    try {
-      const result = await fetchAdminStatus();
-      setStatus(result);
-    } catch (err) {
-      setStatusError(
-        err instanceof ApiError ? err.message : 'تعذر التحقق من حالة لوحة التحكم حالياً.'
-      );
-    } finally {
-      setLoadingStatus(false);
-    }
+  // Audit logs
+  const [logs, setLogs] = useState<AdminAuditLog[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+
+  // Confirm Dialog
+  const [confirmState, setConfirmState] = useState<ConfirmDialogState | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const showToast = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
+    setToast({ text, tone });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.text === text ? null : prev));
+    }, 3200);
   }, []);
 
-  const loadOverview = useCallback(async (adminToken: string) => {
+  const loadOverview = useCallback(async () => {
     setLoadingOverview(true);
-    setOverviewError('');
+    setGlobalError('');
     try {
-      const data = await fetchAdminOverview(adminToken);
+      const data = await fetchAdminOverview(authToken);
       setOverview(data);
-      setSavedPrefixes(data.allowedPrefixes);
-      setDraftPrefixes(data.allowedPrefixes);
+      setPrefixesDraft(data.allowedPrefixes);
+      setConfigDraft(data.siteConfig);
+      setPreviewNumber(generatePreviewNumber(data.allowedPrefixes));
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        setToken(null);
-        setOverview(null);
-        setAuthError('انتهت جلسة الإدارة. يرجى تسجيل الدخول مرة أخرى.');
-      } else {
-        setOverviewError(
-          err instanceof ApiError ? err.message : 'تعذر تحميل بيانات لوحة التحكم حالياً.'
-        );
-      }
+      setGlobalError(err instanceof ApiError ? err.message : 'تعذر تحميل بيانات لوحة التحكم.');
     } finally {
       setLoadingOverview(false);
     }
-  }, []);
+  }, [authToken]);
 
-  useEffect(() => {
-    void loadStatus();
-  }, [loadStatus]);
-
-  useEffect(() => {
-    if (token) {
-      void loadOverview(token);
-    }
-  }, [token, loadOverview]);
-
-  const hasPrefixChanges = useMemo(() => {
-    if (draftPrefixes.length !== savedPrefixes.length) return true;
-    return draftPrefixes.some((prefix, index) => prefix !== savedPrefixes[index]);
-  }, [draftPrefixes, savedPrefixes]);
-
-  const previewExamples = useMemo(() => {
-    return draftPrefixes.slice(0, 6).map((prefix, index) => {
-      const suffix = SAMPLE_SUFFIXES[index % SAMPLE_SUFFIXES.length];
-      return `${prefix}${suffix}`;
-    });
-  }, [draftPrefixes]);
-
-  const handleSetup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (authSubmitting) return;
-
-    if (passcode.length < 6) {
-      setAuthError('كلمة مرور لوحة التحكم يجب أن تتكون من 6 أحرف على الأقل.');
-      return;
-    }
-    if (passcode !== confirmPasscode) {
-      setAuthError('تأكيد كلمة المرور غير مطابق.');
-      return;
-    }
-
-    setAuthError('');
-    setAuthSubmitting(true);
+  const loadUsers = useCallback(async () => {
+    setUsersLoading(true);
     try {
-      const newToken = await setupAdminPasscode(passcode);
-      setPasscode('');
-      setConfirmPasscode('');
-      setShowPasscode(false);
-      setStatus((prev) =>
-        prev ? { ...prev, configured: true, source: 'database' } : prev
-      );
-      setToken(newToken);
-    } catch (err) {
-      setAuthError(
-        err instanceof ApiError ? err.message : 'تعذر إعداد كلمة مرور لوحة التحكم.'
-      );
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (authSubmitting) return;
-
-    if (!passcode) {
-      setAuthError('يرجى إدخال كلمة مرور لوحة التحكم.');
-      return;
-    }
-
-    setAuthError('');
-    setAuthSubmitting(true);
-    try {
-      const newToken = await loginAdmin(passcode);
-      setPasscode('');
-      setShowPasscode(false);
-      setToken(newToken);
-    } catch (err) {
-      setAuthError(
-        err instanceof ApiError ? err.message : 'كلمة مرور لوحة التحكم غير صحيحة.'
-      );
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    const current = token;
-    setToken(null);
-    setOverview(null);
-    setPrefixError('');
-    setPrefixSuccess('');
-    if (current) {
-      await logoutAdmin(current).catch(() => {
-        // Clear session locally even if network fails.
+      const data = await fetchAdminUsers(authToken, {
+        search: userSearch.trim() || undefined,
+        status: userStatusFilter !== 'all' ? userStatusFilter : undefined,
+        limit: USERS_PAGE_SIZE,
+        offset: usersPage * USERS_PAGE_SIZE,
       });
+      setUsers(data.users);
+      setUsersTotal(data.total);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'تعذر جلب المستخدمين.', 'err');
+    } finally {
+      setUsersLoading(false);
+    }
+  }, [authToken, userSearch, userStatusFilter, usersPage, showToast]);
+
+  const loadModeration = useCallback(async () => {
+    setModLoading(true);
+    try {
+      if (modSubTab === 'messages') {
+        const list = await fetchAdminMessages(authToken, {
+          search: msgSearch.trim() || undefined,
+          kind: msgKind !== 'all' ? msgKind : undefined,
+        });
+        setMessages(list);
+      } else {
+        const list = await fetchAdminThreads(authToken, threadSearch.trim());
+        setThreads(list);
+      }
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'تعذر جلب بيانات المحادثات.', 'err');
+    } finally {
+      setModLoading(false);
+    }
+  }, [authToken, modSubTab, msgSearch, msgKind, threadSearch, showToast]);
+
+  const loadStorage = useCallback(async () => {
+    setStorageLoading(true);
+    try {
+      const list = await fetchAdminAttachments(authToken);
+      setAttachments(list);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'تعذر جلب المرفقات.', 'err');
+    } finally {
+      setStorageLoading(false);
+    }
+  }, [authToken, showToast]);
+
+  const loadCallsAndBlocks = useCallback(async () => {
+    setCallsLoading(true);
+    try {
+      if (callsSubTab === 'calls') {
+        const list = await fetchAdminCalls(authToken);
+        setCalls(list);
+      } else {
+        const list = await fetchAdminBlocks(authToken);
+        setBlocks(list);
+      }
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'تعذر جلب السجل.', 'err');
+    } finally {
+      setCallsLoading(false);
+    }
+  }, [authToken, callsSubTab, showToast]);
+
+  const loadSessions = useCallback(async () => {
+    setSessionsLoading(true);
+    try {
+      const list = await fetchAdminSessions(authToken);
+      setSessions(list);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'تعذر جلب الجلسات.', 'err');
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, [authToken, showToast]);
+
+  const loadLogs = useCallback(async () => {
+    setLogsLoading(true);
+    try {
+      const list = await fetchAdminLogs(authToken);
+      setLogs(list);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'تعذر جلب سجل العمليات.', 'err');
+    } finally {
+      setLogsLoading(false);
+    }
+  }, [authToken, showToast]);
+
+  useEffect(() => {
+    void loadOverview();
+  }, [loadOverview]);
+
+  useEffect(() => {
+    if (activeTab === 'users') void loadUsers();
+    if (activeTab === 'moderation') void loadModeration();
+    if (activeTab === 'storage') void loadStorage();
+    if (activeTab === 'calls') void loadCallsAndBlocks();
+    if (activeTab === 'sessions') void loadSessions();
+    if (activeTab === 'logs') void loadLogs();
+  }, [activeTab, loadUsers, loadModeration, loadStorage, loadCallsAndBlocks, loadSessions, loadLogs]);
+
+  const refreshActiveTab = () => {
+    void loadOverview();
+    if (activeTab === 'users') void loadUsers();
+    if (activeTab === 'moderation') void loadModeration();
+    if (activeTab === 'storage') void loadStorage();
+    if (activeTab === 'calls') void loadCallsAndBlocks();
+    if (activeTab === 'sessions') void loadSessions();
+    if (activeTab === 'logs') void loadLogs();
+  };
+
+  const openUserInspector = (u: AdminUserItem) => {
+    setSelectedUser(u);
+    setEditDisplayName(u.displayName);
+    setEditBanReason(u.banReason ?? '');
+    setEditNewPassword('');
+  };
+
+  const handleSaveUserProfile = async () => {
+    if (!selectedUser || userActionBusy) return;
+    setUserActionBusy(true);
+    try {
+      const payload: Parameters<typeof updateAdminUser>[2] = {
+        displayName: editDisplayName.trim(),
+      };
+      if (editNewPassword.trim()) {
+        if (editNewPassword.trim().length < 6) {
+          showToast('كلمة المرور يجب أن لا تقل عن 6 أحرف.', 'err');
+          setUserActionBusy(false);
+          return;
+        }
+        payload.newPassword = editNewPassword.trim();
+      }
+      await updateAdminUser(authToken, selectedUser.id, payload);
+      showToast('تم تحديث بيانات المستخدم بنجاح.');
+      setEditNewPassword('');
+      setSelectedUser((prev) =>
+        prev ? { ...prev, displayName: editDisplayName.trim() || prev.displayName, hasPassword: payload.newPassword ? true : prev.hasPassword } : null
+      );
+      void loadUsers();
+      void loadOverview();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'تعذر تحديث المستخدم.', 'err');
+    } finally {
+      setUserActionBusy(false);
+    }
+  };
+
+  const handleToggleBan = async (u: AdminUserItem, nextBanned: boolean, reason?: string) => {
+    setUserActionBusy(true);
+    try {
+      await updateAdminUser(authToken, u.id, {
+        isBanned: nextBanned,
+        banReason: nextBanned ? (reason?.trim() || 'إيقاف من قبل الإدارة') : null,
+      });
+      showToast(nextBanned ? 'تم حظر المستخدم وإنهاء جلساته.' : 'تم رفع الحظر عن المستخدم.');
+      setSelectedUser((prev) =>
+        prev && prev.id === u.id
+          ? { ...prev, isBanned: nextBanned, banReason: nextBanned ? (reason?.trim() || 'إيقاف من قبل الإدارة') : null, onlineNow: nextBanned ? false : prev.onlineNow }
+          : prev
+      );
+      void loadUsers();
+      void loadOverview();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'تعذر تغيير حالة الحظر.', 'err');
+    } finally {
+      setUserActionBusy(false);
+    }
+  };
+
+  const handleDisableUser2FA = async (u: AdminUserItem) => {
+    setUserActionBusy(true);
+    try {
+      await updateAdminUser(authToken, u.id, { disableTwoFactor: true });
+      showToast('تم تعطيل المصادقة الثنائية للمستخدم.');
+      setSelectedUser((prev) => (prev && prev.id === u.id ? { ...prev, totpEnabled: false } : prev));
+      void loadUsers();
+      void loadOverview();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'تعذر تعطيل 2FA.', 'err');
+    } finally {
+      setUserActionBusy(false);
+    }
+  };
+
+  const handleRevokeUserSessions = async (u: AdminUserItem) => {
+    setUserActionBusy(true);
+    try {
+      await revokeAdminUserSessions(authToken, u.id);
+      showToast('تم إنهاء جميع جلسات المستخدم.');
+      setSelectedUser((prev) => (prev && prev.id === u.id ? { ...prev, activeSessions: 0, onlineNow: false } : prev));
+      void loadUsers();
+      void loadOverview();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'تعذر إنهاء الجلسات.', 'err');
+    } finally {
+      setUserActionBusy(false);
     }
   };
 
   const handleAddPrefix = (e: React.FormEvent) => {
     e.preventDefault();
-    setPrefixSuccess('');
-    const cleaned = toEnglishDigits(prefixInput).replace(/\D/g, '');
-    if (!/^\d{2}$/.test(cleaned)) {
-      setPrefixError('أدخل خانتين رقميتين بالضبط (مثال: 01 أو 02 أو 55).');
+    const clean = toEnglishDigits(newPrefix).replace(/\D/g, '');
+    if (!/^\d{2}$/.test(clean)) {
+      showToast('أدخل رقمين بالضبط (مثل 05 أو 12).', 'err');
       return;
     }
-    if (draftPrefixes.includes(cleaned)) {
-      setPrefixError(`الخانة ${cleaned} مضافة بالفعل.`);
+    if (prefixesDraft.includes(clean)) {
+      showToast(`البداية ${clean} مضافة بالفعل.`, 'err');
       return;
     }
-    if (draftPrefixes.length >= MAX_PREFIXES) {
-      setPrefixError(`يمكنك إضافة حتى ${MAX_PREFIXES} خانة كحد أقصى.`);
-      return;
-    }
-
-    setDraftPrefixes((prev) => [...prev, cleaned]);
-    setPrefixInput('');
-    setPrefixError('');
+    const next = [...prefixesDraft, clean].sort();
+    setPrefixesDraft(next);
+    setNewPrefix('');
+    setPreviewNumber(generatePreviewNumber(next));
   };
 
-  const handleRemovePrefix = (prefixToRemove: string) => {
-    setPrefixSuccess('');
-    if (draftPrefixes.length <= 1) {
-      setPrefixError('يجب الإبقاء على خانة واحدة مسموحة على الأقل.');
+  const handleRemovePrefix = (p: string) => {
+    if (prefixesDraft.length <= 1) {
+      showToast('يجب الإبقاء على بداية واحدة على الأقل.', 'err');
       return;
     }
-    setDraftPrefixes((prev) => prev.filter((item) => item !== prefixToRemove));
-    setPrefixError('');
+    const next = prefixesDraft.filter((item) => item !== p);
+    setPrefixesDraft(next);
+    setPreviewNumber(generatePreviewNumber(next));
   };
 
   const handleSavePrefixes = async () => {
-    if (!token || savingPrefixes) return;
-    if (draftPrefixes.length === 0) {
-      setPrefixError('يجب تحديد خانة واحدة مسموحة على الأقل.');
-      return;
-    }
-
     setSavingPrefixes(true);
-    setPrefixError('');
-    setPrefixSuccess('');
     try {
-      const updated = await saveAdminPrefixes(token, draftPrefixes);
-      setSavedPrefixes(updated);
-      setDraftPrefixes(updated);
-      setOverview((prev) => (prev ? { ...prev, allowedPrefixes: updated } : prev));
-      setPrefixSuccess('تم حفظ الخانات المسموحة. ستُطبّق فوراً على الأرقام الجديدة.');
+      const saved = await saveAdminPrefixes(authToken, prefixesDraft);
+      setPrefixesDraft(saved);
+      setPreviewNumber(generatePreviewNumber(saved));
+      showToast('تم حفظ بدايات الأرقام بنجاح.');
+      void loadOverview();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        setToken(null);
-        setOverview(null);
-        setAuthError('انتهت جلسة الإدارة. يرجى تسجيل الدخول مرة أخرى.');
-      } else {
-        setPrefixError(
-          err instanceof ApiError ? err.message : 'تعذر حفظ الخانات المسموحة حالياً.'
-        );
-      }
+      showToast(err instanceof ApiError ? err.message : 'تعذر حفظ البدايات.', 'err');
     } finally {
       setSavingPrefixes(false);
     }
   };
 
-  // Unauthenticated full-screen split view
-  if (!token) {
-    const needsSetup = status && !status.configured;
+  const handleSaveSiteConfig = async () => {
+    setSavingConfig(true);
+    try {
+      const saved = await saveAdminSiteConfig(authToken, configDraft);
+      setConfigDraft(saved);
+      setOverview((prev) => (prev ? { ...prev, siteConfig: saved } : prev));
+      showToast('تم حفظ إعدادات الموقع بنجاح.');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'تعذر حفظ الإعدادات.', 'err');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
 
-    return (
-      <div className="flex min-h-screen w-full flex-col bg-white text-[#0D1117]">
-        <header className="w-full border-b border-[#EEF1F5] bg-white">
-          <div className="flex h-16 w-full items-center justify-between gap-6 px-5 sm:px-10 lg:px-14">
-            <div className="flex min-w-0 items-center gap-3">
-              <button
-                type="button"
-                onClick={onBackToApp}
-                className="shrink-0 whitespace-nowrap"
-                aria-label="العودة إلى الرئيسية"
-              >
-                <NumioLogo />
-              </button>
-              <span aria-hidden="true" className="text-[#D4DBE5]">
-                /
-              </span>
-              <span className="truncate text-[15px] font-semibold text-[#0D1117]">
-                لوحة التحكم
-              </span>
-            </div>
+  const runConfirm = async () => {
+    if (!confirmState || confirmBusy) return;
+    setConfirmBusy(true);
+    try {
+      await confirmState.onConfirm();
+      setConfirmState(null);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'فشل تنفيذ العملية.', 'err');
+    } finally {
+      setConfirmBusy(false);
+    }
+  };
 
+  const maxActivity = useMemo(() => {
+    if (!overview?.dailyActivity?.length) return 1;
+    return Math.max(
+      1,
+      ...overview.dailyActivity.map((d) => Math.max(d.messages, d.users))
+    );
+  }, [overview]);
+
+  const maxPrefixCount = useMemo(() => {
+    if (!overview?.prefixDistribution?.length) return 1;
+    return Math.max(1, ...overview.prefixDistribution.map((p) => p.count));
+  }, [overview]);
+
+  const stats = overview?.stats;
+  const currentTabMeta = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
+
+  const renderSidebarContent = () => (
+    <div className="flex h-full flex-col bg-[#0F172A] text-[#CBD5E1]">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-4">
+        <div className="flex items-center gap-2.5">
+          <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#1D63ED] text-white">
+            <Shield className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div className="leading-tight">
+            <p className="text-[13.5px] font-bold text-white">إدارة Numio</p>
+            <p className="text-[10.5px] text-[#94A3B8]">لوحة التحكم التنفيذية</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setMobileSidebarOpen(false)}
+          aria-label="إغلاق القائمة"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#94A3B8] hover:bg-white/10 hover:text-white lg:hidden"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="أقسام لوحة التحكم">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(item.id);
+                setMobileSidebarOpen(false);
+              }}
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-colors ${
+                active
+                  ? 'bg-[#1D63ED] text-white'
+                  : 'text-[#CBD5E1] hover:bg-white/8 hover:text-white'
+              }`}
+            >
+              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">{item.label}</span>
+              {item.id === 'users' && stats && stats.bannedUsers > 0 && (
+                <span className="mr-auto rounded-md bg-[#EF4444]/20 px-1.5 py-0.5 text-[10.5px] font-semibold text-[#FCA5A5] tabular-nums">
+                  {stats.bannedUsers}
+                </span>
+              )}
+              {item.id === 'sessions' && stats && stats.onlineNow > 0 && (
+                <span className="mr-auto inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#6EE7B7] tabular-nums">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
+                  {stats.onlineNow}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="shrink-0 space-y-2 border-t border-white/10 p-3">
+        {configDraft.maintenanceMode && (
+          <div className="flex items-center gap-2 rounded-lg bg-[#F59E0B]/15 px-3 py-1.5 text-[11.5px] font-medium text-[#FCD34D]">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>وضع الصيانة مفعّل</span>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={onBackToApp}
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-[12.5px] font-medium text-white transition-colors hover:bg-white/12"
+        >
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>العودة إلى التطبيق</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-[100dvh] w-full bg-[#F5F7FA] text-[#0D1117]" dir="rtl">
+      {/* Desktop Sidebar */}
+      <aside className="hidden w-[236px] shrink-0 lg:sticky lg:top-0 lg:block lg:h-[100dvh]">
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileSidebarOpen && (
+        <div
+          className="fixed inset-0 z-50 flex bg-[#0D1117]/50 backdrop-blur-[1px] lg:hidden"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileSidebarOpen(false);
+          }}
+        >
+          <div className="h-full w-[256px] max-w-[82vw] shadow-2xl">
+            {renderSidebarContent()}
+          </div>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#E4E8EE] bg-white px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
-              onClick={onBackToApp}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-4 text-[14px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+              onClick={() => setMobileSidebarOpen(true)}
+              aria-label="فتح القائمة"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E4E8EE] text-[#525D6A] hover:bg-[#F5F7FA] lg:hidden"
             >
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              <span>العودة للتطبيق</span>
+              <Menu className="h-4 w-4" />
             </button>
-          </div>
-        </header>
-
-        <main className="grid w-full flex-1 grid-cols-1 lg:grid-cols-2">
-          <div className="flex items-center justify-center px-5 py-12 sm:px-12 lg:px-16">
-            <div className="w-full max-w-[440px]">
-              <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF4FF] text-[#1D63ED]">
-                <ShieldCheck className="h-6 w-6" aria-hidden="true" />
-              </div>
-
-              {loadingStatus ? (
-                <div className="space-y-2">
-                  <h1 className="text-[24px] font-bold text-[#0D1117]">لوحة التحكم</h1>
-                  <p className="text-[14px] text-[#525D6A]">جاري التحقق من إعدادات الإدارة...</p>
-                </div>
-              ) : statusError ? (
-                <div className="space-y-4">
-                  <h1 className="text-[24px] font-bold text-[#0D1117]">لوحة التحكم</h1>
-                  <p className="text-[14px] font-medium text-[#C0362C]" role="alert">
-                    {statusError}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void loadStatus()}
-                    className="inline-flex h-11 items-center justify-center rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9]"
-                  >
-                    إعادة المحاولة
-                  </button>
-                </div>
-              ) : status && !status.databaseConfigured ? (
-                <div className="space-y-3">
-                  <h1 className="text-[24px] font-bold text-[#0D1117]">
-                    قاعدة البيانات غير متصلة
-                  </h1>
-                  <p className="text-[14px] leading-[1.7] text-[#525D6A]">
-                    يرجى إضافة متغير{' '}
-                    <span className="font-medium text-[#0D1117]" dir="ltr">
-                      DATABASE_URL
-                    </span>{' '}
-                    في إعدادات البيئة لتفعيل حفظ إعدادات الخانات المسموحة وإدارة الحسابات.
-                  </p>
-                </div>
-              ) : needsSetup ? (
-                <form onSubmit={handleSetup} className="space-y-5" noValidate>
-                  <div>
-                    <h1 className="text-[24px] font-bold text-[#0D1117]">
-                      إعداد كلمة مرور لوحة التحكم
-                    </h1>
-                    <p className="mt-2 text-[14px] leading-[1.7] text-[#525D6A]">
-                      هذه المرة الأولى لفتح لوحة التحكم. اختر كلمة مرور لحماية إعدادات بدايات
-                      الأرقام في Numio.
-                    </p>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="admin-setup-passcode"
-                      className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                    >
-                      كلمة مرور الإدارة
-                    </label>
-                    <div className="relative" dir="ltr">
-                      <input
-                        id="admin-setup-passcode"
-                        type={showPasscode ? 'text' : 'password'}
-                        value={passcode}
-                        onChange={(e) => setPasscode(e.target.value)}
-                        placeholder="6 أحرف على الأقل"
-                        autoComplete="new-password"
-                        maxLength={128}
-                        className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPasscode((prev) => !prev)}
-                        aria-label={showPasscode ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[#687382] hover:text-[#0D1117]"
-                      >
-                        {showPasscode ? (
-                          <EyeOff className="h-4 w-4" aria-hidden="true" />
-                        ) : (
-                          <Eye className="h-4 w-4" aria-hidden="true" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="admin-setup-confirm"
-                      className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                    >
-                      تأكيد كلمة مرور الإدارة
-                    </label>
-                    <input
-                      id="admin-setup-confirm"
-                      type={showPasscode ? 'text' : 'password'}
-                      dir="ltr"
-                      value={confirmPasscode}
-                      onChange={(e) => setConfirmPasscode(e.target.value)}
-                      placeholder="أعد إدخال كلمة المرور"
-                      autoComplete="new-password"
-                      maxLength={128}
-                      className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                    />
-                  </div>
-
-                  {authError && (
-                    <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
-                      {authError}
-                    </p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={authSubmitting}
-                    className="h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
-                  >
-                    {authSubmitting ? 'جاري الحفظ...' : 'حفظ والدخول للوحة التحكم'}
-                  </button>
-                </form>
-              ) : (
-                <form onSubmit={handleLogin} className="space-y-5" noValidate>
-                  <div>
-                    <h1 className="text-[24px] font-bold text-[#0D1117]">دخول لوحة التحكم</h1>
-                    <p className="mt-2 text-[14px] leading-[1.7] text-[#525D6A]">
-                      أدخل كلمة مرور الإدارة للتحكم في الخانات المسموحة لبداية أرقام المستخدمين.
-                    </p>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="admin-login-passcode"
-                      className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                    >
-                      كلمة مرور الإدارة
-                    </label>
-                    <div className="relative" dir="ltr">
-                      <input
-                        id="admin-login-passcode"
-                        type={showPasscode ? 'text' : 'password'}
-                        value={passcode}
-                        onChange={(e) => setPasscode(e.target.value)}
-                        placeholder="••••••••"
-                        autoComplete="current-password"
-                        maxLength={128}
-                        className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPasscode((prev) => !prev)}
-                        aria-label={showPasscode ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[#687382] hover:text-[#0D1117]"
-                      >
-                        {showPasscode ? (
-                          <EyeOff className="h-4 w-4" aria-hidden="true" />
-                        ) : (
-                          <Eye className="h-4 w-4" aria-hidden="true" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  {authError && (
-                    <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
-                      {authError}
-                    </p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={authSubmitting}
-                    className="h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
-                  >
-                    {authSubmitting ? 'جاري التحقق...' : 'دخول'}
-                  </button>
-                </form>
-              )}
-            </div>
-          </div>
-
-          <div className="hidden flex-col justify-center border-r border-[#EEF1F5] bg-[#F5F7FA] px-12 py-16 lg:flex xl:px-20">
-            <div className="max-w-[460px]">
-              <h2 className="text-balance text-[30px] font-bold leading-[1.3] tracking-[-0.02em] text-[#0D1117]">
-                تحكّم كامل في بدايات أرقام Numio.
-              </h2>
-              <p className="mt-4 text-[15px] leading-[1.75] text-[#525D6A]">
-                حدد الخانات المسموحة لأول رقمين (مثل 01 أو 02 أو 55) ليتم توليد أرقام المستخدمين
-                الجدد من خلالها فقط، مع بقاء الحسابات الحالية تعمل بشكل طبيعي دون تأثر.
-              </p>
-              <div className="mt-8 space-y-3 border-t border-[#E4E8EE] pt-6 text-[14px] text-[#525D6A] tabular-nums">
-                <p>
-                  <span className="font-semibold text-[#0D1117]" dir="ltr">
-                    01
-                  </span>{' '}
-                  — مثال:{' '}
-                  <span className="text-[#0D1117]" dir="ltr">
-                    01482910374
-                  </span>
-                </p>
-                <p>
-                  <span className="font-semibold text-[#0D1117]" dir="ltr">
-                    02
-                  </span>{' '}
-                  — مثال:{' '}
-                  <span className="text-[#0D1117]" dir="ltr">
-                    02751039482
-                  </span>
-                </p>
-                <p>
-                  <span className="font-semibold text-[#0D1117]" dir="ltr">
-                    55
-                  </span>{' '}
-                  — مثال:{' '}
-                  <span className="text-[#0D1117]" dir="ltr">
-                    55918304721
-                  </span>
-                </p>
-              </div>
-            </div>
-          </div>
-        </main>
-      </div>
-    );
-  }
-
-  // Authenticated full-screen Admin Dashboard (Edge-to-Edge, Zero Cards)
-  return (
-    <div className="flex min-h-screen w-full flex-col bg-white text-[#0D1117]">
-      <header className="sticky top-0 z-20 w-full border-b border-[#E4E8EE] bg-white">
-        <div className="flex h-16 w-full items-center justify-between gap-4 px-5 sm:px-8 lg:px-12">
-          <div className="flex min-w-0 items-center gap-3">
-            <NumioLogo size="sm" />
-            <span aria-hidden="true" className="text-[#D4DBE5]">
-              /
-            </span>
-            <h1 className="truncate text-[16px] font-semibold text-[#0D1117]">لوحة التحكم</h1>
+            <h1 className="truncate text-[15px] font-bold text-[#0D1117]">
+              {currentTabMeta.label}
+            </h1>
+            {stats && (
+              <span className="hidden items-center gap-1.5 rounded-lg bg-[#EEF6F0] px-2 py-0.5 text-[11.5px] font-medium text-[#17693E] tabular-nums sm:inline-flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#22C55E]" />
+                {stats.onlineNow} متصل الآن
+              </span>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
-              onClick={() => void loadOverview(token)}
-              aria-label="تحديث البيانات"
-              disabled={loadingOverview}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-[#525D6A] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117] disabled:opacity-60"
+              onClick={refreshActiveTab}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3 text-[12px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
             >
               <RefreshCw
-                className={`h-4 w-4 ${loadingOverview ? 'animate-spin' : ''}`}
+                className={`h-3.5 w-3.5 text-[#525D6A] ${loadingOverview ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
+              <span className="hidden sm:inline">تحديث</span>
             </button>
-
-            <button
-              type="button"
-              onClick={onBackToApp}
-              className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
-            >
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">العودة للتطبيق</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[13px] font-medium text-[#C0362C] transition-colors hover:border-[#F3D3CF] hover:bg-[#FFF6F5]"
-            >
-              <LogOut className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">تسجيل الخروج</span>
-            </button>
+            <div className="hidden h-5 w-px bg-[#E4E8EE] sm:block" />
+            <div className="hidden sm:block">
+              <NumioLogo size="sm" />
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
 
-      <main className="w-full flex-1">
-        {overviewError && (
-          <div
-            className="border-b border-[#F3D3CF] bg-[#FFF6F5] px-5 py-3 text-[14px] font-medium text-[#C0362C] sm:px-8 lg:px-12"
-            role="alert"
-          >
-            {overviewError}
+        {/* Global Toast */}
+        {toast && (
+          <div className="fixed bottom-5 left-5 z-50">
+            <div
+              role="status"
+              className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-[13px] font-medium shadow-lg ${
+                toast.tone === 'ok'
+                  ? 'border-[#DCE6FA] bg-[#0F172A] text-white'
+                  : 'border-[#F5C6C2] bg-[#B42318] text-white'
+              }`}
+            >
+              {toast.tone === 'ok' ? (
+                <Check className="h-4 w-4 text-[#60A5FA]" />
+              ) : (
+                <AlertTriangle className="h-4 w-4 text-[#FECACA]" />
+              )}
+              <span>{toast.text}</span>
+            </div>
           </div>
         )}
 
-        {/* Full-Width 4-Column KPI Strip */}
-        <section
-          aria-label="ملخص التطبيق"
-          className="grid w-full grid-cols-2 divide-y divide-[#E4E8EE] border-b border-[#E4E8EE] bg-white lg:grid-cols-4 lg:divide-x lg:divide-x-reverse lg:divide-y-0"
-        >
-          <div className="px-5 py-6 sm:px-8 lg:px-12">
-            <p className="text-[13px] text-[#687382]">إجمالي المستخدمين</p>
-            <p className="mt-2 text-[30px] font-bold text-[#0D1117] tabular-nums">
-              {overview ? overview.stats.totalUsers : '—'}
-            </p>
-          </div>
-          <div className="border-r border-[#E4E8EE] px-5 py-6 sm:px-8 lg:border-r-0 lg:px-12">
-            <p className="text-[13px] text-[#687382]">الخانات المسموحة</p>
-            <p className="mt-2 text-[30px] font-bold text-[#1D63ED] tabular-nums">
-              {overview ? overview.allowedPrefixes.length : '—'}
-            </p>
-          </div>
-          <div className="px-5 py-6 sm:px-8 lg:px-12">
-            <p className="text-[13px] text-[#687382]">إجمالي الرسائل</p>
-            <p className="mt-2 text-[30px] font-bold text-[#0D1117] tabular-nums">
-              {overview ? overview.stats.totalMessages : '—'}
-            </p>
-          </div>
-          <div className="border-r border-[#E4E8EE] px-5 py-6 sm:px-8 lg:border-r-0 lg:px-12">
-            <p className="text-[13px] text-[#687382]">جهات الاتصال</p>
-            <p className="mt-2 text-[30px] font-bold text-[#0D1117] tabular-nums">
-              {overview ? overview.stats.totalContacts : '—'}
-            </p>
-          </div>
-        </section>
-
-        {/* Full-Width Split: Allowed 2-Digit Prefixes & Live Examples */}
-        <section
-          aria-labelledby="prefixes-heading"
-          className="grid w-full grid-cols-1 divide-y divide-[#E4E8EE] border-b border-[#E4E8EE] lg:grid-cols-12 lg:divide-x lg:divide-x-reverse lg:divide-y-0"
-        >
-          <div className="px-5 py-7 sm:px-8 lg:col-span-7 lg:px-12 lg:py-9">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2
-                  id="prefixes-heading"
-                  className="text-[19px] font-semibold text-[#0D1117]"
-                >
-                  الخانات المسموحة لبداية الأرقام
-                </h2>
-                <p className="mt-1.5 max-w-[56ch] text-[14px] leading-[1.7] text-[#525D6A]">
-                  أول خانتين من كل رقم Numio جديد يتم اختيارهما حصراً من هذه القائمة (مثال: 01،
-                  02، 55).
-                </p>
-              </div>
-              {hasPrefixChanges && (
-                <span className="text-[13px] font-medium text-[#1D63ED]">تعديلات غير محفوظة</span>
-              )}
-            </div>
-
-            {/* Add 2-digit prefix form */}
-            <form
-              onSubmit={handleAddPrefix}
-              className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-end"
-              noValidate
-            >
-              <div className="flex-1 max-w-xs">
-                <label
-                  htmlFor="new-prefix-input"
-                  className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                >
-                  إضافة بداية جديدة (خانتين)
-                </label>
-                <input
-                  id="new-prefix-input"
-                  type="text"
-                  inputMode="numeric"
-                  dir="ltr"
-                  maxLength={2}
-                  value={prefixInput}
-                  onChange={(e) => {
-                    setPrefixInput(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 2));
-                    setPrefixError('');
-                  }}
-                  placeholder="55"
-                  className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-4 text-left text-[16px] font-semibold tracking-[0.14em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                />
+        <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6">
+          {globalError && (
+            <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-[#F0D4D1] bg-[#FFF5F4] px-4 py-3 text-[13px] text-[#B42318]">
+              <div className="flex items-center gap-2">
+                <Database className="h-4 w-4 shrink-0" />
+                <span>{globalError}</span>
               </div>
               <button
-                type="submit"
-                className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-[#F5F7FA] px-5 text-[14px] font-medium text-[#0D1117] transition-colors hover:border-[#B9C3D1] hover:bg-[#ECEFF4]"
+                type="button"
+                onClick={() => void loadOverview()}
+                className="shrink-0 rounded-lg border border-[#E5B8B3] bg-white px-3 py-1 text-[12px] font-medium hover:bg-[#FFF0EE]"
               >
-                <Plus className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                <span>إضافة خانة</span>
+                إعادة المحاولة
               </button>
-            </form>
+            </div>
+          )}
 
-            {/* Interactive Removable Prefix List */}
-            <div className="mt-6">
-              <div className="mb-2.5 flex items-center justify-between gap-2 text-[13px]">
-                <span className="font-medium text-[#525D6A]">
-                  الخانات المفعّلة حالياً ({draftPrefixes.length})
-                </span>
-                {hasPrefixChanges && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDraftPrefixes(savedPrefixes);
-                      setPrefixError('');
-                      setPrefixSuccess('');
-                    }}
-                    className="whitespace-nowrap font-medium text-[#525D6A] hover:text-[#0D1117]"
-                  >
-                    تراجع عن التعديلات
-                  </button>
-                )}
+          {/* 1. OVERVIEW */}
+          {activeTab === 'overview' && (
+            <div className="space-y-5">
+              {/* 8 KPI Cards */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {[
+                  {
+                    label: 'إجمالي المستخدمين',
+                    value: stats?.totalUsers ?? 0,
+                    sub: `+${stats?.newUsersLast7d ?? 0} آخر 7 أيام`,
+                    icon: Users,
+                    accent: 'text-[#1D63ED] bg-[#EEF4FF]',
+                  },
+                  {
+                    label: 'متصلون الآن',
+                    value: stats?.onlineNow ?? 0,
+                    sub: `${stats?.activeSessions ?? 0} جلسة نشطة`,
+                    icon: Activity,
+                    accent: 'text-[#17693E] bg-[#EEF6F0]',
+                  },
+                  {
+                    label: 'إجمالي الرسائل',
+                    value: stats?.totalMessages ?? 0,
+                    sub: `+${stats?.newMessagesLast7d ?? 0} آخر 7 أيام`,
+                    icon: MessageSquare,
+                    accent: 'text-[#1D63ED] bg-[#EEF4FF]',
+                  },
+                  {
+                    label: 'المكالمات المسجلة',
+                    value: stats?.totalCalls ?? 0,
+                    sub: `${stats?.completedCalls ?? 0} مكتملة · ${formatDuration(stats?.totalCallDurationSec ?? 0)}`,
+                    icon: PhoneCall,
+                    accent: 'text-[#0F766E] bg-[#ECFDF5]',
+                  },
+                  {
+                    label: 'حجم المرفقات',
+                    value: formatBytes(stats?.totalAttachmentBytes ?? 0),
+                    sub: `${stats?.totalAttachments ?? 0} مرفق`,
+                    icon: HardDrive,
+                    accent: 'text-[#5B21B6] bg-[#F5F3FF]',
+                    raw: true,
+                  },
+                  {
+                    label: 'المصادقة الثنائية (2FA)',
+                    value: stats?.usersWith2FA ?? 0,
+                    sub: `${stats?.usersWithEmail ?? 0} بريد مربوط`,
+                    icon: ShieldCheck,
+                    accent: 'text-[#1D63ED] bg-[#EEF4FF]',
+                  },
+                  {
+                    label: 'الحسابات المحظورة',
+                    value: stats?.bannedUsers ?? 0,
+                    sub: `${stats?.deletedMessages ?? 0} رسالة محذوفة`,
+                    icon: Ban,
+                    accent: 'text-[#B42318] bg-[#FFF2F0]',
+                  },
+                  {
+                    label: 'عمليات الحظر',
+                    value: stats?.totalBlocks ?? 0,
+                    sub: `${stats?.totalContacts ?? 0} جهة اتصال`,
+                    icon: ShieldOff,
+                    accent: 'text-[#9A5800] bg-[#FFF5E8]',
+                  },
+                ].map((kpi) => {
+                  const Icon = kpi.icon;
+                  return (
+                    <div
+                      key={kpi.label}
+                      className="rounded-xl border border-[#E4E8EE] bg-white p-3.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[12px] font-medium text-[#525D6A]">
+                          {kpi.label}
+                        </span>
+                        <span className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${kpi.accent}`}>
+                          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                        </span>
+                      </div>
+                      <p className="mt-2 text-[22px] font-bold leading-none text-[#0D1117] tabular-nums">
+                        {loadingOverview && !overview ? '—' : kpi.raw ? kpi.value : Number(kpi.value).toLocaleString('en-US')}
+                      </p>
+                      <p className="mt-1.5 truncate text-[11px] text-[#687382] tabular-nums">
+                        {kpi.sub}
+                      </p>
+                    </div>
+                  );
+                })}
               </div>
 
-              {draftPrefixes.length === 0 ? (
-                <p className="border-y border-dashed border-[#D4DBE5] px-4 py-6 text-center text-[13px] text-[#687382]">
-                  {loadingOverview ? 'جاري تحميل الخانات...' : 'لا توجد خانات مضافة بعد.'}
-                </p>
-              ) : (
-                <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5 md:grid-cols-7">
-                  {draftPrefixes.map((prefix) => (
-                    <button
-                      key={prefix}
-                      type="button"
-                      onClick={() => handleRemovePrefix(prefix)}
-                      aria-label={`إزالة الخانة ${prefix}`}
-                      className="group flex h-11 items-center justify-between gap-2 rounded-xl border border-[#DCE2EA] bg-[#F8FAFC] px-3 text-[15px] font-bold text-[#0D1117] tabular-nums transition-colors hover:border-[#F3D3CF] hover:bg-[#FFF6F5]"
-                    >
-                      <span dir="ltr" className="tracking-[0.06em]">
-                        {prefix}
+              {/* Activity Chart + Prefix Distribution */}
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+                <section className="rounded-xl border border-[#E4E8EE] bg-white p-4 xl:col-span-8">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEF1F5] pb-3">
+                    <div>
+                      <h2 className="text-[14px] font-bold text-[#0D1117]">نشاط آخر 14 يوماً</h2>
+                      <p className="text-[11.5px] text-[#687382]">عدد الرسائل والمستخدمين الجدد يومياً</p>
+                    </div>
+                    <div className="flex items-center gap-4 text-[11.5px] text-[#525D6A]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-xs bg-[#1D63ED]" />
+                        رسائل
                       </span>
-                      <X
-                        className="h-3.5 w-3.5 shrink-0 text-[#687382] transition-colors group-hover:text-[#C0362C]"
-                        aria-hidden="true"
-                      />
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-xs bg-[#10B981]" />
+                        مستخدمون جدد
+                      </span>
+                    </div>
+                  </div>
+
+                  {hoveredDay ? (
+                    <div className="mt-2 flex items-center gap-3 text-[12px] text-[#0D1117] tabular-nums">
+                      <span className="font-semibold">{formatShortDay(hoveredDay.day)}</span>
+                      <span className="text-[#1D63ED]">رسائل: {hoveredDay.messages}</span>
+                      <span className="text-[#059669]">مستخدمون: {hoveredDay.users}</span>
+                    </div>
+                  ) : (
+                    <div className="mt-2 h-[18px] text-[11.5px] text-[#687382]">
+                      مرّر فوق الأعمدة لعرض التفاصيل اليومية
+                    </div>
+                  )}
+
+                  <div className="mt-3 flex h-[180px] items-end gap-1.5 border-b border-[#EEF1F5] pb-2 pt-4">
+                    {(overview?.dailyActivity ?? []).map((item) => {
+                      const msgPct = Math.max(3, Math.round((item.messages / maxActivity) * 100));
+                      const userPct = item.users > 0 ? Math.max(5, Math.round((item.users / maxActivity) * 100)) : 2;
+                      return (
+                        <div
+                          key={item.day}
+                          onMouseEnter={() => setHoveredDay(item)}
+                          onMouseLeave={() => setHoveredDay(null)}
+                          className="group flex h-full flex-1 flex-col items-center justify-end gap-1"
+                        >
+                          <div className="flex h-full w-full items-end justify-center gap-0.5">
+                            <div
+                              style={{ height: `${msgPct}%` }}
+                              className="w-full max-w-[14px] rounded-t-sm bg-[#1D63ED]/85 transition-colors group-hover:bg-[#1D63ED]"
+                              title={`${item.messages} رسالة`}
+                            />
+                            <div
+                              style={{ height: `${userPct}%` }}
+                              className="w-full max-w-[10px] rounded-t-sm bg-[#10B981]/85 transition-colors group-hover:bg-[#059669]"
+                              title={`${item.users} مستخدم`}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {!overview?.dailyActivity?.length && (
+                      <div className="flex h-full w-full items-center justify-center text-[12.5px] text-[#687382]">
+                        لا توجد بيانات نشاط بعد
+                      </div>
+                    )}
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-[10.5px] text-[#687382] tabular-nums">
+                    {(overview?.dailyActivity ?? [])
+                      .filter((_, idx, arr) => idx === 0 || idx === arr.length - 1 || idx % 3 === 0)
+                      .map((item) => (
+                        <span key={item.day}>{formatShortDay(item.day)}</span>
+                      ))}
+                  </div>
+                </section>
+
+                <section className="rounded-xl border border-[#E4E8EE] bg-white p-4 xl:col-span-4">
+                  <div className="flex items-center justify-between border-b border-[#EEF1F5] pb-3">
+                    <div>
+                      <h2 className="text-[14px] font-bold text-[#0D1117]">توزيع بدايات الأرقام</h2>
+                      <p className="text-[11.5px] text-[#687382]">عدد الحسابات لكل بادئة</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('settings')}
+                      className="text-[12px] font-medium text-[#1D63ED] hover:underline"
+                    >
+                      إدارة
+                    </button>
+                  </div>
+
+                  <div className="mt-3 space-y-2.5">
+                    {(overview?.prefixDistribution ?? []).map((row) => {
+                      const pct = Math.max(4, Math.round((row.count / maxPrefixCount) * 100));
+                      return (
+                        <div key={row.prefix} className="space-y-1">
+                          <div className="flex items-center justify-between text-[12px] tabular-nums">
+                            <span dir="ltr" className="font-semibold text-[#0D1117]">
+                              {row.prefix}•••••••••
+                            </span>
+                            <span className="text-[#525D6A]">{row.count} حساب</span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-[#EEF1F5]">
+                            <div
+                              style={{ width: `${pct}%` }}
+                              className="h-full rounded-full bg-[#1D63ED]"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {!overview?.prefixDistribution?.length && (
+                      <p className="py-8 text-center text-[12.5px] text-[#687382]">لا توجد حسابات بعد</p>
+                    )}
+                  </div>
+                </section>
+              </div>
+
+              {/* Recent Users & Recent Logs */}
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+                <section className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white xl:col-span-7">
+                  <div className="flex items-center justify-between border-b border-[#EEF1F5] px-4 py-3">
+                    <h2 className="text-[14px] font-bold text-[#0D1117]">أحدث المستخدمين</h2>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('users')}
+                      className="text-[12px] font-medium text-[#1D63ED] hover:underline"
+                    >
+                      عرض الكل
+                    </button>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-right text-[12.5px]">
+                      <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
+                        <tr>
+                          <th className="px-4 py-2 font-medium">الرقم</th>
+                          <th className="px-4 py-2 font-medium">الاسم</th>
+                          <th className="px-4 py-2 font-medium">الحماية</th>
+                          <th className="px-4 py-2 font-medium">تاريخ التسجيل</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EEF1F5]">
+                        {(overview?.recentUsers ?? []).map((u) => (
+                          <tr key={u.id} className="hover:bg-[#FAFBFD]">
+                            <td className="px-4 py-2.5 font-semibold text-[#0D1117] tabular-nums" dir="ltr">
+                              {u.numioNumber}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <span className="text-[#0D1117]">{u.displayName}</span>
+                              {u.isAdmin && (
+                                <span className="mr-1.5 rounded bg-[#EEF4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D63ED]">
+                                  أدمن
+                                </span>
+                              )}
+                              {u.isBanned && (
+                                <span className="mr-1.5 rounded bg-[#FFF2F0] px-1.5 py-0.5 text-[10px] font-semibold text-[#B42318]">
+                                  محظور
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-[11.5px] text-[#525D6A]">
+                              {u.totpEnabled ? '2FA مفعّل' : u.hasEmail ? 'بريد مربوط' : u.hasPassword ? 'كلمة مرور' : 'بدون حماية'}
+                            </td>
+                            <td className="px-4 py-2.5 text-[#687382] tabular-nums">
+                              {formatDateTime(u.createdAt)}
+                            </td>
+                          </tr>
+                        ))}
+                        {!overview?.recentUsers?.length && (
+                          <tr>
+                            <td colSpan={4} className="px-4 py-8 text-center text-[#687382]">
+                              لا يوجد مستخدمون مسجلون حالياً
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <section className="rounded-xl border border-[#E4E8EE] bg-white xl:col-span-5">
+                  <div className="flex items-center justify-between border-b border-[#EEF1F5] px-4 py-3">
+                    <h2 className="text-[14px] font-bold text-[#0D1117]">آخر العمليات الإدارية</h2>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('logs')}
+                      className="text-[12px] font-medium text-[#1D63ED] hover:underline"
+                    >
+                      السجل الكامل
+                    </button>
+                  </div>
+                  <div className="divide-y divide-[#EEF1F5]">
+                    {(overview?.recentLogs ?? []).slice(0, 6).map((log) => (
+                      <div key={log.id} className="px-4 py-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[12.5px] font-semibold text-[#0D1117]">
+                            {actionLabel(log.action)}
+                          </span>
+                          <span className="text-[11px] text-[#687382] tabular-nums">
+                            {formatDateTime(log.createdAt)}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-[11.5px] text-[#525D6A]">
+                          {log.target ? `${log.target} · ` : ''}
+                          {log.details || log.actorLabel}
+                        </p>
+                      </div>
+                    ))}
+                    {!overview?.recentLogs?.length && (
+                      <p className="px-4 py-8 text-center text-[12.5px] text-[#687382]">
+                        لا توجد عمليات مسجلة بعد
+                      </p>
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )}
+
+          {/* 2. USERS */}
+          {activeTab === 'users' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E4E8EE] bg-white p-3.5">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setUsersPage(0);
+                    void loadUsers();
+                  }}
+                  className="relative w-full max-w-sm"
+                >
+                  <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#687382]" />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="ابحث بالرقم أو الاسم أو البريد..."
+                    className="h-9 w-full rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pl-3 pr-9 text-[13px] text-[#0D1117] focus:border-[#1D63ED] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                  />
+                </form>
+
+                <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F5F7FA] p-1">
+                  {[
+                    { id: 'all', label: 'الكل' },
+                    { id: 'active', label: 'نشط' },
+                    { id: 'banned', label: 'محظور' },
+                    { id: 'email', label: 'بريد مربوط' },
+                    { id: '2fa', label: '2FA' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        setUserStatusFilter(f.id);
+                        setUsersPage(0);
+                      }}
+                      className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                        userStatusFilter === f.id
+                          ? 'bg-white text-[#0D1117] shadow-xs'
+                          : 'text-[#525D6A] hover:text-[#0D1117]'
+                      }`}
+                    >
+                      {f.label}
                     </button>
                   ))}
                 </div>
-              )}
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-right text-[12.5px]">
+                    <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
+                      <tr>
+                        <th className="px-4 py-2.5 font-medium">المستخدم</th>
+                        <th className="px-4 py-2.5 font-medium">البريد</th>
+                        <th className="px-4 py-2.5 font-medium">الحالة</th>
+                        <th className="px-4 py-2.5 font-medium">الرسائل</th>
+                        <th className="px-4 py-2.5 font-medium">الجلسات</th>
+                        <th className="px-4 py-2.5 font-medium">آخر نشاط</th>
+                        <th className="px-4 py-2.5 font-medium text-left">إدارة</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EEF1F5]">
+                      {users.map((u) => (
+                        <tr key={u.id} className="hover:bg-[#FAFBFD]">
+                          <td className="px-4 py-2.5">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`h-2 w-2 shrink-0 rounded-full ${
+                                  u.isBanned ? 'bg-[#EF4444]' : u.onlineNow ? 'bg-[#22C55E]' : 'bg-[#CBD5E1]'
+                                }`}
+                              />
+                              <div>
+                                <p className="font-semibold text-[#0D1117]">
+                                  {u.displayName}
+                                  {u.isAdmin && (
+                                    <span className="mr-1.5 rounded bg-[#EEF4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D63ED]">
+                                      أدمن
+                                    </span>
+                                  )}
+                                </p>
+                                <p className="text-[11.5px] text-[#687382] tabular-nums" dir="ltr">
+                                  {u.numioNumber}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-2.5 text-[#525D6A]" dir="ltr">
+                            {u.email || '—'}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <div className="flex flex-wrap items-center gap-1">
+                              {u.isBanned ? (
+                                <span className="rounded bg-[#FFF2F0] px-1.5 py-0.5 text-[11px] font-medium text-[#B42318]">
+                                  محظور
+                                </span>
+                              ) : (
+                                <span className="rounded bg-[#EEF6F0] px-1.5 py-0.5 text-[11px] font-medium text-[#17693E]">
+                                  نشط
+                                </span>
+                              )}
+                              {u.totpEnabled && (
+                                <span className="rounded bg-[#EEF4FF] px-1.5 py-0.5 text-[11px] font-medium text-[#1D63ED]">
+                                  2FA
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-2.5 text-[#0D1117] tabular-nums">{u.sentMessages}</td>
+                          <td className="px-4 py-2.5 text-[#0D1117] tabular-nums">{u.activeSessions}</td>
+                          <td className="px-4 py-2.5 text-[#687382] tabular-nums">
+                            {formatDateTime(u.lastActiveAt || u.createdAt)}
+                          </td>
+                          <td className="px-4 py-2.5 text-left">
+                            <button
+                              type="button"
+                              onClick={() => openUserInspector(u)}
+                              className="inline-flex h-7 items-center rounded-lg border border-[#DCE2EA] bg-white px-2.5 text-[12px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                            >
+                              إدارة
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {!usersLoading && users.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="px-4 py-10 text-center text-[#687382]">
+                            لا يوجد مستخدمون مطابقون للبحث
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Pagination */}
+                <div className="flex items-center justify-between border-t border-[#EEF1F5] bg-[#FAFBFD] px-4 py-2.5 text-[12px] text-[#525D6A]">
+                  <span className="tabular-nums">
+                    إجمالي النتائج: <strong className="text-[#0D1117]">{usersTotal}</strong>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={usersPage === 0}
+                      onClick={() => setUsersPage((p) => Math.max(0, p - 1))}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#DCE2EA] bg-white disabled:opacity-40"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                    <span className="px-2 tabular-nums">صفحة {usersPage + 1}</span>
+                    <button
+                      type="button"
+                      disabled={(usersPage + 1) * USERS_PAGE_SIZE >= usersTotal}
+                      onClick={() => setUsersPage((p) => p + 1)}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#DCE2EA] bg-white disabled:opacity-40"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
+          )}
 
-            {prefixError && (
-              <p className="mt-4 text-[13px] font-medium text-[#C0362C]" role="alert">
-                {prefixError}
-              </p>
-            )}
+          {/* 3. MODERATION */}
+          {activeTab === 'moderation' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E4E8EE] bg-white p-3.5">
+                <div className="flex items-center gap-1 rounded-lg bg-[#F5F7FA] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setModSubTab('messages')}
+                    className={`rounded-md px-3 py-1.5 text-[12.5px] font-medium ${
+                      modSubTab === 'messages' ? 'bg-white text-[#0D1117] shadow-xs' : 'text-[#525D6A]'
+                    }`}
+                  >
+                    الرسائل
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModSubTab('threads')}
+                    className={`rounded-md px-3 py-1.5 text-[12.5px] font-medium ${
+                      modSubTab === 'threads' ? 'bg-white text-[#0D1117] shadow-xs' : 'text-[#525D6A]'
+                    }`}
+                  >
+                    المحادثات
+                  </button>
+                </div>
 
-            {prefixSuccess && (
-              <p
-                className="mt-4 flex items-center gap-1.5 text-[13px] font-medium text-[#1D63ED]"
-                role="status"
-              >
-                <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{prefixSuccess}</span>
-              </p>
-            )}
+                {modSubTab === 'messages' ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void loadModeration();
+                      }}
+                      className="relative"
+                    >
+                      <Search className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#687382]" />
+                      <input
+                        type="text"
+                        value={msgSearch}
+                        onChange={(e) => setMsgSearch(e.target.value)}
+                        placeholder="بحث في نص الرسائل أو الرقم..."
+                        className="h-8.5 w-56 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pl-3 pr-8 text-[12.5px] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
+                      />
+                    </form>
+                    <select
+                      value={msgKind}
+                      onChange={(e) => setMsgKind(e.target.value)}
+                      aria-label="نوع الرسالة"
+                      className="h-8.5 rounded-lg border border-[#DCE2EA] bg-white px-2.5 text-[12.5px] text-[#0D1117]"
+                    >
+                      <option value="all">جميع الأنواع</option>
+                      <option value="text">نص فقط</option>
+                      <option value="image">صور</option>
+                      <option value="file">ملفات</option>
+                      <option value="audio">صوتيات</option>
+                      <option value="deleted">محذوفة</option>
+                    </select>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void loadModeration();
+                    }}
+                    className="relative"
+                  >
+                    <Search className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#687382]" />
+                    <input
+                      type="text"
+                      value={threadSearch}
+                      onChange={(e) => setThreadSearch(e.target.value)}
+                      placeholder="بحث باسم المحادثة أو الرقم..."
+                      className="h-8.5 w-60 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pl-3 pr-8 text-[12.5px] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
+                    />
+                  </form>
+                )}
+              </div>
 
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-[#EEF1F5] pt-5">
-              <p className="text-[12px] text-[#687382]">
-                الحسابات المسجلة سابقاً تواصل تسجيل الدخول بشكل طبيعي حتى لو أُزيلت بدايتها.
-              </p>
+              <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
+                {modSubTab === 'messages' ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-right text-[12.5px]">
+                      <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
+                        <tr>
+                          <th className="px-4 py-2.5 font-medium">المرسل / الطرف</th>
+                          <th className="px-4 py-2.5 font-medium">المحتوى</th>
+                          <th className="px-4 py-2.5 font-medium">المرفق</th>
+                          <th className="px-4 py-2.5 font-medium">التاريخ</th>
+                          <th className="px-4 py-2.5 font-medium text-left">إجراء</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EEF1F5]">
+                        {messages.map((m) => (
+                          <tr key={m.id} className="hover:bg-[#FAFBFD]">
+                            <td className="px-4 py-2.5">
+                              <p className="font-medium text-[#0D1117] tabular-nums" dir="ltr">
+                                {m.ownerNumber}
+                              </p>
+                              <p className="text-[11px] text-[#687382]">{m.threadName}</p>
+                            </td>
+                            <td className="max-w-[360px] px-4 py-2.5">
+                              {m.deletedForAll ? (
+                                <span className="italic text-[#687382]">تم حذف هذه الرسالة</span>
+                              ) : (
+                                <p className="truncate text-[#0D1117]">{m.body || '—'}</p>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-[11.5px] text-[#525D6A]">
+                              {m.attKind ? `${m.attKind}: ${m.attName || ''}` : '—'}
+                            </td>
+                            <td className="px-4 py-2.5 text-[#687382] tabular-nums">
+                              {formatDateTime(m.createdAt)}
+                            </td>
+                            <td className="px-4 py-2.5 text-left">
+                              {!m.deletedForAll && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmState({
+                                      title: 'حذف الرسالة لدى الجميع',
+                                      description: 'سيتم إخفاء محتوى هذه الرسالة لدى جميع الأطراف بشكل دائم.',
+                                      confirmLabel: 'حذف الرسالة',
+                                      danger: true,
+                                      onConfirm: async () => {
+                                        await deleteAdminMessage(authToken, m.id);
+                                        showToast('تم حذف الرسالة بنجاح.');
+                                        void loadModeration();
+                                        void loadOverview();
+                                      },
+                                    })
+                                  }
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#F0D4D1] text-[#C0362C] hover:bg-[#FFF5F4]"
+                                  title="حذف الرسالة"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                        {!modLoading && messages.length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="px-4 py-10 text-center text-[#687382]">
+                              لا توجد رسائل مطابقة
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-right text-[12.5px]">
+                      <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
+                        <tr>
+                          <th className="px-4 py-2.5 font-medium">المحادثة</th>
+                          <th className="px-4 py-2.5 font-medium">المالك</th>
+                          <th className="px-4 py-2.5 font-medium">الطرف الآخر</th>
+                          <th className="px-4 py-2.5 font-medium">الرسائل</th>
+                          <th className="px-4 py-2.5 font-medium">آخر رسالة</th>
+                          <th className="px-4 py-2.5 font-medium text-left">إجراء</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EEF1F5]">
+                        {threads.map((t) => (
+                          <tr key={t.id} className="hover:bg-[#FAFBFD]">
+                            <td className="px-4 py-2.5 font-medium text-[#0D1117]">
+                              <span className="inline-flex items-center gap-1.5">
+                                {t.name}
+                                {t.hasPin && <Pin className="h-3 w-3 text-[#1D63ED]" />}
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 text-[#525D6A] tabular-nums" dir="ltr">
+                              {t.ownerNumber}
+                            </td>
+                            <td className="px-4 py-2.5 text-[#525D6A] tabular-nums" dir="ltr">
+                              {t.peerNumber || '—'}
+                            </td>
+                            <td className="px-4 py-2.5 text-[#0D1117] tabular-nums">{t.messagesCount}</td>
+                            <td className="px-4 py-2.5 text-[#687382] tabular-nums">
+                              {formatDateTime(t.lastMessageAt || t.createdAt)}
+                            </td>
+                            <td className="px-4 py-2.5 text-left">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmState({
+                                    title: 'حذف المحادثة نهائياً',
+                                    description: `سيتم حذف المحادثة "${t.name}" وجميع رسائلها لدى مالكها.`,
+                                    confirmLabel: 'حذف المحادثة',
+                                    danger: true,
+                                    onConfirm: async () => {
+                                      await deleteAdminThread(authToken, t.id);
+                                      showToast('تم حذف المحادثة.');
+                                      void loadModeration();
+                                      void loadOverview();
+                                    },
+                                  })
+                                }
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#F0D4D1] text-[#C0362C] hover:bg-[#FFF5F4]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                        {!modLoading && threads.length === 0 && (
+                          <tr>
+                            <td colSpan={6} className="px-4 py-10 text-center text-[#687382]">
+                              لا توجد محادثات مطابقة
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 4. STORAGE */}
+          {activeTab === 'storage' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {[
+                  { label: 'الصور', value: stats?.imagesCount ?? 0, icon: ImageIcon, tone: 'text-[#1D63ED] bg-[#EEF4FF]' },
+                  { label: 'الملفات', value: stats?.filesCount ?? 0, icon: FileText, tone: 'text-[#0F766E] bg-[#ECFDF5]' },
+                  { label: 'الصوتيات', value: stats?.audioCount ?? 0, icon: FileAudio, tone: 'text-[#5B21B6] bg-[#F5F3FF]' },
+                  { label: 'إجمالي الحجم', value: formatBytes(stats?.totalAttachmentBytes ?? 0), icon: HardDrive, tone: 'text-[#0D1117] bg-[#F1F5F9]', raw: true },
+                ].map((c) => {
+                  const Icon = c.icon;
+                  return (
+                    <div key={c.label} className="rounded-xl border border-[#E4E8EE] bg-white p-3.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[12px] text-[#525D6A]">{c.label}</span>
+                        <span className={`inline-flex h-7 w-7 items-center justify-center rounded-lg ${c.tone}`}>
+                          <Icon className="h-3.5 w-3.5" />
+                        </span>
+                      </div>
+                      <p className="mt-2 text-[20px] font-bold text-[#0D1117] tabular-nums">
+                        {c.raw ? c.value : Number(c.value).toLocaleString('en-US')}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-right text-[12.5px]">
+                    <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
+                      <tr>
+                        <th className="px-4 py-2.5 font-medium">الملف</th>
+                        <th className="px-4 py-2.5 font-medium">النوع</th>
+                        <th className="px-4 py-2.5 font-medium">الحجم</th>
+                        <th className="px-4 py-2.5 font-medium">المالك</th>
+                        <th className="px-4 py-2.5 font-medium">التاريخ</th>
+                        <th className="px-4 py-2.5 font-medium text-left">حذف</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EEF1F5]">
+                      {attachments.map((att) => (
+                        <tr key={att.id} className="hover:bg-[#FAFBFD]">
+                          <td className="max-w-[260px] truncate px-4 py-2.5 font-medium text-[#0D1117]" dir="auto">
+                            {att.name}
+                          </td>
+                          <td className="px-4 py-2.5 text-[#525D6A]">{att.kind}</td>
+                          <td className="px-4 py-2.5 text-[#0D1117] tabular-nums" dir="ltr">
+                            {formatBytes(att.sizeBytes)}
+                          </td>
+                          <td className="px-4 py-2.5 text-[#525D6A] tabular-nums" dir="ltr">
+                            {att.ownerNumber}
+                          </td>
+                          <td className="px-4 py-2.5 text-[#687382] tabular-nums">
+                            {formatDateTime(att.createdAt)}
+                          </td>
+                          <td className="px-4 py-2.5 text-left">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmState({
+                                  title: 'حذف المرفق نهائياً',
+                                  description: `سيتم حذف "${att.name}" من قاعدة البيانات بشكل دائم.`,
+                                  confirmLabel: 'حذف المرفق',
+                                  danger: true,
+                                  onConfirm: async () => {
+                                    await deleteAdminAttachment(authToken, att.id);
+                                    showToast('تم حذف المرفق بنجاح.');
+                                    void loadStorage();
+                                    void loadOverview();
+                                  },
+                                })
+                              }
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#F0D4D1] text-[#C0362C] hover:bg-[#FFF5F4]"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {!storageLoading && attachments.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="px-4 py-10 text-center text-[#687382]">
+                            لا توجد مرفقات مخزنة حالياً
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 5. CALLS & BLOCKS */}
+          {activeTab === 'calls' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between rounded-xl border border-[#E4E8EE] bg-white p-3.5">
+                <div className="flex items-center gap-1 rounded-lg bg-[#F5F7FA] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setCallsSubTab('calls')}
+                    className={`rounded-md px-3 py-1.5 text-[12.5px] font-medium ${
+                      callsSubTab === 'calls' ? 'bg-white text-[#0D1117] shadow-xs' : 'text-[#525D6A]'
+                    }`}
+                  >
+                    سجل المكالمات ({stats?.totalCalls ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCallsSubTab('blocks')}
+                    className={`rounded-md px-3 py-1.5 text-[12.5px] font-medium ${
+                      callsSubTab === 'blocks' ? 'bg-white text-[#0D1117] shadow-xs' : 'text-[#525D6A]'
+                    }`}
+                  >
+                    عمليات الحظر ({stats?.totalBlocks ?? 0})
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
+                {callsSubTab === 'calls' ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-right text-[12.5px]">
+                      <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
+                        <tr>
+                          <th className="px-4 py-2.5 font-medium">النوع</th>
+                          <th className="px-4 py-2.5 font-medium">المتصل</th>
+                          <th className="px-4 py-2.5 font-medium">المستقبل</th>
+                          <th className="px-4 py-2.5 font-medium">الحالة</th>
+                          <th className="px-4 py-2.5 font-medium">المدة</th>
+                          <th className="px-4 py-2.5 font-medium">التاريخ</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EEF1F5]">
+                        {calls.map((c) => {
+                          const st = callStatusLabel(c.status);
+                          return (
+                            <tr key={c.id} className="hover:bg-[#FAFBFD]">
+                              <td className="px-4 py-2.5">
+                                <span className="inline-flex items-center gap-1.5 text-[#0D1117]">
+                                  {c.callType === 'video' ? (
+                                    <Video className="h-3.5 w-3.5 text-[#1D63ED]" />
+                                  ) : (
+                                    <Phone className="h-3.5 w-3.5 text-[#0F766E]" />
+                                  )}
+                                  {c.callType === 'video' ? 'فيديو' : 'صوتية'}
+                                </span>
+                              </td>
+                              <td className="px-4 py-2.5 font-medium text-[#0D1117] tabular-nums" dir="ltr">
+                                {c.callerNumber}
+                              </td>
+                              <td className="px-4 py-2.5 font-medium text-[#0D1117] tabular-nums" dir="ltr">
+                                {c.calleeNumber}
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <span className={`rounded px-2 py-0.5 text-[11px] font-medium ${st.tone}`}>
+                                  {st.text}
+                                </span>
+                              </td>
+                              <td className="px-4 py-2.5 text-[#525D6A] tabular-nums" dir="ltr">
+                                {formatDuration(c.durationSec)}
+                              </td>
+                              <td className="px-4 py-2.5 text-[#687382] tabular-nums">
+                                {formatDateTime(c.createdAt)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {!callsLoading && calls.length === 0 && (
+                          <tr>
+                            <td colSpan={6} className="px-4 py-10 text-center text-[#687382]">
+                              لا توجد مكالمات مسجلة بعد
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-right text-[12.5px]">
+                      <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
+                        <tr>
+                          <th className="px-4 py-2.5 font-medium">الحاظر</th>
+                          <th className="px-4 py-2.5 font-medium">المحظور</th>
+                          <th className="px-4 py-2.5 font-medium">ملاحظة</th>
+                          <th className="px-4 py-2.5 font-medium">التاريخ</th>
+                          <th className="px-4 py-2.5 font-medium text-left">إلغاء</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EEF1F5]">
+                        {blocks.map((b) => (
+                          <tr key={b.id} className="hover:bg-[#FAFBFD]">
+                            <td className="px-4 py-2.5 font-medium text-[#0D1117] tabular-nums" dir="ltr">
+                              {b.blockerNumber}
+                            </td>
+                            <td className="px-4 py-2.5 font-medium text-[#B42318] tabular-nums" dir="ltr">
+                              {b.blockedNumber}
+                            </td>
+                            <td className="px-4 py-2.5 text-[#525D6A]">{b.label || '—'}</td>
+                            <td className="px-4 py-2.5 text-[#687382] tabular-nums">
+                              {formatDateTime(b.createdAt)}
+                            </td>
+                            <td className="px-4 py-2.5 text-left">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmState({
+                                    title: 'إلغاء الحظر',
+                                    description: `إزالة الحظر بين ${b.blockerNumber} و ${b.blockedNumber}؟`,
+                                    confirmLabel: 'إزالة الحظر',
+                                    onConfirm: async () => {
+                                      await deleteAdminBlock(authToken, b.id);
+                                      showToast('تم رفع الحظر.');
+                                      void loadCallsAndBlocks();
+                                      void loadOverview();
+                                    },
+                                  })
+                                }
+                                className="rounded-lg border border-[#DCE2EA] px-2.5 py-1 text-[11.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                              >
+                                رفع الحظر
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                        {!callsLoading && blocks.length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="px-4 py-10 text-center text-[#687382]">
+                              لا توجد عمليات حظر حالياً
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 6. SESSIONS */}
+          {activeTab === 'sessions' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E4E8EE] bg-white p-3.5">
+                <p className="text-[13px] text-[#525D6A] tabular-nums">
+                  إجمالي الجلسات النشطة: <strong className="text-[#0D1117]">{sessions.length}</strong>
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setConfirmState({
+                      title: 'إنهاء جميع الجلسات الأخرى',
+                      description: 'سيتم تسجيل خروج جميع المستخدمين الآخرين فوراً مع بقاء جلستك الحالية نشطة.',
+                      confirmLabel: 'إنهاء الجلسات',
+                      danger: true,
+                      onConfirm: async () => {
+                        await revokeAllAdminSessions(authToken);
+                        showToast('تم إنهاء جميع الجلسات الأخرى.');
+                        void loadSessions();
+                        void loadOverview();
+                      },
+                    })
+                  }
+                  className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-[#F0D4D1] bg-[#FFF5F4] px-3 text-[12.5px] font-medium text-[#B42318] hover:bg-[#FFEAE7]"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>إنهاء جميع الجلسات الأخرى</span>
+                </button>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-right text-[12.5px]">
+                    <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
+                      <tr>
+                        <th className="px-4 py-2.5 font-medium">المستخدم</th>
+                        <th className="px-4 py-2.5 font-medium">الحالة</th>
+                        <th className="px-4 py-2.5 font-medium">آخر نشاط</th>
+                        <th className="px-4 py-2.5 font-medium">بدء الجلسة</th>
+                        <th className="px-4 py-2.5 font-medium text-left">إجراء</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EEF1F5]">
+                      {sessions.map((s) => (
+                        <tr key={s.id} className="hover:bg-[#FAFBFD]">
+                          <td className="px-4 py-2.5">
+                            <p className="font-semibold text-[#0D1117]">
+                              {s.displayName}
+                              {s.isCurrent && (
+                                <span className="mr-1.5 rounded bg-[#EEF4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D63ED]">
+                                  جلستك
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-[11.5px] text-[#687382] tabular-nums" dir="ltr">
+                              {s.numioNumber}
+                            </p>
+                          </td>
+                          <td className="px-4 py-2.5">
+                            {s.onlineNow ? (
+                              <span className="inline-flex items-center gap-1 rounded bg-[#EEF6F0] px-2 py-0.5 text-[11px] font-medium text-[#17693E]">
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#22C55E]" />
+                                متصل
+                              </span>
+                            ) : (
+                              <span className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[11px] text-[#525D6A]">
+                                غير متصل
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5 text-[#525D6A] tabular-nums">
+                            {formatDateTime(s.lastActiveAt)}
+                          </td>
+                          <td className="px-4 py-2.5 text-[#687382] tabular-nums">
+                            {formatDateTime(s.createdAt)}
+                          </td>
+                          <td className="px-4 py-2.5 text-left">
+                            {!s.isCurrent && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmState({
+                                    title: 'إنهاء الجلسة',
+                                    description: `تسجيل خروج ${s.displayName} (${s.numioNumber}) من هذا الجهاز؟`,
+                                    confirmLabel: 'إنهاء',
+                                    danger: true,
+                                    onConfirm: async () => {
+                                      await deleteAdminSession(authToken, s.id);
+                                      showToast('تم إنهاء الجلسة.');
+                                      void loadSessions();
+                                      void loadOverview();
+                                    },
+                                  })
+                                }
+                                className="rounded-lg border border-[#F0D4D1] px-2.5 py-1 text-[11.5px] font-medium text-[#B42318] hover:bg-[#FFF5F4]"
+                              >
+                                إنهاء
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                      {!sessionsLoading && sessions.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="px-4 py-10 text-center text-[#687382]">
+                            لا توجد جلسات نشطة حالياً
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 7. PREFIXES & SITE SETTINGS */}
+          {activeTab === 'settings' && (
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              {/* Prefixes */}
+              <section className="rounded-xl border border-[#E4E8EE] bg-white p-5 lg:col-span-6">
+                <div className="flex items-center gap-2 border-b border-[#EEF1F5] pb-3">
+                  <Hash className="h-4 w-4 text-[#1D63ED]" />
+                  <div>
+                    <h2 className="text-[14.5px] font-bold text-[#0D1117]">بدايات الأرقام المسموحة</h2>
+                    <p className="text-[12px] text-[#687382]">
+                      الأرقام الجديدة تُولَّد حصراً باستخدام هذه البادئات (رقمان).
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={handleAddPrefix} className="mt-4 flex items-center gap-2">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    maxLength={2}
+                    value={newPrefix}
+                    onChange={(e) => setNewPrefix(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 2))}
+                    placeholder="05"
+                    className="h-9.5 w-24 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] text-center text-[15px] font-bold tracking-[0.12em] tabular-nums focus:border-[#1D63ED] focus:bg-white focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex h-9.5 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3.5 text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                  >
+                    <Plus className="h-4 w-4 text-[#1D63ED]" />
+                    إضافة بادئة
+                  </button>
+                </form>
+
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {prefixesDraft.map((p) => (
+                    <span
+                      key={p}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE6FA] bg-[#F4F8FF] px-3 py-1.5 text-[13px] font-bold text-[#0D1117] tabular-nums"
+                      dir="ltr"
+                    >
+                      <span>{p}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePrefix(p)}
+                        aria-label={`حذف البداية ${p}`}
+                        className="text-[#687382] hover:text-[#C0362C]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+
+                <div className="mt-5 flex items-center justify-between rounded-xl border border-[#E4E8EE] bg-[#FAFBFD] px-4 py-3">
+                  <div>
+                    <p className="text-[11px] text-[#687382]">معاينة رقم عشوائي جديد</p>
+                    <p dir="ltr" className="text-[18px] font-bold tracking-[0.06em] text-[#0D1117] tabular-nums">
+                      {previewNumber || '01000000000'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewNumber(generatePreviewNumber(prefixesDraft))}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#DCE2EA] bg-white text-[#525D6A] hover:text-[#0D1117]"
+                    title="توليد معاينة جديدة"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={savingPrefixes}
+                  onClick={() => void handleSavePrefixes()}
+                  className="mt-4 h-9.5 w-full rounded-lg bg-[#1D63ED] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#1652C9] disabled:opacity-60"
+                >
+                  {savingPrefixes ? 'جاري الحفظ...' : 'حفظ بدايات الأرقام'}
+                </button>
+              </section>
+
+              {/* Site-wide settings */}
+              <section className="rounded-xl border border-[#E4E8EE] bg-white p-5 lg:col-span-6">
+                <div className="flex items-center gap-2 border-b border-[#EEF1F5] pb-3">
+                  <Settings className="h-4 w-4 text-[#1D63ED]" />
+                  <div>
+                    <h2 className="text-[14.5px] font-bold text-[#0D1117]">إعدادات الموقع العامة</h2>
+                    <p className="text-[12px] text-[#687382]">تحكم فوري بالمزايا وسياسات التسجيل والصيانة.</p>
+                  </div>
+                </div>
+
+                <div className="mt-3 divide-y divide-[#EEF1F5]">
+                  {[
+                    {
+                      key: 'registrationOpen' as const,
+                      title: 'فتح التسجيل الجديد',
+                      desc: 'السماح للمستخدمين الجدد بإنشاء أرقام Numio.',
+                    },
+                    {
+                      key: 'requirePasswordOnSignup' as const,
+                      title: 'إلزام كلمة المرور عند التسجيل',
+                      desc: 'منع تخطي خطوة كلمة المرور للحسابات الجديدة.',
+                    },
+                    {
+                      key: 'callsEnabled' as const,
+                      title: 'تفعيل المكالمات الصوتية والفيديو',
+                      desc: 'إيقافها يمنع بدء أي مكالمات جديدة عبر الخادم.',
+                    },
+                    {
+                      key: 'attachmentsEnabled' as const,
+                      title: 'تفعيل رفع المرفقات',
+                      desc: 'الصور والملفات والتسجيلات الصوتية داخل المحادثات.',
+                    },
+                    {
+                      key: 'maintenanceMode' as const,
+                      title: 'وضع الصيانة',
+                      desc: 'إخفاء الموقع عن الزوار وإبقاء الدخول متاحاً للإدارة فقط.',
+                    },
+                  ].map((item) => (
+                    <div key={item.key} className="flex items-center justify-between gap-4 py-3">
+                      <div>
+                        <p className="text-[13px] font-semibold text-[#0D1117]">{item.title}</p>
+                        <p className="text-[11.5px] text-[#687382]">{item.desc}</p>
+                      </div>
+                      <ToggleSwitch
+                        label={item.title}
+                        checked={configDraft[item.key]}
+                        onChange={(next) =>
+                          setConfigDraft((prev) => ({ ...prev, [item.key]: next }))
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-4">
+                  <label htmlFor="admin-site-notice" className="mb-1.5 block text-[12.5px] font-semibold text-[#0D1117]">
+                    شريط تنبيه عام للمستخدمين (اختياري)
+                  </label>
+                  <input
+                    id="admin-site-notice"
+                    type="text"
+                    maxLength={240}
+                    value={configDraft.siteNotice}
+                    onChange={(e) => setConfigDraft((prev) => ({ ...prev, siteNotice: e.target.value }))}
+                    placeholder="مثال: تحديث جديد للمكالمات متاح الآن..."
+                    className="h-9.5 w-full rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] px-3 text-[13px] text-[#0D1117] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={savingConfig}
+                  onClick={() => void handleSaveSiteConfig()}
+                  className="mt-4 h-9.5 w-full rounded-lg bg-[#0F172A] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#1E293B] disabled:opacity-60"
+                >
+                  {savingConfig ? 'جاري الحفظ...' : 'حفظ إعدادات الموقع'}
+                </button>
+              </section>
+            </div>
+          )}
+
+          {/* 8. AUDIT LOGS */}
+          {activeTab === 'logs' && (
+            <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
+              <div className="overflow-x-auto">
+                <table className="w-full text-right text-[12.5px]">
+                  <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
+                    <tr>
+                      <th className="px-4 py-2.5 font-medium">الإجراء</th>
+                      <th className="px-4 py-2.5 font-medium">الهدف</th>
+                      <th className="px-4 py-2.5 font-medium">التفاصيل</th>
+                      <th className="px-4 py-2.5 font-medium">المنفّذ</th>
+                      <th className="px-4 py-2.5 font-medium">الوقت</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EEF1F5]">
+                    {logs.map((l) => (
+                      <tr key={l.id} className="hover:bg-[#FAFBFD]">
+                        <td className="px-4 py-2.5 font-semibold text-[#0D1117]">
+                          {actionLabel(l.action)}
+                        </td>
+                        <td className="px-4 py-2.5 text-[#525D6A] tabular-nums" dir="ltr">
+                          {l.target || '—'}
+                        </td>
+                        <td className="max-w-[340px] truncate px-4 py-2.5 text-[#525D6A]">
+                          {l.details || '—'}
+                        </td>
+                        <td className="px-4 py-2.5 text-[#687382]">{l.actorLabel}</td>
+                        <td className="px-4 py-2.5 text-[#687382] tabular-nums">
+                          {formatDateTime(l.createdAt)}
+                        </td>
+                      </tr>
+                    ))}
+                    {!logsLoading && logs.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-10 text-center text-[#687382]">
+                          لا توجد عمليات مسجلة بعد
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* User Inspector Modal */}
+      {selectedUser && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D1117]/45 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelectedUser(null);
+          }}
+        >
+          <div className="w-full max-w-[480px] overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#EEF1F5] px-5 py-3.5">
+              <div>
+                <h2 className="text-[15px] font-bold text-[#0D1117]">{selectedUser.displayName}</h2>
+                <p dir="ltr" className="text-right text-[12px] text-[#687382] tabular-nums">
+                  {selectedUser.numioNumber}
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => void handleSavePrefixes()}
-                disabled={savingPrefixes || loadingOverview || !hasPrefixChanges}
-                className="inline-flex h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-[#1D63ED] px-6 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#DCE3ED] disabled:text-[#7D8896]"
+                onClick={() => setSelectedUser(null)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#687382] hover:bg-[#F5F7FA]"
               >
-                {savingPrefixes ? 'جاري الحفظ...' : 'حفظ الخانات المسموحة'}
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="max-h-[75vh] space-y-4 overflow-y-auto p-5">
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-lg bg-[#F5F7FA] p-2.5">
+                  <p className="text-[16px] font-bold text-[#0D1117] tabular-nums">{selectedUser.sentMessages}</p>
+                  <p className="text-[11px] text-[#687382]">رسالة</p>
+                </div>
+                <div className="rounded-lg bg-[#F5F7FA] p-2.5">
+                  <p className="text-[16px] font-bold text-[#0D1117] tabular-nums">{selectedUser.contactsCount}</p>
+                  <p className="text-[11px] text-[#687382]">جهة اتصال</p>
+                </div>
+                <div className="rounded-lg bg-[#F5F7FA] p-2.5">
+                  <p className="text-[16px] font-bold text-[#0D1117] tabular-nums">{selectedUser.activeSessions}</p>
+                  <p className="text-[11px] text-[#687382]">جلسة</p>
+                </div>
+              </div>
+
+              <div className="space-y-3 border-t border-[#EEF1F5] pt-4">
+                <div>
+                  <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
+                    الاسم الظاهر
+                  </label>
+                  <input
+                    type="text"
+                    value={editDisplayName}
+                    onChange={(e) => setEditDisplayName(e.target.value)}
+                    className="h-9.5 w-full rounded-lg border border-[#DCE2EA] px-3 text-[13px] focus:border-[#1D63ED] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
+                    تعيين كلمة مرور جديدة (اختياري)
+                  </label>
+                  <input
+                    type="password"
+                    dir="ltr"
+                    value={editNewPassword}
+                    onChange={(e) => setEditNewPassword(e.target.value)}
+                    placeholder="اتركه فارغاً للإبقاء على الحالية"
+                    className="h-9.5 w-full rounded-lg border border-[#DCE2EA] px-3 text-left text-[13px] focus:border-[#1D63ED] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={userActionBusy}
+                  onClick={() => void handleSaveUserProfile()}
+                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1D63ED] text-[13px] font-semibold text-white hover:bg-[#1652C9] disabled:opacity-50"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  <span>حفظ التعديلات</span>
+                </button>
+              </div>
+
+              <div className="space-y-2 border-t border-[#EEF1F5] pt-4">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={userActionBusy}
+                    onClick={() => void handleRevokeUserSessions(selectedUser)}
+                    className="inline-flex h-8.5 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3 text-[12px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    إنهاء الجلسات
+                  </button>
+                  {selectedUser.totpEnabled && (
+                    <button
+                      type="button"
+                      disabled={userActionBusy}
+                      onClick={() => void handleDisableUser2FA(selectedUser)}
+                      className="inline-flex h-8.5 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3 text-[12px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                    >
+                      <ShieldOff className="h-3.5 w-3.5" />
+                      تعطيل 2FA
+                    </button>
+                  )}
+                </div>
+
+                {!selectedUser.isAdmin && (
+                  <div className="space-y-2 rounded-xl border border-[#F2E0DE] bg-[#FFFAFA] p-3">
+                    {!selectedUser.isBanned ? (
+                      <>
+                        <input
+                          type="text"
+                          value={editBanReason}
+                          onChange={(e) => setEditBanReason(e.target.value)}
+                          placeholder="سبب الحظر (اختياري)..."
+                          className="h-8.5 w-full rounded-lg border border-[#E5C5C1] bg-white px-3 text-[12.5px] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={userActionBusy}
+                          onClick={() => void handleToggleBan(selectedUser, true, editBanReason)}
+                          className="inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded-lg bg-[#C0362C] text-[12.5px] font-semibold text-white hover:bg-[#A52D24]"
+                        >
+                          <Ban className="h-3.5 w-3.5" />
+                          حظر الحساب
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={userActionBusy}
+                        onClick={() => void handleToggleBan(selectedUser, false)}
+                        className="inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded-lg bg-[#17693E] text-[12.5px] font-semibold text-white hover:bg-[#145834]"
+                      >
+                        <UserCheck className="h-3.5 w-3.5" />
+                        رفع الحظر عن الحساب
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={userActionBusy}
+                      onClick={() =>
+                        setConfirmState({
+                          title: 'حذف الحساب نهائياً',
+                          description: `سيتم حذف حساب ${selectedUser.displayName} (${selectedUser.numioNumber}) وجميع بياناته نهائياً.`,
+                          confirmLabel: 'حذف نهائي',
+                          danger: true,
+                          onConfirm: async () => {
+                            await deleteAdminUser(authToken, selectedUser.id);
+                            showToast('تم حذف الحساب نهائياً.');
+                            setSelectedUser(null);
+                            void loadUsers();
+                            void loadOverview();
+                          },
+                        })
+                      }
+                      className="inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded-lg border border-[#E5B8B3] bg-white text-[12px] font-medium text-[#B42318] hover:bg-[#FFF0EE]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      حذف الحساب نهائياً
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Custom Confirmation Modal */}
+      {confirmState && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0D1117]/50 p-4 backdrop-blur-[1px]"
+          role="alertdialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-[380px] rounded-2xl border border-[#E4E8EE] bg-white p-5 shadow-2xl">
+            <h3 className="text-[15px] font-bold text-[#0D1117]">{confirmState.title}</h3>
+            <p className="mt-2 text-[13px] leading-[1.6] text-[#525D6A]">
+              {confirmState.description}
+            </p>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={confirmBusy}
+                onClick={() => setConfirmState(null)}
+                className="h-9 rounded-lg border border-[#DCE2EA] px-4 text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={confirmBusy}
+                onClick={() => void runConfirm()}
+                className={`h-9 rounded-lg px-4 text-[12.5px] font-semibold text-white disabled:opacity-60 ${
+                  confirmState.danger
+                    ? 'bg-[#C0362C] hover:bg-[#A62D24]'
+                    : 'bg-[#1D63ED] hover:bg-[#1652C9]'
+                }`}
+              >
+                {confirmBusy ? 'جاري التنفيذ...' : confirmState.confirmLabel}
               </button>
             </div>
           </div>
-
-          {/* Live Preview of Generated Numbers */}
-          <div className="flex flex-col bg-[#FAFBFD] px-5 py-7 sm:px-8 lg:col-span-5 lg:px-12 lg:py-9">
-            <h2 className="text-[16px] font-semibold text-[#0D1117]">
-              معاينة الأرقام المولّدة للمستخدمين
-            </h2>
-            <p className="mt-1.5 text-[13px] leading-[1.7] text-[#525D6A]">
-              كل رقم جديد يتكون من 11 رقماً: أول خانتين من القائمة المحددة + 9 أرقام عشوائية
-              فريدة.
-            </p>
-
-            <div className="mt-5 flex-1 divide-y divide-[#E4E8EE] border-t border-[#E4E8EE]">
-              {previewExamples.length === 0 ? (
-                <p className="py-6 text-[13px] text-[#687382]">
-                  أضف خانة واحدة على الأقل لمعاينة شكل الأرقام.
-                </p>
-              ) : (
-                previewExamples.map((sample) => (
-                  <div
-                    key={sample}
-                    className="flex items-center justify-between gap-3 py-3.5 text-[14px]"
-                  >
-                    <span className="text-[#687382]">
-                      بداية{' '}
-                      <strong className="font-semibold text-[#0D1117] tabular-nums" dir="ltr">
-                        {sample.slice(0, 2)}
-                      </strong>
-                    </span>
-                    <span
-                      dir="ltr"
-                      className="text-[17px] font-bold tracking-[0.06em] text-[#0D1117] tabular-nums"
-                    >
-                      <span className="text-[#1D63ED]">{sample.slice(0, 2)}</span>
-                      {sample.slice(2)}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </section>
-
-        {/* Full-Width Recent Users Table */}
-        <section aria-labelledby="recent-users-heading" className="w-full bg-white">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E4E8EE] px-5 py-4 sm:px-8 lg:px-12">
-            <h2 id="recent-users-heading" className="text-[16px] font-semibold text-[#0D1117]">
-              أحدث الحسابات المسجلة
-            </h2>
-            <span className="text-[13px] text-[#687382] tabular-nums">
-              {overview ? `${overview.recentUsers.length} حساب` : '—'}
-            </span>
-          </div>
-
-          <div className="w-full overflow-x-auto">
-            <table className="w-full min-w-[640px] text-right text-[14px]">
-              <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[12px] font-medium text-[#687382]">
-                <tr>
-                  <th className="px-5 py-3.5 sm:px-8 lg:px-12">رقم Numio</th>
-                  <th className="px-5 py-3.5">الاسم</th>
-                  <th className="px-5 py-3.5">كلمة المرور</th>
-                  <th className="px-5 py-3.5">بريد الاسترداد</th>
-                  <th className="px-5 py-3.5 sm:px-8 lg:px-12">تاريخ الإنشاء</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EEF1F5]">
-                {loadingOverview && !overview ? (
-                  <tr>
-                    <td colSpan={5} className="px-5 py-12 text-center text-[#687382]">
-                      جاري تحميل قائمة الحسابات...
-                    </td>
-                  </tr>
-                ) : !overview || overview.recentUsers.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="px-5 py-12 text-center text-[#687382]">
-                      لا توجد حسابات مسجلة بعد.
-                    </td>
-                  </tr>
-                ) : (
-                  overview.recentUsers.map((account) => (
-                    <tr key={account.id} className="hover:bg-[#FAFBFD]">
-                      <td
-                        className="px-5 py-3.5 font-semibold tracking-[0.04em] text-[#0D1117] tabular-nums sm:px-8 lg:px-12"
-                        dir="ltr"
-                      >
-                        <span className="text-[#1D63ED]">{account.numioNumber.slice(0, 2)}</span>
-                        {account.numioNumber.slice(2)}
-                      </td>
-                      <td className="px-5 py-3.5 text-[#0D1117]">{account.displayName}</td>
-                      <td className="px-5 py-3.5 text-[#525D6A]">
-                        {account.hasPassword ? 'مفعّلة' : 'غير معيّنة'}
-                      </td>
-                      <td className="px-5 py-3.5 text-[#525D6A]">
-                        {account.hasEmail ? 'مربوط' : 'غير مربوط'}
-                      </td>
-                      <td className="px-5 py-3.5 text-[#687382] tabular-nums sm:px-8 lg:px-12">
-                        {formatDate(account.createdAt)}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </main>
+        </div>
+      )}
     </div>
   );
 }

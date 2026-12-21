@@ -254,17 +254,17 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
   return (
     <section aria-labelledby="security-heading">
       <div>
-        <h2 id="security-heading" className="text-[20px] font-semibold text-[#0D1117]">
+        <h2 id="security-heading" className="text-[16px] font-semibold text-[#0D1117]">
           الأمن والحماية
         </h2>
-        <p className="mt-1.5 text-[14px] text-[#525D6A]">
+        <p className="mt-1 text-[12.5px] text-[#525D6A]">
           إدارة بريد الاسترداد وكلمة المرور والمصادقة الثنائية لحماية حسابك.
         </p>
       </div>
 
-      <div className="mt-6 divide-y divide-[#EEF1F5] border-y border-[#EEF1F5]">
+      <div className="mt-4 divide-y divide-[#EEF1F5] border-y border-[#EEF1F5]">
         {/* Row 1: Link Recovery Email */}
-        <div className="py-5">
+        <div className="py-3.5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex min-w-0 items-start gap-3">
               <Mail className="mt-0.5 h-5 w-5 shrink-0 text-[#525D6A]" aria-hidden="true" />
@@ -353,7 +353,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
         </div>
 
         {/* Row 2: Change / Set Password */}
-        <div className="py-5">
+        <div className="py-3.5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex min-w-0 items-start gap-3">
               <Lock className="mt-0.5 h-5 w-5 shrink-0 text-[#525D6A]" aria-hidden="true" />
@@ -406,7 +406,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
                     placeholder="6 أحرف على الأقل"
                     autoComplete="new-password"
                     maxLength={128}
-                    className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                    className="h-10 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[13.5px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                   />
                   <button
                     type="button"
@@ -457,7 +457,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
         </div>
 
         {/* Row 3: Two-Factor Authentication (TOTP) */}
-        <div className="py-5">
+        <div className="py-3.5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex min-w-0 items-start gap-3">
               <ShieldCheck
@@ -576,7 +576,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
                           setTotpError('');
                         }}
                         placeholder="123456"
-                        className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-center text-[18px] font-semibold tracking-[0.22em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-[0.12em] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                        className="h-10 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-center text-[17px] font-semibold tracking-[0.22em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-[0.12em] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                       />
                     </div>
 
@@ -654,7 +654,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
                     setTotpError('');
                   }}
                   placeholder="123456"
-                  className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-center text-[18px] font-semibold tracking-[0.22em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-[0.12em] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                  className="h-10 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-center text-[17px] font-semibold tracking-[0.22em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-[0.12em] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                 />
               </div>
 

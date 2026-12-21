@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { hashToken, timingSafeHashEquals, verifyPassword } from './auth.ts';
+import {
+  authenticateSessionToken,
+  hashToken,
+  isAdminNumber,
+  timingSafeHashEquals,
+  verifyPassword,
+} from './auth.ts';
 import { DatabaseConfigError, ensureSchema, getSql, isDatabaseConfigured } from './db.ts';
 import {
   buildRequestContextHashes,
@@ -152,9 +158,30 @@ export async function requireAdmin(
   res: Response,
   next: NextFunction
 ): Promise<void> {
+  // First check if an authenticated regular user session belongs to ADMIN_NUMBER
+  const userExtracted = extractTokenWithSource(req, 'user');
+  if (userExtracted) {
+    if (userExtracted.source === 'cookie' && !verifyCookieCsrf(req)) {
+      res.status(403).json({ error: 'تم رفض الطلب لأسباب أمنية.' });
+      return;
+    }
+    try {
+      const userAuth = await authenticateSessionToken(userExtracted.token);
+      if (userAuth && isAdminNumber(userAuth.user.numioNumber)) {
+        req.user = userAuth.user;
+        req.sessionId = userAuth.sessionId;
+        req.sessionTokenHash = userAuth.tokenHash;
+        next();
+        return;
+      }
+    } catch {
+      // Fall through to legacy admin session check or unauthorized error
+    }
+  }
+
   const extracted = extractTokenWithSource(req, 'admin');
   if (!extracted) {
-    res.status(401).json({ error: 'يرجى تسجيل الدخول إلى لوحة التحكم.' });
+    res.status(401).json({ error: 'غير مصرح لك بالوصول إلى لوحة التحكم.' });
     return;
   }
 

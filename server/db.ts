@@ -27,6 +27,52 @@ export interface ThreadSeedItem {
 
 export const DEFAULT_ALLOWED_PREFIXES = ['01'];
 
+export interface SiteConfig {
+  registrationOpen: boolean;
+  maintenanceMode: boolean;
+  callsEnabled: boolean;
+  attachmentsEnabled: boolean;
+  requirePasswordOnSignup: boolean;
+  siteNotice: string;
+}
+
+export const DEFAULT_SITE_CONFIG: SiteConfig = {
+  registrationOpen: true,
+  maintenanceMode: false,
+  callsEnabled: true,
+  attachmentsEnabled: true,
+  requirePasswordOnSignup: false,
+  siteNotice: '',
+};
+
+export function sanitizeSiteConfig(input: unknown): SiteConfig {
+  const src = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
+  return {
+    registrationOpen:
+      typeof src.registrationOpen === 'boolean'
+        ? src.registrationOpen
+        : DEFAULT_SITE_CONFIG.registrationOpen,
+    maintenanceMode:
+      typeof src.maintenanceMode === 'boolean'
+        ? src.maintenanceMode
+        : DEFAULT_SITE_CONFIG.maintenanceMode,
+    callsEnabled:
+      typeof src.callsEnabled === 'boolean'
+        ? src.callsEnabled
+        : DEFAULT_SITE_CONFIG.callsEnabled,
+    attachmentsEnabled:
+      typeof src.attachmentsEnabled === 'boolean'
+        ? src.attachmentsEnabled
+        : DEFAULT_SITE_CONFIG.attachmentsEnabled,
+    requirePasswordOnSignup:
+      typeof src.requirePasswordOnSignup === 'boolean'
+        ? src.requirePasswordOnSignup
+        : DEFAULT_SITE_CONFIG.requirePasswordOnSignup,
+    siteNotice:
+      typeof src.siteNotice === 'string' ? src.siteNotice.trim().slice(0, 280) : '',
+  };
+}
+
 export const STARTER_THREADS: ThreadSeedItem[] = [
   {
     slug: 'sara',
@@ -147,6 +193,61 @@ export async function saveAllowedPrefixes(prefixes: string[]): Promise<string[]>
   return clean;
 }
 
+export async function getSiteConfig(): Promise<SiteConfig> {
+  if (!isDatabaseConfigured()) {
+    return { ...DEFAULT_SITE_CONFIG };
+  }
+  await ensureSchema();
+  const sql = getSql();
+  const rows = await sql`
+    SELECT value FROM app_settings WHERE key = 'site_config' LIMIT 1
+  `;
+  if (rows.length === 0) {
+    return { ...DEFAULT_SITE_CONFIG };
+  }
+  return sanitizeSiteConfig(rows[0].value);
+}
+
+export async function saveSiteConfig(patch: Partial<SiteConfig>): Promise<SiteConfig> {
+  await ensureSchema();
+  const current = await getSiteConfig();
+  const next = sanitizeSiteConfig({ ...current, ...patch });
+  const sql = getSql();
+  await sql`
+    INSERT INTO app_settings (key, value, updated_at)
+    VALUES ('site_config', ${JSON.stringify(next)}::jsonb, NOW())
+    ON CONFLICT (key) DO UPDATE
+    SET value = EXCLUDED.value,
+        updated_at = NOW()
+  `;
+  return next;
+}
+
+export async function writeAdminAuditLog(params: {
+  actorLabel: string;
+  action: string;
+  target?: string | null;
+  details?: string | null;
+}): Promise<void> {
+  if (!isDatabaseConfigured()) return;
+  try {
+    await ensureSchema();
+    const sql = getSql();
+    await sql`
+      INSERT INTO admin_audit_logs (id, actor_label, action, target, details)
+      VALUES (
+        ${crypto.randomUUID()},
+        ${params.actorLabel.slice(0, 80)},
+        ${params.action.slice(0, 80)},
+        ${params.target ? params.target.slice(0, 120) : null},
+        ${params.details ? params.details.slice(0, 320) : null}
+      )
+    `;
+  } catch {
+    // Non-fatal audit write
+  }
+}
+
 export async function generateUniqueNumioNumber(): Promise<{
   numioNumber: string;
   allowedPrefixes: string[];
@@ -201,6 +302,9 @@ export async function ensureSchema(): Promise<void> {
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE`;
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret_encrypted TEXT`;
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_secret_encrypted TEXT`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_reason TEXT`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at TIMESTAMPTZ`;
     await sql`ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL`;
     await sql`ALTER TABLE users ALTER COLUMN contact_method DROP NOT NULL`;
     await sql`ALTER TABLE users ALTER COLUMN contact_value DROP NOT NULL`;
@@ -274,6 +378,12 @@ export async function ensureSchema(): Promise<void> {
     `;
 
     await sql`
+      INSERT INTO app_settings (key, value)
+      VALUES ('site_config', ${JSON.stringify(DEFAULT_SITE_CONFIG)}::jsonb)
+      ON CONFLICT (key) DO NOTHING
+    `;
+
+    await sql`
       CREATE TABLE IF NOT EXISTS admin_credentials (
         id INT PRIMARY KEY CHECK (id = 1),
         password_hash TEXT NOT NULL,
@@ -319,6 +429,7 @@ export async function ensureSchema(): Promise<void> {
 
     await sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS peer_user_id UUID REFERENCES users(id) ON DELETE SET NULL`;
     await sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS peer_numio_number TEXT`;
+    await sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS pinned_message_id UUID`;
 
     await sql`
       CREATE INDEX IF NOT EXISTS threads_owner_idx ON threads(owner_user_id)
@@ -368,6 +479,7 @@ export async function ensureSchema(): Promise<void> {
         sender TEXT NOT NULL CHECK (sender IN ('me', 'them')),
         body TEXT NOT NULL,
         attachment_id UUID REFERENCES message_attachments(id) ON DELETE SET NULL,
+        source_message_id UUID,
         is_read BOOLEAN NOT NULL DEFAULT FALSE,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
@@ -379,7 +491,79 @@ export async function ensureSchema(): Promise<void> {
     `;
 
     await sql`
+      ALTER TABLE messages
+      ADD COLUMN IF NOT EXISTS source_message_id UUID
+    `;
+
+    await sql`
+      ALTER TABLE messages
+      ADD COLUMN IF NOT EXISTS deleted_for_all BOOLEAN NOT NULL DEFAULT FALSE
+    `;
+
+    await sql`
+      ALTER TABLE messages
+      ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ
+    `;
+
+    await sql`
       CREATE INDEX IF NOT EXISTS messages_thread_id_created_idx ON messages(thread_id, created_at)
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS messages_source_message_id_idx
+      ON messages(source_message_id)
+      WHERE source_message_id IS NOT NULL
+    `;
+
+    await sql`
+      CREATE TABLE IF NOT EXISTS blocked_users (
+        id UUID PRIMARY KEY,
+        blocker_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        blocked_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+        blocked_numio_number TEXT NOT NULL,
+        display_label TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (blocker_user_id, blocked_numio_number)
+      )
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS blocked_users_blocker_idx ON blocked_users(blocker_user_id)
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS blocked_users_blocked_number_idx ON blocked_users(blocked_numio_number)
+    `;
+
+    await sql`
+      CREATE TABLE IF NOT EXISTS call_logs (
+        id UUID PRIMARY KEY,
+        caller_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+        callee_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+        call_type TEXT NOT NULL CHECK (call_type IN ('audio', 'video')),
+        status TEXT NOT NULL,
+        duration_sec INT NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS call_logs_created_idx ON call_logs(created_at DESC)
+    `;
+
+    await sql`
+      CREATE TABLE IF NOT EXISTS admin_audit_logs (
+        id UUID PRIMARY KEY,
+        actor_label TEXT NOT NULL,
+        action TEXT NOT NULL,
+        target TEXT,
+        details TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS admin_audit_logs_created_idx ON admin_audit_logs(created_at DESC)
     `;
 
     const existingPreview = await sql`
@@ -405,6 +589,33 @@ export async function ensureSchema(): Promise<void> {
             VALUES (${crypto.randomUUID()}, ${threadId}, NULL, ${msg.sender}, ${msg.body}, ${Boolean(msg.isRead)}, ${createdAt})
           `;
         }
+      }
+    }
+
+    // Seed default ADMIN_NUMBER account idempotently when database initializes
+    const rawAdminNumber = (process.env.ADMIN_NUMBER?.trim() || '00100200300').replace(/\D/g, '');
+    if (rawAdminNumber.length > 0) {
+      const existingAdmin = await sql`
+        SELECT id FROM users WHERE numio_number = ${rawAdminNumber} LIMIT 1
+      `;
+      if (existingAdmin.length === 0) {
+        const envAdminPassword = process.env.ADMIN_ACCOUNT_PASSWORD?.trim();
+        let passwordHash: string;
+        if (envAdminPassword && envAdminPassword.length >= 6) {
+          const salt = crypto.randomBytes(16).toString('hex');
+          const derived = crypto.scryptSync(envAdminPassword, salt, 64).toString('hex');
+          passwordHash = `scrypt$${salt}$${derived}`;
+        } else {
+          // Pre-hashed bootstrap digest for the requested initial admin account
+          passwordHash =
+            'scrypt$9028ca1d90d1eb5917138a30afb725f9$36ea6447420a9b24ebce3b840494a9231fe72a378beb7d7576be5885d75481ba9aa095656f526420d2e6be47605be78d7fc3ae83d269c149aaac7fe952d450b4';
+        }
+        const adminUserId = crypto.randomUUID();
+        await sql`
+          INSERT INTO users (id, numio_number, display_name, email, password_hash)
+          VALUES (${adminUserId}, ${rawAdminNumber}, 'إدارة Numio', NULL, ${passwordHash})
+          ON CONFLICT (numio_number) DO NOTHING
+        `;
       }
     }
   })().catch((err) => {

@@ -326,7 +326,7 @@ export function ChatComposer({
   const busy = sending || uploading;
 
   return (
-    <div className="shrink-0 border-t border-[#E4E8EE] bg-white px-4 py-3 sm:px-8">
+    <div className="shrink-0 border-t border-[#E5E9F0] bg-white px-3 py-2 sm:px-5">
       {/* Hidden File Inputs */}
       <input
         ref={imageInputRef}
@@ -398,18 +398,18 @@ export function ChatComposer({
             type="button"
             onClick={handleCancelRecording}
             aria-label="إلغاء التسجيل"
-            className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#F0D4D1] bg-white px-3.5 text-[13px] font-medium text-[#C0362C] transition-colors hover:bg-[#FFF6F5]"
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#F0D4D1] bg-white px-3 text-[12.5px] font-medium text-[#C0362C] transition-colors hover:bg-[#FFF6F5]"
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
             <span className="hidden sm:inline">إلغاء</span>
           </button>
 
-          <div className="flex h-11 min-w-0 flex-1 items-center justify-between gap-3 rounded-xl bg-[#FFF6F5] px-4">
-            <div className="flex items-center gap-2.5 text-[13px] font-medium text-[#C0362C]">
-              <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#C0362C]" aria-hidden="true" />
+          <div className="flex h-10 min-w-0 flex-1 items-center justify-between gap-3 rounded-xl bg-[#FFF6F5] px-3.5">
+            <div className="flex items-center gap-2 text-[12.5px] font-medium text-[#C0362C]">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#C0362C]" aria-hidden="true" />
               <span>جاري التسجيل...</span>
             </div>
-            <span className="text-[14px] font-semibold text-[#0D1117] tabular-nums" dir="ltr">
+            <span className="text-[13px] font-semibold text-[#0D1117] tabular-nums" dir="ltr">
               {formatDuration(recordSeconds)}
             </span>
           </div>
@@ -418,7 +418,7 @@ export function ChatComposer({
             type="button"
             onClick={handleSendRecording}
             aria-label="إرسال التسجيل الصوتي"
-            className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#1D63ED] px-4 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9]"
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#1D63ED] px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9]"
           >
             <SendHorizontal className="h-4 w-4 scale-x-[-1]" aria-hidden="true" />
             <span className="hidden sm:inline">إرسال</span>
@@ -435,7 +435,7 @@ export function ChatComposer({
               aria-label="إرفاق صورة أو ملف أو صوت"
               aria-expanded={menuOpen}
               aria-haspopup="menu"
-              className={`inline-flex h-11 w-11 items-center justify-center rounded-xl transition-colors disabled:opacity-50 ${
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-xl transition-colors disabled:opacity-50 ${
                 menuOpen
                   ? 'bg-[#EEF4FF] text-[#1D63ED]'
                   : 'bg-[#F5F7FA] text-[#525D6A] hover:bg-[#EEF4FF] hover:text-[#1D63ED]'
@@ -501,14 +501,14 @@ export function ChatComposer({
             placeholder={pending ? 'اكتب تعليقاً اختيارياً...' : 'اكتب رسالة...'}
             aria-label={pending ? 'اكتب تعليقاً اختيارياً' : 'اكتب رسالة'}
             maxLength={pending ? 500 : 1000}
-            className="h-11 min-w-0 flex-1 rounded-xl bg-[#F5F7FA] px-4 text-[14px] text-[#0D1117] placeholder:text-[#6B7685] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/25"
+            className="h-10 min-w-0 flex-1 rounded-xl bg-[#F5F7FA] px-3.5 text-[13px] text-[#0D1117] placeholder:text-[#6B7685] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/25"
           />
 
           <button
             type="submit"
             aria-label="إرسال"
             disabled={(!draft.trim() && !pending) || busy}
-            className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#1D63ED] px-4 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#DCE3ED] disabled:text-[#7D8896]"
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#DCE3ED] disabled:text-[#7D8896]"
           >
             <SendHorizontal className="h-4 w-4 scale-x-[-1]" aria-hidden="true" />
             <span className="hidden sm:inline">{uploading ? 'جاري الرفع...' : 'إرسال'}</span>

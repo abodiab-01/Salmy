@@ -245,7 +245,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="animate-modal-enter relative w-full max-w-[420px] rounded-[24px] border border-[#E4E8EE] bg-white p-6 shadow-[0_24px_60px_-24px_rgba(13,17,23,0.28)] sm:p-7">
+      <div className="animate-modal-enter relative w-full max-w-[400px] rounded-[20px] border border-[#E4E8EE] bg-white p-5 shadow-[0_24px_60px_-24px_rgba(13,17,23,0.28)]">
         <div className="flex items-center justify-between gap-4">
           <NumioLogo size="sm" />
           <button
@@ -327,7 +327,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                   </div>
 
                   <p
-                    className="mt-2 text-center text-[26px] font-bold tracking-[0.06em] text-[#0D1117] tabular-nums"
+                    className="mt-1.5 text-center text-[22px] font-bold tracking-[0.06em] text-[#0D1117] tabular-nums"
                     dir="ltr"
                   >
                     {loadingNumber ? '•••••••••••' : generatedNumber || '01188265411'}
@@ -392,7 +392,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                         placeholder="6 أحرف على الأقل"
                         autoComplete="new-password"
                         maxLength={128}
-                        className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                        className="h-10 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[13.5px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                       />
                       <button
                         type="button"
@@ -469,7 +469,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                 <button
                   type="submit"
                   disabled={submitting || loadingNumber}
-                  className="h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+                  className="h-10 w-full rounded-xl bg-[#1D63ED] px-5 text-[13.5px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
                 >
                   {submitting ? 'جاري الإنشاء...' : 'إنشاء حساب'}
                 </button>
@@ -583,7 +583,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                         }
                         placeholder="01188265411"
                         autoComplete="username"
-                        className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[15px] font-medium tracking-[0.04em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                        className="h-10 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[14px] font-medium tracking-[0.04em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                       />
                     </div>
 
@@ -612,7 +612,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                           placeholder="••••••••"
                           autoComplete="current-password"
                           maxLength={128}
-                          className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                          className="h-10 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[13.5px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                         />
                         <button
                           type="button"
@@ -638,7 +638,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+                      className="h-10 w-full rounded-xl bg-[#1D63ED] px-5 text-[13.5px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
                     >
                       {submitting ? 'جاري الدخول...' : 'دخول'}
                     </button>

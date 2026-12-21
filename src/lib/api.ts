@@ -16,6 +16,7 @@ export interface ApiMessage {
   text: string;
   time: string;
   read?: boolean;
+  deletedForAll?: boolean;
   createdAt?: string;
   attachment?: ApiAttachment | null;
 }
@@ -26,14 +27,34 @@ export interface ApiThread {
   initials: string;
   avatar: string;
   subtitle: string;
+  peerUserId?: string | null;
   peerNumioNumber?: string | null;
+  pinnedMessageId?: string | null;
+  unreadCount?: number;
   messages: ApiMessage[];
+}
+
+export interface ApiBlockedUser {
+  id: string;
+  numioNumber: string;
+  label: string;
+  createdAt: string;
+}
+
+export interface SiteConfig {
+  registrationOpen: boolean;
+  maintenanceMode: boolean;
+  callsEnabled: boolean;
+  attachmentsEnabled: boolean;
+  requirePasswordOnSignup: boolean;
+  siteNotice: string;
 }
 
 export interface ApiContact {
   id: string;
   numioNumber: string;
   nickname: string;
+  peerUserId?: string | null;
   registered: boolean;
   createdAt: string;
 }
@@ -45,6 +66,7 @@ export interface ApiUser {
   email: string | null;
   hasPassword: boolean;
   totpEnabled?: boolean;
+  isAdmin?: boolean;
 }
 
 export interface AuthResponse {
@@ -75,23 +97,146 @@ export interface AdminStatusResponse {
   databaseConfigured: boolean;
 }
 
+export interface AdminAuditLog {
+  id: string;
+  actorLabel: string;
+  action: string;
+  target: string | null;
+  details: string | null;
+  createdAt: string;
+}
+
+export interface AdminUserItem {
+  id: string;
+  numioNumber: string;
+  displayName: string;
+  email: string | null;
+  hasPassword: boolean;
+  totpEnabled: boolean;
+  isBanned: boolean;
+  banReason: string | null;
+  bannedAt: string | null;
+  isAdmin: boolean;
+  activeSessions: number;
+  sentMessages: number;
+  contactsCount: number;
+  blocksCount: number;
+  lastActiveAt: string | null;
+  onlineNow: boolean;
+  createdAt: string;
+}
+
+export interface AdminMessageItem {
+  id: string;
+  threadId: string;
+  threadName: string;
+  ownerNumber: string;
+  peerNumber: string | null;
+  sender: 'me' | 'them';
+  body: string;
+  isRead: boolean;
+  deletedForAll: boolean;
+  attKind: string | null;
+  attName: string | null;
+  createdAt: string;
+}
+
+export interface AdminThreadItem {
+  id: string;
+  name: string;
+  ownerNumber: string;
+  peerNumber: string | null;
+  hasPin: boolean;
+  messagesCount: number;
+  lastMessageAt: string | null;
+  createdAt: string;
+}
+
+export interface AdminAttachmentItem {
+  id: string;
+  kind: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationSec: number | null;
+  ownerNumber: string;
+  createdAt: string;
+}
+
+export interface AdminBlockItem {
+  id: string;
+  blockerNumber: string;
+  blockedNumber: string;
+  label: string | null;
+  createdAt: string;
+}
+
+export interface AdminCallItem {
+  id: string;
+  callType: string;
+  status: string;
+  durationSec: number;
+  callerNumber: string;
+  calleeNumber: string;
+  createdAt: string;
+}
+
+export interface AdminSessionItem {
+  id: string;
+  userId: string;
+  numioNumber: string;
+  displayName: string;
+  isCurrent: boolean;
+  isAdmin: boolean;
+  onlineNow: boolean;
+  lastActiveAt: string;
+  createdAt: string;
+}
+
 export interface AdminOverviewResponse {
   allowedPrefixes: string[];
+  siteConfig: SiteConfig;
   stats: {
     totalUsers: number;
     usersWithEmail: number;
     usersWithPassword: number;
+    usersWith2FA: number;
+    bannedUsers: number;
+    newUsersLast7d: number;
+    activeSessions: number;
+    onlineNow: number;
+    totalThreads: number;
     totalMessages: number;
+    deletedMessages: number;
+    attachmentMessages: number;
+    newMessagesLast7d: number;
     totalContacts: number;
+    totalBlocks: number;
+    totalAttachments: number;
+    totalAttachmentBytes: number;
+    imagesCount: number;
+    filesCount: number;
+    audioCount: number;
+    totalCalls: number;
+    videoCalls: number;
+    audioCalls: number;
+    completedCalls: number;
+    totalCallDurationSec: number;
   };
+  dailyActivity: Array<{ day: string; users: number; messages: number }>;
+  prefixDistribution: Array<{ prefix: string; count: number }>;
   recentUsers: Array<{
     id: string;
     numioNumber: string;
     displayName: string;
     hasEmail: boolean;
     hasPassword: boolean;
+    totpEnabled?: boolean;
+    isBanned?: boolean;
+    isAdmin?: boolean;
     createdAt: string;
   }>;
+  recentLogs: AdminAuditLog[];
 }
 
 export interface ForgotLookupResponse {
@@ -260,6 +405,41 @@ export async function fetchUserThreads(token: string): Promise<ApiThread[]> {
   return data.threads;
 }
 
+export async function markThreadRead(
+  token: string,
+  threadId: string
+): Promise<{ ok: boolean; readCount: number; unreadCount: number }> {
+  return requestJson<{ ok: boolean; readCount: number; unreadCount: number }>(
+    `/api/threads/${encodeURIComponent(threadId)}/read`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(token),
+    }
+  );
+}
+
+export async function markThreadUnread(
+  token: string,
+  threadId: string
+): Promise<{ ok: boolean; unreadCount: number }> {
+  return requestJson<{ ok: boolean; unreadCount: number }>(
+    `/api/threads/${encodeURIComponent(threadId)}/unread`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(token),
+    }
+  );
+}
+
+export async function markAllThreadsRead(
+  token: string
+): Promise<{ ok: boolean; updatedCount: number }> {
+  return requestJson<{ ok: boolean; updatedCount: number }>('/api/threads/read-all', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+  });
+}
+
 export async function sendThreadMessage(
   token: string,
   threadId: string,
@@ -396,4 +576,239 @@ export async function saveAdminPrefixes(
     body: JSON.stringify({ prefixes }),
   });
   return data.allowedPrefixes;
+}
+
+export async function fetchSiteConfig(): Promise<SiteConfig> {
+  const data = await requestJson<{ config: SiteConfig }>('/api/site/config');
+  return data.config;
+}
+
+export async function deleteThread(token: string, threadId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/threads/${encodeURIComponent(threadId)}`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function deleteMessage(
+  token: string,
+  threadId: string,
+  messageId: string,
+  scope: 'me' | 'everyone'
+): Promise<{ ok: boolean; mode: 'me' | 'everyone'; messageId: string }> {
+  return requestJson<{ ok: boolean; mode: 'me' | 'everyone'; messageId: string }>(
+    `/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}?scope=${scope}`,
+    {
+      method: 'DELETE',
+      headers: buildAuthHeaders(token),
+    }
+  );
+}
+
+export async function pinThreadMessage(
+  token: string,
+  threadId: string,
+  messageId: string | null
+): Promise<{ ok: boolean; pinnedMessageId: string | null }> {
+  return requestJson<{ ok: boolean; pinnedMessageId: string | null }>(
+    `/api/threads/${encodeURIComponent(threadId)}/pin`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(token),
+      body: JSON.stringify({ messageId }),
+    }
+  );
+}
+
+export async function fetchBlockedUsers(token: string): Promise<ApiBlockedUser[]> {
+  const data = await requestJson<{ blocks: ApiBlockedUser[] }>('/api/blocks', {
+    headers: buildAuthHeaders(token),
+  });
+  return data.blocks;
+}
+
+export async function blockUser(
+  token: string,
+  numioNumber: string,
+  label?: string
+): Promise<ApiBlockedUser> {
+  const data = await requestJson<{ block: ApiBlockedUser }>('/api/blocks', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify({ numioNumber, label }),
+  });
+  return data.block;
+}
+
+export async function unblockUser(token: string, numioNumber: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/blocks/${encodeURIComponent(numioNumber)}`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+// Comprehensive Admin APIs
+export async function fetchAdminUsers(
+  token: string,
+  params: { search?: string; status?: string; limit?: number; offset?: number } = {}
+): Promise<{ total: number; users: AdminUserItem[] }> {
+  const q = new URLSearchParams();
+  if (params.search) q.set('search', params.search);
+  if (params.status) q.set('status', params.status);
+  if (params.limit) q.set('limit', String(params.limit));
+  if (params.offset) q.set('offset', String(params.offset));
+  return requestJson<{ total: number; users: AdminUserItem[] }>(
+    `/api/admin/users?${q.toString()}`,
+    { headers: buildAuthHeaders(token) }
+  );
+}
+
+export async function updateAdminUser(
+  token: string,
+  userId: string,
+  payload: {
+    displayName?: string;
+    isBanned?: boolean;
+    banReason?: string | null;
+    disableTwoFactor?: boolean;
+    newPassword?: string;
+  }
+): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+    method: 'PATCH',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function revokeAdminUserSessions(token: string, userId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(
+    `/api/admin/users/${encodeURIComponent(userId)}/revoke-sessions`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(token),
+    }
+  );
+}
+
+export async function deleteAdminUser(token: string, userId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function fetchAdminMessages(
+  token: string,
+  params: { search?: string; kind?: string } = {}
+): Promise<AdminMessageItem[]> {
+  const q = new URLSearchParams();
+  if (params.search) q.set('search', params.search);
+  if (params.kind) q.set('kind', params.kind);
+  const data = await requestJson<{ messages: AdminMessageItem[] }>(
+    `/api/admin/messages?${q.toString()}`,
+    { headers: buildAuthHeaders(token) }
+  );
+  return data.messages;
+}
+
+export async function deleteAdminMessage(token: string, messageId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/admin/messages/${encodeURIComponent(messageId)}`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function fetchAdminThreads(
+  token: string,
+  search = ''
+): Promise<AdminThreadItem[]> {
+  const q = search ? `?search=${encodeURIComponent(search)}` : '';
+  const data = await requestJson<{ threads: AdminThreadItem[] }>(`/api/admin/threads${q}`, {
+    headers: buildAuthHeaders(token),
+  });
+  return data.threads;
+}
+
+export async function deleteAdminThread(token: string, threadId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/admin/threads/${encodeURIComponent(threadId)}`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function fetchAdminAttachments(token: string): Promise<AdminAttachmentItem[]> {
+  const data = await requestJson<{ attachments: AdminAttachmentItem[] }>(
+    '/api/admin/attachments',
+    { headers: buildAuthHeaders(token) }
+  );
+  return data.attachments;
+}
+
+export async function deleteAdminAttachment(token: string, attId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/admin/attachments/${encodeURIComponent(attId)}`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function fetchAdminBlocks(token: string): Promise<AdminBlockItem[]> {
+  const data = await requestJson<{ blocks: AdminBlockItem[] }>('/api/admin/blocks', {
+    headers: buildAuthHeaders(token),
+  });
+  return data.blocks;
+}
+
+export async function deleteAdminBlock(token: string, blockId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/admin/blocks/${encodeURIComponent(blockId)}`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function fetchAdminCalls(token: string): Promise<AdminCallItem[]> {
+  const data = await requestJson<{ calls: AdminCallItem[] }>('/api/admin/calls', {
+    headers: buildAuthHeaders(token),
+  });
+  return data.calls;
+}
+
+export async function fetchAdminSessions(token: string): Promise<AdminSessionItem[]> {
+  const data = await requestJson<{ sessions: AdminSessionItem[] }>('/api/admin/sessions', {
+    headers: buildAuthHeaders(token),
+  });
+  return data.sessions;
+}
+
+export async function deleteAdminSession(token: string, sessionId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/admin/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function revokeAllAdminSessions(token: string): Promise<void> {
+  await requestJson<{ ok: boolean }>('/api/admin/sessions/revoke-all', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function saveAdminSiteConfig(
+  token: string,
+  patch: Partial<SiteConfig>
+): Promise<SiteConfig> {
+  const data = await requestJson<{ config: SiteConfig }>('/api/admin/settings', {
+    method: 'PUT',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify(patch),
+  });
+  return data.config;
+}
+
+export async function fetchAdminLogs(token: string): Promise<AdminAuditLog[]> {
+  const data = await requestJson<{ logs: AdminAuditLog[] }>('/api/admin/logs', {
+    headers: buildAuthHeaders(token),
+  });
+  return data.logs;
 }

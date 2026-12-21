@@ -29,6 +29,7 @@ export interface AuthenticatedUser {
   email: string | null;
   hasPassword: boolean;
   totpEnabled: boolean;
+  isAdmin: boolean;
 }
 
 declare global {
@@ -86,6 +87,22 @@ export function timingSafeHashEquals(aHex: string, bHex: string): boolean {
 
 export function normalizeNumioNumber(raw: string): string {
   return raw.replace(/\D/g, '');
+}
+
+const DEFAULT_ADMIN_NUMBER = '00100200300';
+
+export function getAdminNumber(): string {
+  const configured = process.env.ADMIN_NUMBER?.trim();
+  if (configured) {
+    const clean = normalizeNumioNumber(configured);
+    if (clean.length > 0) return clean;
+  }
+  return DEFAULT_ADMIN_NUMBER;
+}
+
+export function isAdminNumber(numioNumber: string | null | undefined): boolean {
+  if (!numioNumber) return false;
+  return normalizeNumioNumber(numioNumber) === getAdminNumber();
 }
 
 export function maskEmailAddress(email: string): string {
@@ -243,6 +260,72 @@ export function extractBearerToken(req: Request): string | null {
   return extractTokenFromRequest(req, 'user');
 }
 
+export async function authenticateSessionToken(
+  token: string
+): Promise<{ user: AuthenticatedUser; sessionId: string; tokenHash: string } | null> {
+  if (!token || token.length < 32) return null;
+
+  await ensureSchema();
+  await ensureSessionVaultReady();
+
+  const verified = verifyAndHashSessionToken(token, 'user');
+  if (!verified) return null;
+
+  const sql = getSql();
+  const rows = await sql`
+    SELECT
+      s.id AS session_id,
+      s.encrypted_payload,
+      s.token_hash,
+      u.id,
+      u.numio_number,
+      u.display_name,
+      u.email,
+      u.password_hash,
+      u.totp_enabled,
+      u.is_banned
+    FROM sessions s
+    INNER JOIN users u ON u.id = s.user_id
+    WHERE s.id = ${verified.sessionId}
+      AND s.token_hash = ${verified.tokenHash}
+      AND s.revoked_at IS NULL
+      AND s.expires_at > NOW()
+    LIMIT 1
+  `;
+
+  if (rows.length === 0) return null;
+  const row = rows[0];
+  if (row.is_banned) return null;
+  const sessionId = String(row.session_id);
+  const userId = String(row.id);
+
+  if (!timingSafeHashEquals(String(row.token_hash), verified.tokenHash)) {
+    return null;
+  }
+
+  const metadata = decryptSessionMetadata(
+    row.encrypted_payload ? String(row.encrypted_payload) : null,
+    sessionId,
+    userId,
+    'user'
+  );
+  if (!metadata) return null;
+
+  return {
+    user: {
+      id: userId,
+      numioNumber: String(row.numio_number ?? ''),
+      displayName: String(row.display_name),
+      email: row.email ? String(row.email) : null,
+      hasPassword: Boolean(row.password_hash),
+      totpEnabled: Boolean(row.totp_enabled),
+      isAdmin: isAdminNumber(String(row.numio_number ?? '')),
+    },
+    sessionId,
+    tokenHash: verified.tokenHash,
+  };
+}
+
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const extracted = extractTokenWithSource(req, 'user');
   if (!extracted) {
@@ -282,7 +365,8 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
         u.display_name,
         u.email,
         u.password_hash,
-        u.totp_enabled
+        u.totp_enabled,
+        u.is_banned
       FROM sessions s
       INNER JOIN users u ON u.id = s.user_id
       WHERE s.id = ${verified.sessionId}
@@ -299,6 +383,11 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     }
 
     const row = rows[0];
+    if (row.is_banned) {
+      clearSessionCookie(req, res, 'user');
+      res.status(403).json({ error: 'تم إيقاف هذا الحساب من قبل الإدارة.' });
+      return;
+    }
     const sessionId = String(row.session_id);
     const userId = String(row.id);
 
@@ -353,6 +442,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       email: row.email ? String(row.email) : null,
       hasPassword: Boolean(row.password_hash),
       totpEnabled: Boolean(row.totp_enabled),
+      isAdmin: isAdminNumber(String(row.numio_number ?? '')),
     };
     req.sessionId = sessionId;
     req.sessionTokenHash = verified.tokenHash;
