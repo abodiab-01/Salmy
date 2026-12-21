@@ -229,6 +229,23 @@ async function acquireCallMedia(
   }
 }
 
+const AVATAR_TONES = [
+  'bg-[#EBF2FF] text-[#1D63ED]',
+  'bg-[#ECFDF5] text-[#047857]',
+  'bg-[#F1F5F9] text-[#334155]',
+  'bg-[#FEF3C7] text-[#B45309]',
+  'bg-[#F3E8FF] text-[#6D28D9]',
+  'bg-[#E0F2FE] text-[#0369A1]',
+];
+
+function getAvatarTone(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+}
+
 function Avatar({
   src,
   alt,
@@ -247,7 +264,9 @@ function Avatar({
   const img =
     !src || failed ? (
       <span
-        className={`${sizeClass} inline-flex shrink-0 items-center justify-center rounded-full bg-[#EFF4FF] text-[12px] font-semibold text-[#1D63ED]`}
+        className={`${sizeClass} inline-flex shrink-0 items-center justify-center rounded-full text-[13px] font-semibold ${getAvatarTone(
+          alt || initials
+        )}`}
         aria-hidden="true"
       >
         {initials}
@@ -2281,13 +2300,13 @@ export function NumioAppShell({
 
   return (
     <div className="flex h-[100dvh] w-full flex-col bg-[#F6F8FB] text-[#0D1117]">
-      {/* Compact Edge-to-Edge Top Header */}
+      {/* Compact Edge-to-Edge Frosted Top Header */}
       <header
-        className={`shrink-0 border-b border-[#E5E9F0] bg-white ${
+        className={`shrink-0 border-b border-[#E5E9F0] bg-white/95 backdrop-blur-md ${
           hideBottomBarOnMobileThread ? 'hidden lg:block' : 'block'
         }`}
       >
-        <div className="flex h-12 w-full items-center justify-between gap-4 px-4 sm:px-5 lg:px-6">
+        <div className="flex h-12.5 w-full items-center justify-between gap-4 px-4 sm:px-5 lg:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <NumioLogo size="sm" />
             <span aria-hidden="true" className="text-[#CBD5E1]">
@@ -2298,7 +2317,7 @@ export function NumioAppShell({
 
           <div className="flex shrink-0 items-center gap-1.5">
             <span
-              className="hidden text-[12px] font-medium text-[#64748B] tabular-nums md:inline"
+              className="hidden text-[12px] font-medium tracking-[0.02em] text-[#64748B] tabular-nums md:inline"
               dir="ltr"
             >
               {user.numioNumber}
@@ -2382,10 +2401,10 @@ export function NumioAppShell({
               )}
 
               {/* Compact Search & Filter Bar */}
-              <div className="border-b border-[#EEF1F5] p-2.5">
+              <div className="border-b border-[#EEF1F5] p-3">
                 <div className="relative">
                   <Search
-                    className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
+                    className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
                     aria-hidden="true"
                   />
                   <input
@@ -2394,8 +2413,18 @@ export function NumioAppShell({
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="ابحث بالاسم أو الرقم..."
                     aria-label="ابحث في الدردشات"
-                    className="h-8.5 w-full rounded-lg bg-[#F3F5F8] pl-3 pr-8 text-[12.5px] text-[#0D1117] placeholder:text-[#7A8699] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                    className="h-9 w-full rounded-xl bg-[#F3F5F8] pl-8 pr-8.5 text-[12.5px] text-[#0D1117] placeholder:text-[#7A8699] transition-colors focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                   />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="مسح البحث"
+                      className="absolute left-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] hover:bg-[#E2E8F0] hover:text-[#0D1117]"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
 
                 {/* All / Unread segmented control + Mark all read */}
@@ -2448,7 +2477,7 @@ export function NumioAppShell({
                 </p>
               )}
 
-              <div className="flex-1 divide-y divide-[#F1F4F8] overflow-y-auto">
+              <div className="flex-1 space-y-0.5 overflow-y-auto p-1.5">
                 {loadingThreads && threads.length === 0 ? (
                   <p className="px-4 py-10 text-center text-[12.5px] text-[#64748B]">
                     جاري تحميل الدردشات...
@@ -2512,12 +2541,12 @@ export function NumioAppShell({
                           }
                         }}
                         onClick={() => handleSelectThread(thread)}
-                        className={`flex w-full select-none [-webkit-touch-callout:none] items-center gap-2.5 px-3 py-2.5 text-right transition-colors duration-150 ${
+                        className={`flex w-full select-none [-webkit-touch-callout:none] items-center gap-3 rounded-xl px-2.5 py-2.5 text-right transition-all duration-150 ${
                           selected
-                            ? 'bg-[#EFF4FF]'
+                            ? 'bg-[#EFF4FF] shadow-[inset_0_0_0_1px_rgba(29,99,237,0.12)]'
                             : isPinnedTop
                               ? 'bg-[#FAFBFD] hover:bg-[#F3F6FB]'
-                              : 'hover:bg-[#F7F9FC]'
+                              : 'hover:bg-[#F5F7FA]'
                         }`}
                       >
                         <Avatar
@@ -2626,7 +2655,7 @@ export function NumioAppShell({
 
             {/* Column 2: Active Conversation */}
             <section
-              className={`flex h-full min-h-0 flex-col bg-[#F8FAFC] ${
+              className={`numio-chat-canvas flex h-full min-h-0 flex-col ${
                 mobileThreadOpen ? 'flex' : 'hidden lg:flex'
               }`}
               aria-label="المحادثة النشطة"
@@ -2634,13 +2663,13 @@ export function NumioAppShell({
               {activeThread ? (
                 <>
                   {/* Conversation Top Bar with Voice & Video Call buttons right beside peer name */}
-                  <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[#E5E9F0] bg-white px-3 sm:px-4">
-                    <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex h-13.5 shrink-0 items-center justify-between gap-2 border-b border-[#E5E9F0] bg-white/95 px-3.5 backdrop-blur-md sm:px-5">
+                    <div className="flex min-w-0 items-center gap-2.5">
                       <button
                         type="button"
                         onClick={() => setMobileThreadOpen(false)}
                         aria-label="العودة إلى الدردشات"
-                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#0D1117] hover:bg-[#F1F5F9] lg:hidden"
+                        className="inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-xl text-[#0D1117] hover:bg-[#F1F5F9] lg:hidden"
                       >
                         <ArrowRight className="h-4 w-4" aria-hidden="true" />
                       </button>
@@ -2715,9 +2744,9 @@ export function NumioAppShell({
                         }
                         aria-label="مكالمة صوتية"
                         title="مكالمة صوتية"
-                        className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-lg bg-[#EFF4FF] text-[#1D63ED] transition-colors hover:bg-[#DCE9FF]"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#EFF4FF] text-[#1D63ED] transition-all duration-150 hover:bg-[#DCE9FF] active:scale-95"
                       >
-                        <Phone className="h-4 w-4" aria-hidden="true" />
+                        <Phone className="h-[17px] w-[17px]" aria-hidden="true" />
                       </button>
 
                       <button
@@ -2734,9 +2763,9 @@ export function NumioAppShell({
                         }
                         aria-label="مكالمة فيديو"
                         title="مكالمة فيديو"
-                        className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-lg bg-[#EFF4FF] text-[#1D63ED] transition-colors hover:bg-[#DCE9FF]"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#EFF4FF] text-[#1D63ED] transition-all duration-150 hover:bg-[#DCE9FF] active:scale-95"
                       >
-                        <Video className="h-4 w-4" aria-hidden="true" />
+                        <Video className="h-[18px] w-[18px]" aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -2868,20 +2897,20 @@ export function NumioAppShell({
                                         curr === msg.id ? null : msg.id
                                       )
                                     }
-                                    className={`cursor-pointer select-none sm:select-text [-webkit-touch-callout:none] rounded-2xl text-[13px] leading-[1.55] transition-transform active:scale-[0.985] ${
+                                    className={`cursor-pointer select-none sm:select-text [-webkit-touch-callout:none] rounded-2xl text-[13.5px] leading-[1.6] transition-transform active:scale-[0.985] ${
                                       isDeleted
-                                        ? 'border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 italic text-[#64748B]'
+                                        ? 'border border-dashed border-[#CBD5E1] bg-white/80 px-3.5 py-2 italic text-[#64748B]'
                                         : msg.attachment &&
                                             msg.attachment.kind === 'image' &&
                                             !msg.text
                                           ? 'overflow-hidden p-1'
-                                          : 'px-3.5 py-2'
+                                          : 'px-4 py-2.5'
                                     } ${
                                       isDeleted
                                         ? ''
                                         : isMe
-                                          ? 'rounded-tr-sm bg-[#1D63ED] text-white'
-                                          : 'rounded-tl-sm border border-[#E5E9F0] bg-white text-[#0D1117]'
+                                          ? 'numio-bubble-out rounded-tr-sm text-white'
+                                          : 'numio-bubble-in rounded-tl-sm border border-[#E5E9F0] bg-white text-[#0D1117]'
                                     }`}
                                   >
                                     {isDeleted ? (
@@ -3027,14 +3056,26 @@ export function NumioAppShell({
                   )}
                 </>
               ) : (
-                <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-                  <MessageSquare className="h-8 w-8 text-[#94A3B8]" aria-hidden="true" />
-                  <p className="mt-2.5 text-[14px] font-semibold text-[#0D1117]">
-                    اختر محادثة للبدء
-                  </p>
-                  <p className="mt-1 text-[12.5px] text-[#64748B]">
-                    جميع رسائلك محفوظة ومزامنة مباشرة عبر حسابك في Numio.
-                  </p>
+                <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+                  <div className="flex max-w-sm flex-col items-center rounded-3xl border border-[#E5E9F0] bg-white/90 px-8 py-9 shadow-[0_8px_30px_-16px_rgba(13,17,23,0.12)] backdrop-blur-sm">
+                    <span className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-[#EFF4FF] text-[#1D63ED]">
+                      <MessageSquare className="h-7 w-7" aria-hidden="true" />
+                    </span>
+                    <p className="mt-4 text-[16px] font-bold text-[#0D1117]">
+                      ابدأ محادثة جديدة
+                    </p>
+                    <p className="mt-1.5 text-[13px] leading-[1.6] text-[#64748B]">
+                      اختر محادثة من القائمة أو افتح جهات الاتصال لبدء مراسلة أو مكالمة فورية.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('contacts')}
+                      className="mt-5 inline-flex h-9.5 items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9]"
+                    >
+                      <Users className="h-4 w-4" aria-hidden="true" />
+                      <span>جهات الاتصال</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </section>
@@ -3255,7 +3296,7 @@ export function NumioAppShell({
         }`}
         aria-label="التنقل السفلي"
       >
-        <div className="mx-auto grid h-14 w-full max-w-[820px] grid-cols-3 items-center px-3">
+        <div className="mx-auto grid h-14 w-full max-w-[780px] grid-cols-3 items-center gap-1.5 px-3">
           <button
             type="button"
             onClick={() => {
@@ -3263,16 +3304,16 @@ export function NumioAppShell({
               setMobileThreadOpen(false);
             }}
             aria-current={activeTab === 'chats' ? 'page' : undefined}
-            className={`relative flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-lg transition-colors duration-150 sm:flex-row sm:gap-2 ${
+            className={`relative flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition-all duration-150 sm:flex-row sm:gap-2 ${
               activeTab === 'chats'
-                ? 'text-[#1D63ED]'
-                : 'text-[#64748B] hover:text-[#0D1117]'
+                ? 'bg-[#EFF4FF] text-[#1D63ED]'
+                : 'text-[#64748B] hover:bg-[#F5F7FA] hover:text-[#0D1117]'
             }`}
           >
             <span className="relative inline-flex">
               <MessageSquare
                 className="h-[18px] w-[18px]"
-                strokeWidth={activeTab === 'chats' ? 2.3 : 1.8}
+                strokeWidth={activeTab === 'chats' ? 2.25 : 1.8}
                 aria-hidden="true"
               />
               {totalUnreadCount > 0 && (
@@ -3281,7 +3322,7 @@ export function NumioAppShell({
                 </span>
               )}
             </span>
-            <span className="whitespace-nowrap text-[10.5px] font-medium sm:text-[12.5px]">
+            <span className={`whitespace-nowrap text-[10.5px] sm:text-[12.5px] ${activeTab === 'chats' ? 'font-semibold' : 'font-medium'}`}>
               الدردشات
             </span>
           </button>
@@ -3290,18 +3331,18 @@ export function NumioAppShell({
             type="button"
             onClick={() => setActiveTab('contacts')}
             aria-current={activeTab === 'contacts' ? 'page' : undefined}
-            className={`flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-lg transition-colors duration-150 sm:flex-row sm:gap-2 ${
+            className={`flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition-all duration-150 sm:flex-row sm:gap-2 ${
               activeTab === 'contacts'
-                ? 'text-[#1D63ED]'
-                : 'text-[#64748B] hover:text-[#0D1117]'
+                ? 'bg-[#EFF4FF] text-[#1D63ED]'
+                : 'text-[#64748B] hover:bg-[#F5F7FA] hover:text-[#0D1117]'
             }`}
           >
             <Users
               className="h-[18px] w-[18px]"
-              strokeWidth={activeTab === 'contacts' ? 2.3 : 1.8}
+              strokeWidth={activeTab === 'contacts' ? 2.25 : 1.8}
               aria-hidden="true"
             />
-            <span className="whitespace-nowrap text-[10.5px] font-medium sm:text-[12.5px]">
+            <span className={`whitespace-nowrap text-[10.5px] sm:text-[12.5px] ${activeTab === 'contacts' ? 'font-semibold' : 'font-medium'}`}>
               جهات إتصالي
             </span>
           </button>
@@ -3310,18 +3351,18 @@ export function NumioAppShell({
             type="button"
             onClick={() => setActiveTab('account')}
             aria-current={activeTab === 'account' ? 'page' : undefined}
-            className={`flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-lg transition-colors duration-150 sm:flex-row sm:gap-2 ${
+            className={`flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition-all duration-150 sm:flex-row sm:gap-2 ${
               activeTab === 'account'
-                ? 'text-[#1D63ED]'
-                : 'text-[#64748B] hover:text-[#0D1117]'
+                ? 'bg-[#EFF4FF] text-[#1D63ED]'
+                : 'text-[#64748B] hover:bg-[#F5F7FA] hover:text-[#0D1117]'
             }`}
           >
             <UserRound
               className="h-[18px] w-[18px]"
-              strokeWidth={activeTab === 'account' ? 2.3 : 1.8}
+              strokeWidth={activeTab === 'account' ? 2.25 : 1.8}
               aria-hidden="true"
             />
-            <span className="whitespace-nowrap text-[10.5px] font-medium sm:text-[12.5px]">
+            <span className={`whitespace-nowrap text-[10.5px] sm:text-[12.5px] ${activeTab === 'account' ? 'font-semibold' : 'font-medium'}`}>
               حسابي
             </span>
           </button>

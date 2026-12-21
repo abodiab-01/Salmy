@@ -425,7 +425,10 @@ export function ChatComposer({
           </button>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="flex w-full items-center gap-2">
+        <form
+          onSubmit={handleSubmit}
+          className="flex w-full items-center gap-2 rounded-2xl bg-[#F4F6FA] p-1.5 ring-1 ring-[#E6EAF0]/80 transition-all duration-150 focus-within:bg-white focus-within:ring-[#1D63ED]/30 focus-within:shadow-[0_6px_20px_-10px_rgba(29,99,237,0.28)]"
+        >
           {/* + Attachment Popover Trigger */}
           <div className="relative shrink-0" ref={menuContainerRef}>
             <button
@@ -435,14 +438,14 @@ export function ChatComposer({
               aria-label="إرفاق صورة أو ملف أو صوت"
               aria-expanded={menuOpen}
               aria-haspopup="menu"
-              className={`inline-flex h-10 w-10 items-center justify-center rounded-xl transition-colors disabled:opacity-50 ${
+              className={`inline-flex h-9.5 w-9.5 items-center justify-center rounded-xl transition-all duration-150 active:scale-95 disabled:opacity-50 ${
                 menuOpen
-                  ? 'bg-[#EEF4FF] text-[#1D63ED]'
-                  : 'bg-[#F5F7FA] text-[#525D6A] hover:bg-[#EEF4FF] hover:text-[#1D63ED]'
+                  ? 'bg-[#1D63ED] text-white'
+                  : 'bg-white text-[#525D6A] shadow-[0_1px_2px_rgba(13,17,23,0.06)] hover:text-[#1D63ED]'
               }`}
             >
               <Plus
-                className={`h-5 w-5 transition-transform duration-150 ${menuOpen ? 'rotate-45' : ''}`}
+                className={`h-[19px] w-[19px] transition-transform duration-150 ${menuOpen ? 'rotate-45' : ''}`}
                 aria-hidden="true"
               />
             </button>
@@ -451,13 +454,13 @@ export function ChatComposer({
               <div
                 role="menu"
                 aria-label="خيارات الإرفاق"
-                className="animate-modal-enter absolute bottom-14 right-0 z-30 w-52 overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white py-1.5 shadow-[0_18px_40px_-16px_rgba(13,17,23,0.22)]"
+                className="animate-modal-enter absolute bottom-13 right-0 z-30 w-52 overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white py-1.5 shadow-[0_18px_40px_-16px_rgba(13,17,23,0.22)]"
               >
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => imageInputRef.current?.click()}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[14px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
                 >
                   <ImageIcon className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
                   <span>صورة</span>
@@ -466,7 +469,7 @@ export function ChatComposer({
                   type="button"
                   role="menuitem"
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[14px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
                 >
                   <FileText className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
                   <span>ملف</span>
@@ -475,7 +478,7 @@ export function ChatComposer({
                   type="button"
                   role="menuitem"
                   onClick={() => audioInputRef.current?.click()}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[14px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
                 >
                   <FileAudio className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
                   <span>مستند صوتي</span>
@@ -485,7 +488,7 @@ export function ChatComposer({
                   type="button"
                   role="menuitem"
                   onClick={() => void handleStartRecording()}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[14px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
                 >
                   <Mic className="h-4 w-4 text-[#C0362C]" aria-hidden="true" />
                   <span>تسجيل صوت</span>
@@ -501,14 +504,14 @@ export function ChatComposer({
             placeholder={pending ? 'اكتب تعليقاً اختيارياً...' : 'اكتب رسالة...'}
             aria-label={pending ? 'اكتب تعليقاً اختيارياً' : 'اكتب رسالة'}
             maxLength={pending ? 500 : 1000}
-            className="h-10 min-w-0 flex-1 rounded-xl bg-[#F5F7FA] px-3.5 text-[13px] text-[#0D1117] placeholder:text-[#6B7685] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/25"
+            className="h-9.5 min-w-0 flex-1 bg-transparent px-2 text-[13.5px] text-[#0D1117] placeholder:text-[#7A8699] focus:outline-none"
           />
 
           <button
             type="submit"
             aria-label="إرسال"
             disabled={(!draft.trim() && !pending) || busy}
-            className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#DCE3ED] disabled:text-[#7D8896]"
+            className="inline-flex h-9.5 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-3.5 text-[13px] font-medium text-white shadow-[0_2px_8px_-3px_rgba(29,99,237,0.45)] transition-all duration-150 hover:bg-[#1652C9] active:scale-95 disabled:bg-[#DCE3ED] disabled:text-[#7D8896] disabled:shadow-none"
           >
             <SendHorizontal className="h-4 w-4 scale-x-[-1]" aria-hidden="true" />
             <span className="hidden sm:inline">{uploading ? 'جاري الرفع...' : 'إرسال'}</span>

@@ -141,10 +141,11 @@ export function AccountView({
     <div className="h-full w-full overflow-y-auto bg-[#F6F8FB] pb-24">
       <div className="mx-auto grid w-full max-w-[1080px] grid-cols-1 gap-5 px-4 py-5 sm:px-6 lg:grid-cols-[340px_1fr] lg:items-start lg:gap-7 lg:px-8 lg:py-7">
         {/* Identity & Quick Actions Column */}
-        <aside className="rounded-2xl border border-[#E5E9F0] bg-white p-5 sm:p-6">
+        <aside className="overflow-hidden rounded-2xl border border-[#E5E9F0] bg-white shadow-[0_2px_10px_-6px_rgba(13,17,23,0.08)]">
+          <div className="bg-gradient-to-b from-[#F0F5FF] via-[#F7FAFF] to-white px-5 pb-4 pt-6 sm:px-6">
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3.5">
-              <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[#EBF2FF] text-[22px] font-bold text-[#1D63ED]">
+              <div className="relative flex h-15 w-15 shrink-0 items-center justify-center rounded-2xl bg-[#1D63ED] text-[24px] font-bold text-white shadow-[0_8px_20px_-8px_rgba(29,99,237,0.55)]">
                 {getInitial(user)}
                 <span
                   className={`absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-white ${
@@ -185,7 +186,9 @@ export function AccountView({
               </div>
             </div>
           </div>
+          </div>
 
+          <div className="px-5 pb-5 sm:px-6 sm:pb-6">
           {/* Inline Display Name Editor */}
           {editingName && (
             <form
@@ -345,6 +348,7 @@ export function AccountView({
               <span>تسجيل الخروج</span>
             </button>
           </div>
+          </div>
         </aside>
 
         {/* Settings & Account Security Column */}
@@ -352,7 +356,7 @@ export function AccountView({
           {/* Real Account Protection Checklist */}
           <section
             aria-labelledby="protection-checklist-heading"
-            className="rounded-2xl border border-[#E5E9F0] bg-white p-5 sm:p-6"
+            className="rounded-2xl border border-[#E5E9F0] bg-white p-5 shadow-[0_2px_10px_-6px_rgba(13,17,23,0.08)] sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -423,7 +427,7 @@ export function AccountView({
             </div>
           </section>
 
-          <div className="rounded-2xl border border-[#E5E9F0] bg-white p-5 sm:p-6">
+          <div className="rounded-2xl border border-[#E5E9F0] bg-white p-5 shadow-[0_2px_10px_-6px_rgba(13,17,23,0.08)] sm:p-6">
             <SecuritySection
               token={token}
               user={user}
@@ -431,7 +435,7 @@ export function AccountView({
             />
           </div>
 
-          <div className="rounded-2xl border border-[#E5E9F0] bg-white p-5 sm:p-6 [&>section]:mt-0">
+          <div className="rounded-2xl border border-[#E5E9F0] bg-white p-5 shadow-[0_2px_10px_-6px_rgba(13,17,23,0.08)] sm:p-6 [&>section]:mt-0">
             <SoundSettingsSection />
           </div>
         </div>
