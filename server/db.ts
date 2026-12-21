@@ -25,7 +25,28 @@ export interface ThreadSeedItem {
   messages: Array<{ sender: 'them' | 'me'; body: string; isRead?: boolean }>;
 }
 
-export const DEFAULT_ALLOWED_PREFIXES = ['01'];
+export const DEFAULT_ALLOWED_PREFIXES = [
+  '01',
+  '02',
+  '03',
+  '04',
+  '05',
+  '06',
+  '07',
+  '08',
+  '09',
+  '10',
+  '11',
+  '12',
+  '15',
+  '20',
+  '25',
+  '30',
+  '35',
+  '40',
+  '45',
+  '50',
+];
 
 export interface SiteConfig {
   registrationOpen: boolean;
@@ -377,6 +398,30 @@ export async function ensureSchema(): Promise<void> {
       ON CONFLICT (key) DO NOTHING
     `;
 
+    // One-time upgrade from legacy single-prefix default ["01"] to random multi-prefix pool
+    const migratedRows = await sql`
+      SELECT 1 FROM app_settings WHERE key = 'random_prefixes_migrated_v1' LIMIT 1
+    `;
+    if (migratedRows.length === 0) {
+      const currentPrefixRows = await sql`
+        SELECT value FROM app_settings WHERE key = 'allowed_prefixes' LIMIT 1
+      `;
+      const currentPrefixes = sanitizePrefixes(currentPrefixRows[0]?.value);
+      if (currentPrefixes.length === 1 && currentPrefixes[0] === '01') {
+        await sql`
+          UPDATE app_settings
+          SET value = ${JSON.stringify(DEFAULT_ALLOWED_PREFIXES)}::jsonb,
+              updated_at = NOW()
+          WHERE key = 'allowed_prefixes'
+        `;
+      }
+      await sql`
+        INSERT INTO app_settings (key, value)
+        VALUES ('random_prefixes_migrated_v1', 'true'::jsonb)
+        ON CONFLICT (key) DO NOTHING
+      `;
+    }
+
     await sql`
       INSERT INTO app_settings (key, value)
       VALUES ('site_config', ${JSON.stringify(DEFAULT_SITE_CONFIG)}::jsonb)
@@ -592,30 +637,41 @@ export async function ensureSchema(): Promise<void> {
       }
     }
 
-    // Seed default ADMIN_NUMBER account idempotently when database initializes
+    // Seed default ADMIN_NUMBER account idempotently when database initializes.
+    // Avoid ON CONFLICT (numio_number) because older schemas may only have a partial unique index.
     const rawAdminNumber = (process.env.ADMIN_NUMBER?.trim() || '00100200300').replace(/\D/g, '');
     if (rawAdminNumber.length > 0) {
-      const existingAdmin = await sql`
-        SELECT id FROM users WHERE numio_number = ${rawAdminNumber} LIMIT 1
-      `;
-      if (existingAdmin.length === 0) {
-        const envAdminPassword = process.env.ADMIN_ACCOUNT_PASSWORD?.trim();
-        let passwordHash: string;
-        if (envAdminPassword && envAdminPassword.length >= 6) {
-          const salt = crypto.randomBytes(16).toString('hex');
-          const derived = crypto.scryptSync(envAdminPassword, salt, 64).toString('hex');
-          passwordHash = `scrypt$${salt}$${derived}`;
-        } else {
-          // Pre-hashed bootstrap digest for the requested initial admin account
-          passwordHash =
-            'scrypt$9028ca1d90d1eb5917138a30afb725f9$36ea6447420a9b24ebce3b840494a9231fe72a378beb7d7576be5885d75481ba9aa095656f526420d2e6be47605be78d7fc3ae83d269c149aaac7fe952d450b4';
-        }
-        const adminUserId = crypto.randomUUID();
-        await sql`
-          INSERT INTO users (id, numio_number, display_name, email, password_hash)
-          VALUES (${adminUserId}, ${rawAdminNumber}, 'إدارة Numio', NULL, ${passwordHash})
-          ON CONFLICT (numio_number) DO NOTHING
+      try {
+        const existingAdmin = await sql`
+          SELECT id FROM users WHERE numio_number = ${rawAdminNumber} LIMIT 1
         `;
+        if (existingAdmin.length === 0) {
+          const envAdminPassword = process.env.ADMIN_ACCOUNT_PASSWORD?.trim();
+          let passwordHash: string;
+          if (envAdminPassword && envAdminPassword.length >= 6) {
+            const salt = crypto.randomBytes(16).toString('hex');
+            const derived = crypto.scryptSync(envAdminPassword, salt, 64).toString('hex');
+            passwordHash = `scrypt$${salt}$${derived}`;
+          } else {
+            // Pre-hashed bootstrap digest for the requested initial admin account
+            passwordHash =
+              'scrypt$9028ca1d90d1eb5917138a30afb725f9$36ea6447420a9b24ebce3b840494a9231fe72a378beb7d7576be5885d75481ba9aa095656f526420d2e6be47605be78d7fc3ae83d269c149aaac7fe952d450b4';
+          }
+          const adminUserId = crypto.randomUUID();
+          await sql`
+            INSERT INTO users (id, numio_number, display_name, email, password_hash)
+            VALUES (${adminUserId}, ${rawAdminNumber}, 'إدارة Numio', NULL, ${passwordHash})
+          `;
+        }
+      } catch (seedErr) {
+        const pgCode =
+          typeof seedErr === 'object' && seedErr !== null && 'code' in seedErr
+            ? String((seedErr as { code?: unknown }).code)
+            : '';
+        // Ignore concurrent duplicate insert races; do not block schema initialization.
+        if (pgCode !== '23505') {
+          console.error('Admin seed skipped due to DB error:', pgCode || 'unknown');
+        }
       }
     }
   })().catch((err) => {

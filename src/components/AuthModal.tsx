@@ -40,7 +40,6 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
 
   // Signup state
   const [generatedNumber, setGeneratedNumber] = useState('');
-  const [allowedPrefixes, setAllowedPrefixes] = useState<string[]>(['01']);
   const [loadingNumber, setLoadingNumber] = useState(false);
   const [copiedNumber, setCopiedNumber] = useState(false);
   const [signupPassword, setSignupPassword] = useState('');
@@ -65,21 +64,16 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
     setError('');
     try {
       const data = await generateNumioNumber();
-      if (Array.isArray(data.allowedPrefixes) && data.allowedPrefixes.length > 0) {
-        setAllowedPrefixes(data.allowedPrefixes);
-      }
       setGeneratedNumber(data.numioNumber);
     } catch {
-      const pool = allowedPrefixes.length > 0 ? allowedPrefixes : ['01'];
-      const prefix = pool[Math.floor(Math.random() * pool.length)];
-      const fallback = `${prefix}${Math.floor(Math.random() * 1_000_000_000)
-        .toString()
-        .padStart(9, '0')}`;
+      const digits = new Uint32Array(11);
+      crypto.getRandomValues(digits);
+      const fallback = Array.from(digits, (n) => String(n % 10)).join('');
       setGeneratedNumber(fallback);
     } finally {
       setLoadingNumber(false);
     }
-  }, [allowedPrefixes]);
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -136,11 +130,6 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
 
     if (!/^\d{11}$/.test(generatedNumber)) {
       setError('انتظر توليد رقم Numio أو اضغط تغيير الرقم.');
-      return;
-    }
-
-    if (allowedPrefixes.length > 0 && !allowedPrefixes.includes(generatedNumber.slice(0, 2))) {
-      setError('بداية الرقم تغيّرت. اضغط "تغيير الرقم" للحصول على رقم جديد.');
       return;
     }
 
@@ -330,18 +319,8 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                     className="mt-1.5 text-center text-[22px] font-bold tracking-[0.06em] text-[#0D1117] tabular-nums"
                     dir="ltr"
                   >
-                    {loadingNumber ? '•••••••••••' : generatedNumber || '01188265411'}
+                    {loadingNumber ? '•••••••••••' : generatedNumber || '•••••••••••'}
                   </p>
-
-                  {allowedPrefixes.length > 0 && (
-                    <p className="mt-1.5 text-center text-[12px] text-[#687382]">
-                      البدايات المتاحة:{' '}
-                      <span dir="ltr" className="font-medium text-[#525D6A] tabular-nums">
-                        {allowedPrefixes.slice(0, 6).join(' · ')}
-                        {allowedPrefixes.length > 6 ? ' …' : ''}
-                      </span>
-                    </p>
-                  )}
 
                   <button
                     type="button"

@@ -87,7 +87,6 @@ export interface TwoFactorSetupResponse {
 
 export interface GenerateNumberResponse {
   numioNumber: string;
-  allowedPrefixes: string[];
   verifiedUnique: boolean;
 }
 

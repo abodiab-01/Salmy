@@ -192,7 +192,20 @@ function handleDbError(res: Response, err: unknown, fallbackMessage: string): vo
     res.status(409).json({ error: 'هذه البيانات مستخدمة مسبقاً لحساب آخر.' });
     return;
   }
-  console.error('Database route error:', err instanceof Error ? err.name : 'UnknownError');
+  const causeCode =
+    typeof err === 'object' &&
+    err !== null &&
+    'cause' in err &&
+    typeof (err as { cause?: unknown }).cause === 'object' &&
+    (err as { cause?: unknown }).cause !== null &&
+    'code' in ((err as { cause: Record<string, unknown> }).cause)
+      ? String((err as { cause: Record<string, unknown> }).cause.code)
+      : '';
+  console.error(
+    'Database route error:',
+    err instanceof Error ? err.name : 'UnknownError',
+    pgCode || causeCode || ''
+  );
   res.status(500).json({ error: fallbackMessage });
 }
 
@@ -431,11 +444,14 @@ async function createApp() {
     }
   });
 
-  // Generate a unique 11-digit Numio number using admin-configured allowed 2-digit prefixes
+  // Generate a unique 11-digit Numio number randomly from configured 2-digit prefixes
   app.get('/api/auth/generate-number', async (_req: Request, res: Response) => {
     try {
       const result = await generateUniqueNumioNumber();
-      res.json(result);
+      res.json({
+        numioNumber: result.numioNumber,
+        verifiedUnique: result.verifiedUnique,
+      });
     } catch (err) {
       handleDbError(res, err, 'تعذر توليد رقم فريد حالياً.');
     }
