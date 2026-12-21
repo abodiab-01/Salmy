@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
+import { ensureSchema, getSql, isDatabaseConfigured } from './db.ts';
 
 export type SessionScope = 'user' | 'admin';
 
@@ -16,32 +17,22 @@ const KEY_VERSION = 1;
 const TOKEN_PREFIX = 'nv1';
 const USER_COOKIE_NAME = 'numio_session';
 const ADMIN_COOKIE_NAME = 'numio_admin_session';
+const VAULT_SETTING_KEY = 'session_vault_master_key';
 
-// Derive dedicated cryptographic sub-keys via HKDF-SHA256.
-// When SESSION_SECRET is set in environment, keys stay stable across restarts
-// and encrypted payloads remain isolated from the database itself.
-let cachedKeys: {
-  source: 'env' | 'ephemeral';
+// Maximum persistent cookie Max-Age accepted by modern browsers (400 days)
+export const PERSISTENT_COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
+
+interface KeyRing {
+  source: 'env' | 'database' | 'ephemeral';
   encKey: Buffer;
   macKey: Buffer;
   tokenSigKey: Buffer;
-} | null = null;
+}
 
-function getKeyRing() {
-  if (cachedKeys) return cachedKeys;
+let cachedKeys: KeyRing | null = null;
+let readyPromise: Promise<void> | null = null;
 
-  const envSecret = process.env.SESSION_SECRET?.trim();
-  const hasEnvSecret = Boolean(envSecret && envSecret.length >= 16);
-  const masterMaterial = hasEnvSecret
-    ? Buffer.from(envSecret!, 'utf8')
-    : crypto.randomBytes(32);
-
-  if (!hasEnvSecret) {
-    console.warn(
-      'SESSION_SECRET is not set or too short (min 16 chars). Using an ephemeral in-memory session key for this server process.'
-    );
-  }
-
+function deriveKeyRing(masterMaterial: Buffer, source: KeyRing['source']): KeyRing {
   const salt = Buffer.from('numio-session-vault-salt-v1', 'utf8');
   const encKey = Buffer.from(
     crypto.hkdfSync('sha256', masterMaterial, salt, Buffer.from('aes-256-gcm-payload', 'utf8'), 32)
@@ -53,12 +44,86 @@ function getKeyRing() {
     crypto.hkdfSync('sha256', masterMaterial, salt, Buffer.from('session-token-sig', 'utf8'), 32)
   );
 
-  cachedKeys = {
-    source: hasEnvSecret ? 'env' : 'ephemeral',
-    encKey,
-    macKey,
-    tokenSigKey,
-  };
+  return { source, encKey, macKey, tokenSigKey };
+}
+
+/**
+ * Ensures the session vault master key is initialized and stable across server
+ * restarts and redeploys:
+ * 1) Uses SESSION_SECRET env var when configured (>= 16 chars) — highest priority.
+ * 2) Otherwise atomically generates & persists a CSPRNG 32-byte key in PostgreSQL
+ *    (app_settings) so sessions and encrypted 2FA secrets survive every redeploy.
+ * 3) Falls back to ephemeral memory only when DATABASE_URL is not configured yet.
+ */
+export async function ensureSessionVaultReady(): Promise<void> {
+  if (cachedKeys && cachedKeys.source !== 'ephemeral') {
+    return;
+  }
+
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    cachedKeys = deriveKeyRing(Buffer.from(envSecret, 'utf8'), 'env');
+    return;
+  }
+
+  if (!isDatabaseConfigured()) {
+    if (!cachedKeys) {
+      cachedKeys = deriveKeyRing(crypto.randomBytes(32), 'ephemeral');
+    }
+    return;
+  }
+
+  if (readyPromise) {
+    return readyPromise;
+  }
+
+  readyPromise = (async () => {
+    await ensureSchema();
+    const sql = getSql();
+    const generatedHex = crypto.randomBytes(32).toString('hex');
+    const jsonVal = JSON.stringify(generatedHex);
+
+    await sql`
+      INSERT INTO app_settings (key, value, updated_at)
+      VALUES (${VAULT_SETTING_KEY}, ${jsonVal}::jsonb, NOW())
+      ON CONFLICT (key) DO NOTHING
+    `;
+
+    const rows = await sql`
+      SELECT value FROM app_settings WHERE key = ${VAULT_SETTING_KEY} LIMIT 1
+    `;
+    const storedVal = rows[0]?.value;
+    const hexKey = typeof storedVal === 'string' ? storedVal.trim() : '';
+
+    if (/^[0-9a-f]{64}$/i.test(hexKey)) {
+      cachedKeys = deriveKeyRing(Buffer.from(hexKey, 'hex'), 'database');
+    } else {
+      cachedKeys = deriveKeyRing(Buffer.from(generatedHex, 'hex'), 'database');
+    }
+  })()
+    .catch((err) => {
+      readyPromise = null;
+      throw err;
+    })
+    .finally(() => {
+      if (cachedKeys?.source === 'database') {
+        readyPromise = null;
+      }
+    });
+
+  return readyPromise;
+}
+
+function getKeyRing(): KeyRing {
+  if (cachedKeys) return cachedKeys;
+
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    cachedKeys = deriveKeyRing(Buffer.from(envSecret, 'utf8'), 'env');
+    return cachedKeys;
+  }
+
+  cachedKeys = deriveKeyRing(crypto.randomBytes(32), 'ephemeral');
   return cachedKeys;
 }
 
@@ -84,7 +149,6 @@ function safeEqualStrings(a: string, b: string): boolean {
 /**
  * Generates a high-entropy opaque signed session token:
  * `nv1.<sessionId>.<32-byte-csprng>.<hmac-signature>`
- * Signature validation rejects forged tokens BEFORE querying the database.
  */
 export function mintSignedSessionToken(
   sessionId: string,
@@ -101,7 +165,6 @@ export function mintSignedSessionToken(
 
 /**
  * Verifies the cryptographic signature and structural integrity of a raw session token.
- * Returns the parsed sessionId and keyed HMAC lookup hash, or null if tampered/invalid.
  */
 export function verifyAndHashSessionToken(
   rawToken: string,
@@ -133,7 +196,7 @@ export function verifyAndHashSessionToken(
 }
 
 /**
- * Builds privacy-preserving keyed digests for request context (no raw IP or User-Agent stored).
+ * Builds privacy-preserving keyed digests for request context.
  */
 export function buildRequestContextHashes(req?: Request): { uaHash: string; ipHash: string } {
   const { macKey } = getKeyRing();
@@ -152,10 +215,6 @@ export function buildRequestContextHashes(req?: Request): { uaHash: string; ipHa
   };
 }
 
-/**
- * Encrypts session metadata with AES-256-GCM bound to scope + sessionId + ownerId via AAD
- * so encrypted rows cannot be copied or replayed across sessions or users.
- */
 export function encryptSessionMetadata(
   sessionId: string,
   ownerId: string,
@@ -174,10 +233,6 @@ export function encryptSessionMetadata(
   return `v${KEY_VERSION}.${iv.toString('base64url')}.${authTag.toString('base64url')}.${ciphertext.toString('base64url')}`;
 }
 
-/**
- * Decrypts and authenticates an AES-256-GCM session metadata envelope.
- * Returns null if the ciphertext or AAD binding fails verification.
- */
 export function decryptSessionMetadata(
   envelope: string | null | undefined,
   sessionId: string,
@@ -288,33 +343,34 @@ export function setSessionCookie(
 ): void {
   const name = scope === 'admin' ? ADMIN_COOKIE_NAME : USER_COOKIE_NAME;
   const path = scope === 'admin' ? '/api/admin' : '/';
-  const sameSite = scope === 'admin' ? 'Strict' : 'Lax';
-  const secureAttr = isSecureRequest(req) ? '; Secure' : '';
+  const secure = isSecureRequest(req);
+  const attrs = secure
+    ? `HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSeconds}`
+    : `HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
 
-  res.append(
-    'Set-Cookie',
-    `${name}=${encodeURIComponent(rawToken)}; Path=${path}; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAgeSeconds}${secureAttr}`
-  );
+  res.append('Set-Cookie', `${name}=${encodeURIComponent(rawToken)}; Path=${path}; ${attrs}`);
 }
 
 export function clearSessionCookie(req: Request, res: Response, scope: SessionScope): void {
   const name = scope === 'admin' ? ADMIN_COOKIE_NAME : USER_COOKIE_NAME;
   const path = scope === 'admin' ? '/api/admin' : '/';
-  const sameSite = scope === 'admin' ? 'Strict' : 'Lax';
-  const secureAttr = isSecureRequest(req) ? '; Secure' : '';
+  const secure = isSecureRequest(req);
+  const attrs = secure
+    ? 'HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0'
+    : 'HttpOnly; SameSite=Lax; Max-Age=0';
 
-  res.append(
-    'Set-Cookie',
-    `${name}=; Path=${path}; HttpOnly; SameSite=${sameSite}; Max-Age=0${secureAttr}`
-  );
+  res.append('Set-Cookie', `${name}=; Path=${path}; ${attrs}`);
 }
 
-export function extractTokenFromRequest(req: Request, scope: SessionScope): string | null {
+export function extractTokenWithSource(
+  req: Request,
+  scope: SessionScope
+): { token: string; source: 'bearer' | 'cookie' } | null {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice('Bearer '.length).trim();
     if (token.length >= 32) {
-      return token;
+      return { token, source: 'bearer' };
     }
   }
 
@@ -322,8 +378,48 @@ export function extractTokenFromRequest(req: Request, scope: SessionScope): stri
   const name = scope === 'admin' ? ADMIN_COOKIE_NAME : USER_COOKIE_NAME;
   const cookieToken = cookies[name];
   if (cookieToken && cookieToken.length >= 32) {
-    return cookieToken;
+    return { token: cookieToken, source: 'cookie' };
   }
 
   return null;
+}
+
+export function extractTokenFromRequest(req: Request, scope: SessionScope): string | null {
+  return extractTokenWithSource(req, scope)?.token ?? null;
+}
+
+/**
+ * Verifies CSRF safety on cookie-authenticated state-changing requests.
+ * Passes when either X-Requested-With header is present OR Origin matches Host / X-Forwarded-Host.
+ */
+export function verifyCookieCsrf(req: Request): boolean {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return true;
+  }
+
+  const requestedWith = req.headers['x-requested-with'];
+  if (typeof requestedWith === 'string' && requestedWith.trim().length > 0) {
+    return true;
+  }
+
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && origin.trim().length > 0) {
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      const forwardedHost = req.headers['x-forwarded-host'];
+      const hostHeader = Array.isArray(forwardedHost)
+        ? forwardedHost[0]
+        : typeof forwardedHost === 'string'
+          ? forwardedHost.split(',')[0]
+          : req.headers.host;
+      if (hostHeader && originHost === hostHeader.trim().toLowerCase()) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
 }

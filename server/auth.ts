@@ -2,23 +2,25 @@ import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { DatabaseConfigError, ensureSchema, getSql } from './db.ts';
 import {
+  PERSISTENT_COOKIE_MAX_AGE_SECONDS,
   buildRequestContextHashes,
   clearSessionCookie,
   decryptSessionMetadata,
   encryptSessionMetadata,
+  ensureSessionVaultReady,
   extractTokenFromRequest,
+  extractTokenWithSource,
   getSessionKeyVersion,
   mintSignedSessionToken,
   setSessionCookie,
   verifyAndHashSessionToken,
+  verifyCookieCsrf,
 } from './sessionVault.ts';
 
 const SCRYPT_KEY_LENGTH = 64;
-const SESSION_TTL_DAYS = 14;
-const SESSION_TTL_SECONDS = SESSION_TTL_DAYS * 24 * 60 * 60;
-const SESSION_IDLE_MS = 3 * 24 * 60 * 60 * 1000; // 3-day inactivity expiry
+const PERMANENT_SESSION_EXPIRES_AT = '2099-12-31T23:59:59.000Z';
 const SESSION_REFRESH_INTERVAL_MS = 5 * 60 * 1000; // throttle sliding DB writes to once per 5 min
-const MAX_ACTIVE_SESSIONS_PER_USER = 10;
+const MAX_ACTIVE_SESSIONS_PER_USER = 25;
 
 export interface AuthenticatedUser {
   id: string;
@@ -138,10 +140,11 @@ export async function createSession(
   res?: Response
 ): Promise<string> {
   await ensureSchema();
+  await ensureSessionVaultReady();
   const sql = getSql();
   const sessionId = crypto.randomUUID();
   const nowIso = new Date().toISOString();
-  const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
+  const expiresAt = PERMANENT_SESSION_EXPIRES_AT;
 
   const { rawToken, tokenHash } = mintSignedSessionToken(sessionId, 'user');
   const { uaHash, ipHash } = buildRequestContextHashes(req);
@@ -201,7 +204,7 @@ export async function createSession(
   }
 
   if (req && res) {
-    setSessionCookie(req, res, 'user', rawToken, SESSION_TTL_SECONDS);
+    setSessionCookie(req, res, 'user', rawToken, PERSISTENT_COOKIE_MAX_AGE_SECONDS);
   }
 
   return rawToken;
@@ -241,22 +244,31 @@ export function extractBearerToken(req: Request): string | null {
 }
 
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const token = extractTokenFromRequest(req, 'user');
-  if (!token) {
+  const extracted = extractTokenWithSource(req, 'user');
+  if (!extracted) {
     res.status(401).json({ error: 'يرجى تسجيل الدخول للمتابعة.' });
     return;
   }
 
-  // Verify token signature before touching the database
-  const verified = verifyAndHashSessionToken(token, 'user');
-  if (!verified) {
-    clearSessionCookie(req, res, 'user');
-    res.status(401).json({ error: 'انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى.' });
+  if (extracted.source === 'cookie' && !verifyCookieCsrf(req)) {
+    res.status(403).json({ error: 'تم رفض الطلب لأسباب أمنية.' });
     return;
   }
 
+  const token = extracted.token;
+
   try {
     await ensureSchema();
+    await ensureSessionVaultReady();
+
+    // Verify token signature before querying the session row
+    const verified = verifyAndHashSessionToken(token, 'user');
+    if (!verified) {
+      clearSessionCookie(req, res, 'user');
+      res.status(401).json({ error: 'انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى.' });
+      return;
+    }
+
     const sql = getSql();
 
     const rows = await sql`
@@ -311,17 +323,9 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       return;
     }
 
-    // Enforce idle inactivity expiration
+    // Keep session alive permanently until explicit logout; refresh activity & cookie periodically
     const lastActiveMs = new Date(String(row.last_active_at)).getTime();
     const nowMs = Date.now();
-    if (Number.isFinite(lastActiveMs) && nowMs - lastActiveMs > SESSION_IDLE_MS) {
-      await sql`DELETE FROM sessions WHERE id = ${sessionId}`.catch(() => {});
-      clearSessionCookie(req, res, 'user');
-      res.status(401).json({ error: 'انتهت الجلسة بسبب عدم النشاط، يرجى تسجيل الدخول مجدداً.' });
-      return;
-    }
-
-    // Throttled sliding activity refresh (re-encrypts envelope with fresh IV)
     if (!Number.isFinite(lastActiveMs) || nowMs - lastActiveMs >= SESSION_REFRESH_INTERVAL_MS) {
       const nowIso = new Date(nowMs).toISOString();
       const { uaHash, ipHash } = buildRequestContextHashes(req);
@@ -337,6 +341,9 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
             encrypted_payload = ${refreshedEnvelope}
         WHERE id = ${sessionId}
       `.catch(() => {});
+      if (extracted.source === 'cookie') {
+        setSessionCookie(req, res, 'user', token, PERSISTENT_COOKIE_MAX_AGE_SECONDS);
+      }
     }
 
     req.user = {

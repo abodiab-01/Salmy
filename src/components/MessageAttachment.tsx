@@ -4,6 +4,13 @@ import { ApiAttachment, fetchAttachmentBlob } from '../lib/api';
 
 const blobUrlCache = new Map<string, string>();
 
+export function clearAttachmentBlobCache(): void {
+  for (const url of blobUrlCache.values()) {
+    URL.revokeObjectURL(url);
+  }
+  blobUrlCache.clear();
+}
+
 export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${Math.round(bytes)} B`;
@@ -36,7 +43,7 @@ function triggerBlobDownload(blob: Blob, fileName: string) {
 }
 
 function useAuthorizedBlobUrl(token: string, url: string, enabled: boolean) {
-  const cacheKey = `${token.slice(0, 40)}:${url}`;
+  const cacheKey = `${token ? token.slice(0, 40) : 'cookie'}:${url}`;
   const [objectUrl, setObjectUrl] = useState<string | null>(() =>
     enabled ? (blobUrlCache.get(cacheKey) ?? null) : null
   );

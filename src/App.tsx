@@ -8,7 +8,8 @@ import { InfoModal } from './components/InfoModal';
 import { NumioAppShell } from './components/NumioAppShell';
 import { NumioLogo } from './components/NumioLogo';
 import { CORE_FEATURES, InfoModalType, LIFESTYLE_IMAGE } from './data/numioData';
-import { ApiUser, logoutWithApi } from './lib/api';
+import { ApiUser, logoutWithApi, restoreSession } from './lib/api';
+import { clearAttachmentBlobCache } from './components/MessageAttachment';
 
 export default function App() {
   const [authOpen, setAuthOpen] = useState(false);
@@ -16,6 +17,7 @@ export default function App() {
   const [infoModal, setInfoModal] = useState<InfoModalType | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [activeUser, setActiveUser] = useState<ApiUser | null>(null);
+  const [restoringSession, setRestoringSession] = useState(true);
   const [justSignedUp, setJustSignedUp] = useState(false);
   const [lifestyleFailed, setLifestyleFailed] = useState(false);
   const [isForgotRoute, setIsForgotRoute] = useState(
@@ -32,6 +34,27 @@ export default function App() {
     };
     window.addEventListener('hashchange', syncHash);
     return () => window.removeEventListener('hashchange', syncHash);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    restoreSession()
+      .then((user) => {
+        if (!active) return;
+        if (user) {
+          setActiveUser(user);
+          setAuthToken('');
+        }
+      })
+      .catch(() => {
+        // Leave user signed out cleanly if session restore fails.
+      })
+      .finally(() => {
+        if (active) setRestoringSession(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const openAdminPage = () => {
@@ -89,11 +112,10 @@ export default function App() {
     setAuthToken(null);
     setActiveUser(null);
     setJustSignedUp(false);
-    if (token) {
-      await logoutWithApi(token).catch(() => {
-        // Session cleared locally even if network disconnects.
-      });
-    }
+    clearAttachmentBlobCache();
+    await logoutWithApi(token).catch(() => {
+      // Session cleared locally even if network disconnects.
+    });
   };
 
   // Dedicated full-screen Admin Dashboard when visiting #admin
@@ -101,11 +123,21 @@ export default function App() {
     return <AdminDashboard onBackToApp={exitAdminPage} />;
   }
 
-  // Immediately show the main Chats app screen after Login or Signup
-  if (authToken && activeUser) {
+  // Wait briefly for server HttpOnly session restore to avoid flashing the landing page
+  if (restoringSession && !isForgotRoute) {
+    return (
+      <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center gap-4 bg-white text-[#0D1117]">
+        <NumioLogo />
+        <p className="text-[13px] text-[#687382]">جاري استعادة جلستك...</p>
+      </div>
+    );
+  }
+
+  // Immediately show the main Chats app screen after Login, Signup, or restored session
+  if (activeUser) {
     return (
       <NumioAppShell
-        token={authToken}
+        token={authToken ?? ''}
         user={activeUser}
         justSignedUp={justSignedUp}
         onDismissWelcome={() => setJustSignedUp(false)}

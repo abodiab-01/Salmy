@@ -7,11 +7,13 @@ import {
   clearSessionCookie,
   decryptSessionMetadata,
   encryptSessionMetadata,
-  extractTokenFromRequest,
+  ensureSessionVaultReady,
+  extractTokenWithSource,
   getSessionKeyVersion,
   mintSignedSessionToken,
   setSessionCookie,
   verifyAndHashSessionToken,
+  verifyCookieCsrf,
 } from './sessionVault.ts';
 
 const ADMIN_SESSION_TTL_HOURS = 12;
@@ -74,6 +76,7 @@ export async function verifyAdminPasscode(passcode: string): Promise<boolean> {
 
 export async function createAdminSession(req?: Request, res?: Response): Promise<string> {
   await ensureSchema();
+  await ensureSessionVaultReady();
   const sql = getSql();
   const sessionId = crypto.randomUUID();
   const nowIso = new Date().toISOString();
@@ -149,21 +152,30 @@ export async function requireAdmin(
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  const token = extractTokenFromRequest(req, 'admin');
-  if (!token) {
+  const extracted = extractTokenWithSource(req, 'admin');
+  if (!extracted) {
     res.status(401).json({ error: 'يرجى تسجيل الدخول إلى لوحة التحكم.' });
     return;
   }
 
-  const verified = verifyAndHashSessionToken(token, 'admin');
-  if (!verified) {
-    clearSessionCookie(req, res, 'admin');
-    res.status(401).json({ error: 'انتهت جلسة لوحة التحكم، يرجى الدخول مجدداً.' });
+  if (extracted.source === 'cookie' && !verifyCookieCsrf(req)) {
+    res.status(403).json({ error: 'تم رفض الطلب لأسباب أمنية.' });
     return;
   }
 
+  const token = extracted.token;
+
   try {
     await ensureSchema();
+    await ensureSessionVaultReady();
+
+    const verified = verifyAndHashSessionToken(token, 'admin');
+    if (!verified) {
+      clearSessionCookie(req, res, 'admin');
+      res.status(401).json({ error: 'انتهت جلسة لوحة التحكم، يرجى الدخول مجدداً.' });
+      return;
+    }
+
     const sql = getSql();
 
     const rows = await sql`

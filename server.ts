@@ -37,6 +37,7 @@ import {
   buildSafeContentDisposition,
   validateIncomingAttachment,
 } from './server/attachments.ts';
+import { ensureSessionVaultReady } from './server/sessionVault.ts';
 import {
   DatabaseConfigError,
   ensureSchema,
@@ -350,6 +351,12 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
 }
 
 async function createApp() {
+  if (isDatabaseConfigured()) {
+    await ensureSessionVaultReady().catch((err) => {
+      console.warn('Deferred session vault init:', err instanceof Error ? err.name : 'Error');
+    });
+  }
+
   const app = express();
   app.disable('x-powered-by');
   // Allow larger JSON body strictly for attachment upload route
@@ -515,6 +522,7 @@ async function createApp() {
           res.json({ requiresTwoFactor: true });
           return;
         }
+        await ensureSessionVaultReady();
         const secret = decryptTotpSecret(
           userId,
           userRow.totp_secret_encrypted ? String(userRow.totp_secret_encrypted) : null
