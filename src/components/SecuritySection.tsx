@@ -252,7 +252,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
   const isTwoFactorOpen = openItem === '2fa';
 
   return (
-    <section className="mt-10 border-t border-[#E4E8EE] pt-8" aria-labelledby="security-heading">
+    <section aria-labelledby="security-heading">
       <div>
         <h2 id="security-heading" className="text-[20px] font-semibold text-[#0D1117]">
           الأمن والحماية

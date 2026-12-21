@@ -7,14 +7,12 @@ import {
   Info,
   Lock,
   LogOut,
-  Mail,
   MessageSquare,
   Plus,
   QrCode,
   RefreshCw,
   ScanLine,
   Search,
-  ShieldCheck,
   Trash2,
   UserRound,
   Users,
@@ -32,7 +30,6 @@ import {
   fetchUserThreads,
   sendThreadMessage,
   startChatWithContact,
-  updateAccountSettings,
   uploadThreadAttachment,
 } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
@@ -135,15 +132,7 @@ export function NumioAppShell({
   const [qrModalOpen, setQrModalOpen] = useState(false);
 
   // Account state
-  const [displayName, setDisplayName] = useState(user.displayName);
   const [copiedAccountNum, setCopiedAccountNum] = useState(false);
-  const [savingProfile, setSavingProfile] = useState(false);
-  const [profileError, setProfileError] = useState('');
-  const [profileSaved, setProfileSaved] = useState('');
-
-  useEffect(() => {
-    setDisplayName(user.displayName);
-  }, [user.displayName]);
 
   const loadThreads = useCallback(
     async (preferredThreadId?: string) => {
@@ -338,6 +327,7 @@ export function NumioAppShell({
       setNewContactName('');
       setQrScannedNote(false);
       setAddContactOpen(false);
+      void loadThreads(activeThreadId ?? undefined);
     } catch (err) {
       setAddContactError(err instanceof ApiError ? err.message : 'تعذر إضافة جهة الاتصال.');
     } finally {
@@ -350,6 +340,7 @@ export function NumioAppShell({
     try {
       await deleteContact(token, contactId);
       setContacts((prev) => prev.filter((c) => c.id !== contactId));
+      void loadThreads(activeThreadId ?? undefined);
     } catch (err) {
       setContactsError(err instanceof ApiError ? err.message : 'تعذر حذف جهة الاتصال.');
     }
@@ -367,34 +358,6 @@ export function NumioAppShell({
       setContactsError(err instanceof ApiError ? err.message : 'تعذر فتح المحادثة.');
     } finally {
       setOpeningChatId(null);
-    }
-  };
-
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (savingProfile) return;
-
-    const trimmedName = displayName.trim();
-    if (trimmedName.length < 2) {
-      setProfileError('الاسم يجب أن يتكون من حرفين على الأقل.');
-      return;
-    }
-    if (trimmedName === user.displayName) {
-      setProfileError('لم تقم بتغيير الاسم الظاهر.');
-      return;
-    }
-
-    setProfileError('');
-    setProfileSaved('');
-    setSavingProfile(true);
-    try {
-      const updated = await updateAccountSettings(token, { displayName: trimmedName });
-      onUserUpdated(updated);
-      setProfileSaved('تم حفظ الاسم الظاهر بنجاح.');
-    } catch (err) {
-      setProfileError(err instanceof ApiError ? err.message : 'تعذر حفظ الاسم الظاهر.');
-    } finally {
-      setSavingProfile(false);
     }
   };
 
@@ -586,7 +549,18 @@ export function NumioAppShell({
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <p className="truncate text-[15px] font-semibold text-[#0D1117]">
+                            <p
+                              className={`truncate text-[15px] font-semibold text-[#0D1117] ${
+                                thread.peerNumioNumber && thread.name === thread.peerNumioNumber
+                                  ? 'tabular-nums'
+                                  : ''
+                              }`}
+                              dir={
+                                thread.peerNumioNumber && thread.name === thread.peerNumioNumber
+                                  ? 'ltr'
+                                  : undefined
+                              }
+                            >
                               {thread.name}
                             </p>
                             {lastMsg && (
@@ -637,7 +611,20 @@ export function NumioAppShell({
                         sizeClass="h-9 w-9"
                       />
                       <div className="min-w-0">
-                        <p className="truncate text-[15px] font-semibold leading-tight text-[#0D1117]">
+                        <p
+                          className={`truncate text-[15px] font-semibold leading-tight text-[#0D1117] ${
+                            activeThread.peerNumioNumber &&
+                            activeThread.name === activeThread.peerNumioNumber
+                              ? 'tabular-nums'
+                              : ''
+                          }`}
+                          dir={
+                            activeThread.peerNumioNumber &&
+                            activeThread.name === activeThread.peerNumioNumber
+                              ? 'ltr'
+                              : undefined
+                          }
+                        >
                           {activeThread.name}
                         </p>
                         <p className="mt-0.5 flex items-center gap-1 truncate text-[12px] leading-tight text-[#687382]">
@@ -914,25 +901,36 @@ export function NumioAppShell({
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3.5">
                       <Avatar
-                        initials={contact.nickname.slice(0, 1) || 'N'}
+                        initials={
+                          contact.nickname === contact.numioNumber
+                            ? 'N'
+                            : contact.nickname.slice(0, 1) || 'N'
+                        }
                         alt={contact.nickname}
                         sizeClass="h-11 w-11"
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-                          <p className="truncate text-[15px] font-semibold text-[#0D1117]">
+                          <p
+                            className={`truncate text-[15px] font-semibold text-[#0D1117] ${
+                              contact.nickname === contact.numioNumber ? 'tabular-nums' : ''
+                            }`}
+                            dir={contact.nickname === contact.numioNumber ? 'ltr' : undefined}
+                          >
                             {contact.nickname}
                           </p>
                           <span className="text-[12px] text-[#687382]">
                             {contact.registered ? 'مستخدم مسجل' : 'غير مسجل بعد'}
                           </span>
                         </div>
-                        <p
-                          className="mt-0.5 text-[13px] text-[#525D6A] tabular-nums"
-                          dir="ltr"
-                        >
-                          {contact.numioNumber}
-                        </p>
+                        {contact.nickname !== contact.numioNumber && (
+                          <p
+                            className="mt-0.5 text-[13px] text-[#525D6A] tabular-nums"
+                            dir="ltr"
+                          >
+                            {contact.numioNumber}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -978,176 +976,64 @@ export function NumioAppShell({
             <div className="grid min-h-full w-full grid-cols-1 lg:grid-cols-[400px_1fr] xl:grid-cols-[440px_1fr]">
               {/* Identity & QR Column */}
               <div className="flex flex-col border-b border-[#E4E8EE] px-5 py-7 sm:px-8 lg:border-b-0 lg:border-l lg:px-10 lg:py-9">
-                <div className="flex items-center gap-3.5">
-                  <Avatar
-                    initials={user.displayName.slice(0, 1) || 'N'}
-                    alt={user.displayName}
-                    sizeClass="h-14 w-14"
-                  />
-                  <div className="min-w-0">
-                    <h2 className="truncate text-[19px] font-semibold text-[#0D1117]">
-                      {user.displayName}
-                    </h2>
-                    <p className="text-[13px] text-[#687382]">عضو Numio</p>
-                  </div>
-                </div>
-
-                <div className="mt-7 border-t border-[#EEF1F5] pt-6">
-                  <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3.5">
+                    <Avatar
+                      initials="N"
+                      alt={user.numioNumber}
+                      sizeClass="h-14 w-14"
+                    />
                     <div className="min-w-0">
                       <p className="text-[12px] text-[#687382]">رقمك الشخصي</p>
-                      <p
-                        className="mt-1 text-[24px] font-bold tracking-[0.05em] text-[#0D1117] tabular-nums"
+                      <h2
+                        className="mt-0.5 truncate text-[22px] font-bold tracking-[0.04em] text-[#0D1117] tabular-nums"
                         dir="ltr"
                       >
                         {user.numioNumber}
-                      </p>
+                      </h2>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void copyText(user.numioNumber, setCopiedAccountNum)}
-                      className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
-                    >
-                      {copiedAccountNum ? (
-                        <>
-                          <Check className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                          <span>تم النسخ</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-4 w-4" aria-hidden="true" />
-                          <span>نسخ</span>
-                        </>
-                      )}
-                    </button>
                   </div>
-
                   <button
                     type="button"
-                    onClick={() => setQrModalOpen(true)}
-                    className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#F5F7FA] px-4 text-[14px] font-medium text-[#0D1117] transition-colors hover:bg-[#EEF4FF] hover:text-[#1D63ED]"
+                    onClick={() => void copyText(user.numioNumber, setCopiedAccountNum)}
+                    className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
                   >
-                    <QrCode className="h-4 w-4" aria-hidden="true" />
-                    <span>رمز QR Code</span>
+                    {copiedAccountNum ? (
+                      <>
+                        <Check className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
+                        <span>تم النسخ</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" aria-hidden="true" />
+                        <span>نسخ</span>
+                      </>
+                    )}
                   </button>
-                </div>
-
-                <div className="mt-6 divide-y divide-[#EEF1F5] border-t border-[#EEF1F5] text-[13px]">
-                  <div className="flex items-center justify-between py-3.5">
-                    <span className="flex items-center gap-2 text-[#687382]">
-                      <Lock className="h-4 w-4" aria-hidden="true" />
-                      <span>كلمة المرور</span>
-                    </span>
-                    <span className="font-medium text-[#0D1117]">
-                      {user.hasPassword ? 'مفعّلة' : 'غير معيّنة'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between py-3.5">
-                    <span className="flex items-center gap-2 text-[#687382]">
-                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                      <span>المصادقة الثنائية</span>
-                    </span>
-                    <span
-                      className={`font-medium ${
-                        user.totpEnabled ? 'text-[#1D63ED]' : 'text-[#0D1117]'
-                      }`}
-                    >
-                      {user.totpEnabled ? 'مفعّلة' : 'غير مفعّلة'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between py-3.5">
-                    <span className="flex items-center gap-2 text-[#687382]">
-                      <Mail className="h-4 w-4" aria-hidden="true" />
-                      <span>بريد الاسترداد</span>
-                    </span>
-                    <span className="font-medium text-[#0D1117]" dir="ltr">
-                      {user.email ?? 'غير مربوط'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between py-3.5">
-                    <span className="text-[#687382]">الدردشات</span>
-                    <span className="font-semibold text-[#0D1117] tabular-nums">
-                      {threads.length}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between py-3.5">
-                    <span className="text-[#687382]">جهات الاتصال</span>
-                    <span className="font-semibold text-[#0D1117] tabular-nums">
-                      {contacts.length}
-                    </span>
-                  </div>
                 </div>
 
                 <button
                   type="button"
+                  onClick={() => setQrModalOpen(true)}
+                  className="mt-6 inline-flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#F5F7FA] px-4 text-[14px] font-medium text-[#0D1117] transition-colors hover:bg-[#EEF4FF] hover:text-[#1D63ED]"
+                >
+                  <QrCode className="h-4 w-4" aria-hidden="true" />
+                  <span>رمز QR Code</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={onLogout}
-                  className="mt-6 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#F0D4D1] bg-white px-5 text-[14px] font-medium text-[#C0362C] transition-colors hover:bg-[#FFF6F5]"
+                  className="mt-3 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#F0D4D1] bg-white px-5 text-[14px] font-medium text-[#C0362C] transition-colors hover:bg-[#FFF6F5]"
                 >
                   <LogOut className="h-4 w-4" aria-hidden="true" />
                   <span>تسجيل الخروج</span>
                 </button>
               </div>
 
-              {/* Wide Open Account & Security Column */}
+              {/* Wide Open Security & Protection Column */}
               <div className="px-5 py-7 sm:px-8 lg:px-12 lg:py-9">
                 <div className="max-w-[760px]">
-                  {/* Profile Section */}
-                  <section aria-labelledby="profile-heading">
-                    <div>
-                      <h2 id="profile-heading" className="text-[20px] font-semibold text-[#0D1117]">
-                        الملف الشخصي
-                      </h2>
-                      <p className="mt-1.5 text-[14px] text-[#525D6A]">
-                        حدّث الاسم الظاهر لجهات إتصالك داخل Numio.
-                      </p>
-                    </div>
-
-                    <form onSubmit={handleSaveProfile} className="mt-6 max-w-md space-y-4" noValidate>
-                      <div>
-                        <label
-                          htmlFor="profile-name"
-                          className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                        >
-                          الاسم الظاهر
-                        </label>
-                        <input
-                          id="profile-name"
-                          type="text"
-                          value={displayName}
-                          onChange={(e) => {
-                            setDisplayName(e.target.value);
-                            setProfileError('');
-                            setProfileSaved('');
-                          }}
-                          maxLength={50}
-                          className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[14px] text-[#0D1117] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                        />
-                      </div>
-
-                      {profileError && (
-                        <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
-                          {profileError}
-                        </p>
-                      )}
-                      {profileSaved && (
-                        <p className="text-[13px] font-medium text-[#1D63ED]" role="status">
-                          {profileSaved}
-                        </p>
-                      )}
-
-                      <div>
-                        <button
-                          type="submit"
-                          disabled={savingProfile}
-                          className="h-10 min-w-[140px] rounded-xl bg-[#1D63ED] px-5 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
-                        >
-                          {savingProfile ? 'جاري الحفظ...' : 'حفظ الاسم'}
-                        </button>
-                      </div>
-                    </form>
-                  </section>
-
-                  {/* Security & Protection Section */}
                   <SecuritySection token={token} user={user} onUserUpdated={onUserUpdated} />
                 </div>
               </div>
@@ -1341,7 +1227,7 @@ export function NumioAppShell({
       <QrCodeModal
         isOpen={qrModalOpen}
         numioNumber={user.numioNumber}
-        displayName={user.displayName}
+        displayName={user.numioNumber}
         onClose={() => setQrModalOpen(false)}
       />
 

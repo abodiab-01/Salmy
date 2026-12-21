@@ -236,10 +236,23 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
           ORDER BY sort_order ASC, created_at ASC
         `
       : await sql`
-          SELECT id, name, initials, avatar, subtitle, peer_numio_number, sort_order
-          FROM threads
-          WHERE owner_user_id = ${ownerUserId}
-          ORDER BY sort_order ASC, created_at DESC
+          SELECT t.id,
+                 CASE
+                   WHEN t.peer_numio_number IS NOT NULL THEN COALESCE(NULLIF(BTRIM(c.nickname), ''), t.peer_numio_number)
+                   ELSE t.name
+                 END AS name,
+                 t.initials,
+                 t.avatar,
+                 t.subtitle,
+                 t.peer_numio_number,
+                 t.sort_order
+          FROM threads t
+          LEFT JOIN contacts c
+            ON c.owner_user_id = t.owner_user_id
+           AND t.peer_numio_number IS NOT NULL
+           AND c.contact_numio_number = t.peer_numio_number
+          WHERE t.owner_user_id = ${ownerUserId}
+          ORDER BY t.sort_order ASC, t.created_at DESC
         `
   ) as ThreadRow[];
 
@@ -309,13 +322,21 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
 
   const mapped = threadRows.map((thread) => {
     const messages = messagesByThread.get(String(thread.id)) ?? [];
+    const peerNum = thread.peer_numio_number ? String(thread.peer_numio_number) : null;
+    const resolvedName = String(thread.name);
+    const resolvedInitials =
+      peerNum && resolvedName === peerNum
+        ? 'N'
+        : peerNum
+          ? resolvedName.trim().slice(0, 1) || 'N'
+          : String(thread.initials);
     return {
       id: String(thread.id),
-      name: String(thread.name),
-      initials: String(thread.initials),
+      name: resolvedName,
+      initials: resolvedInitials,
       avatar: String(thread.avatar),
       subtitle: String(thread.subtitle),
-      peerNumioNumber: thread.peer_numio_number ? String(thread.peer_numio_number) : null,
+      peerNumioNumber: peerNum,
       messages,
       lastTs: messages.length > 0 ? new Date(messages[messages.length - 1].createdAt).getTime() : 0,
     };
@@ -414,7 +435,7 @@ async function createApp() {
 
       const userId = crypto.randomUUID();
       const passwordHash = password ? await hashPassword(password) : null;
-      const displayName = `Numio ${numioNumber.slice(-4)}`;
+      const displayName = numioNumber;
 
       await sql`
         INSERT INTO users (id, numio_number, display_name, email, password_hash)
@@ -928,15 +949,10 @@ async function createApp() {
     try {
       const sql = getSql();
       const peerRows = await sql`
-        SELECT id, display_name FROM users WHERE numio_number = ${numioNumber} LIMIT 1
+        SELECT id FROM users WHERE numio_number = ${numioNumber} LIMIT 1
       `;
       const peerId = peerRows[0]?.id ? String(peerRows[0].id) : null;
-      const finalName =
-        nickname && nickname.length > 0
-          ? nickname
-          : peerRows[0]?.display_name
-            ? String(peerRows[0].display_name)
-            : `Numio ${numioNumber.slice(-4)}`;
+      const finalName = nickname && nickname.length > 0 ? nickname : numioNumber;
 
       const existing = await sql`
         SELECT id FROM contacts
@@ -1101,10 +1117,9 @@ async function createApp() {
         if (peerUserId && peerUserId !== req.user!.id) {
           const senderNumber = req.user!.numioNumber;
           const peerThreadId = `${peerUserId}-num-${senderNumber}`;
-          const senderInitial = req.user!.displayName.trim().slice(0, 1) || 'N';
           await sql`
             INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
-            VALUES (${peerThreadId}, ${peerUserId}, ${req.user!.id}, ${senderNumber}, ${req.user!.displayName}, ${senderInitial}, '', ${senderNumber}, 0)
+            VALUES (${peerThreadId}, ${peerUserId}, ${req.user!.id}, ${senderNumber}, ${senderNumber}, 'N', '', ${senderNumber}, 0)
             ON CONFLICT (id) DO NOTHING
           `;
           await sql`
@@ -1210,10 +1225,9 @@ async function createApp() {
         if (validPeerId) {
           const senderNumber = req.user!.numioNumber;
           const peerThreadId = `${validPeerId}-num-${senderNumber}`;
-          const senderInitial = req.user!.displayName.trim().slice(0, 1) || 'N';
           await sql`
             INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
-            VALUES (${peerThreadId}, ${validPeerId}, ${req.user!.id}, ${senderNumber}, ${req.user!.displayName}, ${senderInitial}, '', ${senderNumber}, 0)
+            VALUES (${peerThreadId}, ${validPeerId}, ${req.user!.id}, ${senderNumber}, ${senderNumber}, 'N', '', ${senderNumber}, 0)
             ON CONFLICT (id) DO NOTHING
           `;
           await sql`

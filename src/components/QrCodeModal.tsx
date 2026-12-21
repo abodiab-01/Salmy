@@ -120,9 +120,11 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
             )}
           </div>
 
-          <p className="mt-4 text-[15px] font-semibold text-[#0D1117]">{displayName}</p>
+          {displayName && displayName !== numioNumber && (
+            <p className="mt-4 text-[15px] font-semibold text-[#0D1117]">{displayName}</p>
+          )}
           <p
-            className="mt-0.5 text-[21px] font-bold tracking-[0.06em] text-[#1D63ED] tabular-nums"
+            className={`${displayName && displayName !== numioNumber ? 'mt-0.5' : 'mt-4'} text-[21px] font-bold tracking-[0.06em] text-[#1D63ED] tabular-nums`}
             dir="ltr"
           >
             {numioNumber}
