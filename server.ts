@@ -3002,6 +3002,11 @@ async function createApp() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Numio server listening on http://0.0.0.0:${PORT}`);
+    if (isDatabaseConfigured()) {
+      void ensureSchema().catch((err) => {
+        console.error('Startup schema init failed:', err instanceof Error ? err.name : 'UnknownError');
+      });
+    }
   });
 }
 

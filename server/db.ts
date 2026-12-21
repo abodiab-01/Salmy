@@ -642,26 +642,49 @@ export async function ensureSchema(): Promise<void> {
     const rawAdminNumber = (process.env.ADMIN_NUMBER?.trim() || '00100200300').replace(/\D/g, '');
     if (rawAdminNumber.length > 0) {
       try {
-        const existingAdmin = await sql`
-          SELECT id FROM users WHERE numio_number = ${rawAdminNumber} LIMIT 1
-        `;
-        if (existingAdmin.length === 0) {
+        const buildInitialAdminHash = () => {
           const envAdminPassword = process.env.ADMIN_ACCOUNT_PASSWORD?.trim();
-          let passwordHash: string;
           if (envAdminPassword && envAdminPassword.length >= 6) {
             const salt = crypto.randomBytes(16).toString('hex');
             const derived = crypto.scryptSync(envAdminPassword, salt, 64).toString('hex');
-            passwordHash = `scrypt$${salt}$${derived}`;
-          } else {
-            // Pre-hashed bootstrap digest for the requested initial admin account
-            passwordHash =
-              'scrypt$9028ca1d90d1eb5917138a30afb725f9$36ea6447420a9b24ebce3b840494a9231fe72a378beb7d7576be5885d75481ba9aa095656f526420d2e6be47605be78d7fc3ae83d269c149aaac7fe952d450b4';
+            return `scrypt$${salt}$${derived}`;
           }
+          // Pre-hashed bootstrap digest for the requested initial admin account
+          return 'scrypt$9028ca1d90d1eb5917138a30afb725f9$36ea6447420a9b24ebce3b840494a9231fe72a378beb7d7576be5885d75481ba9aa095656f526420d2e6be47605be78d7fc3ae83d269c149aaac7fe952d450b4';
+        };
+
+        const existingAdmin = await sql`
+          SELECT id, password_hash, is_banned FROM users WHERE numio_number = ${rawAdminNumber} LIMIT 1
+        `;
+        if (existingAdmin.length === 0) {
           const adminUserId = crypto.randomUUID();
+          const passwordHash = buildInitialAdminHash();
           await sql`
             INSERT INTO users (id, numio_number, display_name, email, password_hash)
             VALUES (${adminUserId}, ${rawAdminNumber}, 'إدارة Numio', NULL, ${passwordHash})
           `;
+        } else {
+          const adminRow = existingAdmin[0];
+          const adminId = String(adminRow.id);
+          if (!adminRow.password_hash) {
+            const passwordHash = buildInitialAdminHash();
+            await sql`
+              UPDATE users
+              SET password_hash = ${passwordHash},
+                  is_banned = FALSE,
+                  ban_reason = NULL,
+                  banned_at = NULL
+              WHERE id = ${adminId}
+            `;
+          } else if (adminRow.is_banned) {
+            await sql`
+              UPDATE users
+              SET is_banned = FALSE,
+                  ban_reason = NULL,
+                  banned_at = NULL
+              WHERE id = ${adminId}
+            `;
+          }
         }
       } catch (seedErr) {
         const pgCode =
