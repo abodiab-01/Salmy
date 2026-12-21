@@ -341,15 +341,41 @@ export async function ensureSchema(): Promise<void> {
     `;
 
     await sql`
+      CREATE TABLE IF NOT EXISTS message_attachments (
+        id UUID PRIMARY KEY,
+        owner_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        peer_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('image', 'file', 'audio')),
+        original_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INT NOT NULL,
+        duration_sec INT,
+        content_base64 TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS message_attachments_owner_idx
+      ON message_attachments(owner_user_id)
+    `;
+
+    await sql`
       CREATE TABLE IF NOT EXISTS messages (
         id UUID PRIMARY KEY,
         thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
         user_id UUID REFERENCES users(id) ON DELETE CASCADE,
         sender TEXT NOT NULL CHECK (sender IN ('me', 'them')),
         body TEXT NOT NULL,
+        attachment_id UUID REFERENCES message_attachments(id) ON DELETE SET NULL,
         is_read BOOLEAN NOT NULL DEFAULT FALSE,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
+    `;
+
+    await sql`
+      ALTER TABLE messages
+      ADD COLUMN IF NOT EXISTS attachment_id UUID REFERENCES message_attachments(id) ON DELETE SET NULL
     `;
 
     await sql`

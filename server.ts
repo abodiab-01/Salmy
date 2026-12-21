@@ -34,6 +34,10 @@ import {
   verifyTotpCode,
 } from './server/totp.ts';
 import {
+  buildSafeContentDisposition,
+  validateIncomingAttachment,
+} from './server/attachments.ts';
+import {
   DatabaseConfigError,
   ensureSchema,
   generateUniqueNumioNumber,
@@ -149,6 +153,17 @@ const createMessageSchema = z.object({
   text: z.string().trim().min(1, 'لا يمكن إرسال رسالة فارغة.').max(1000, 'الرسالة طويلة جداً.'),
 });
 
+const createAttachmentSchema = z.object({
+  kind: z.enum(['image', 'file', 'audio']),
+  fileName: z.string().trim().min(1).max(200),
+  mimeType: z.string().trim().max(120).default(''),
+  dataBase64: z.string().min(4).max(7_000_000),
+  caption: z.string().trim().max(500, 'التعليق طويل جداً.').optional(),
+  durationSec: z.number().finite().min(0).max(3600).optional(),
+});
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function formatMessageTime(value: unknown): string {
   const date = value instanceof Date ? value : new Date(String(value));
   if (Number.isNaN(date.getTime())) return '00:00';
@@ -184,6 +199,16 @@ interface ThreadRow {
   sort_order: number;
 }
 
+interface MessageAttachmentMeta {
+  id: string;
+  kind: 'image' | 'file' | 'audio';
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationSec: number | null;
+  url: string;
+}
+
 interface MessageRow {
   id: string;
   thread_id: string;
@@ -191,6 +216,12 @@ interface MessageRow {
   body: string;
   is_read: boolean;
   created_at: string | Date;
+  attachment_id: string | null;
+  att_kind: string | null;
+  att_name: string | null;
+  att_mime: string | null;
+  att_size: number | null;
+  att_duration: number | null;
 }
 
 async function fetchThreadsWithMessages(ownerUserId: string | null) {
@@ -218,10 +249,17 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
 
   const threadIds = threadRows.map((row) => String(row.id));
   const messageRows = (await sql`
-    SELECT id, thread_id, sender, body, is_read, created_at
-    FROM messages
-    WHERE thread_id = ANY(${threadIds}::text[])
-    ORDER BY created_at ASC
+    SELECT m.id, m.thread_id, m.sender, m.body, m.is_read, m.created_at,
+           m.attachment_id,
+           a.kind AS att_kind,
+           a.original_name AS att_name,
+           a.mime_type AS att_mime,
+           a.size_bytes AS att_size,
+           a.duration_sec AS att_duration
+    FROM messages m
+    LEFT JOIN message_attachments a ON a.id = m.attachment_id
+    WHERE m.thread_id = ANY(${threadIds}::text[])
+    ORDER BY m.created_at ASC
   `) as MessageRow[];
 
   const messagesByThread = new Map<
@@ -233,6 +271,7 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
       time: string;
       read: boolean;
       createdAt: string;
+      attachment: MessageAttachmentMeta | null;
     }>
   >();
 
@@ -241,6 +280,19 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
     const list = messagesByThread.get(tid) ?? [];
     const createdAtDate =
       row.created_at instanceof Date ? row.created_at : new Date(String(row.created_at));
+    const attachment: MessageAttachmentMeta | null =
+      row.attachment_id && row.att_kind && row.att_name && row.att_mime
+        ? {
+            id: String(row.attachment_id),
+            kind:
+              row.att_kind === 'image' || row.att_kind === 'audio' ? row.att_kind : 'file',
+            name: String(row.att_name),
+            mimeType: String(row.att_mime),
+            sizeBytes: Number(row.att_size ?? 0),
+            durationSec: row.att_duration !== null ? Number(row.att_duration) : null,
+            url: `/api/attachments/${String(row.attachment_id)}`,
+          }
+        : null;
     list.push({
       id: String(row.id),
       sender: row.sender === 'me' ? 'me' : 'them',
@@ -250,6 +302,7 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
       createdAt: Number.isNaN(createdAtDate.getTime())
         ? new Date().toISOString()
         : createdAtDate.toISOString(),
+      attachment,
     });
     messagesByThread.set(tid, list);
   }
@@ -278,6 +331,8 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
 async function createApp() {
   const app = express();
   app.disable('x-powered-by');
+  // Allow larger JSON body strictly for attachment upload route
+  app.use('/api/threads/:threadId/attachments', express.json({ limit: '7mb' }));
   app.use(express.json({ limit: '16kb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -1077,6 +1132,165 @@ async function createApp() {
       }
     }
   );
+
+  // Upload image, file, or audio/voice note attachment into a thread
+  app.post(
+    '/api/threads/:threadId/attachments',
+    requireAuth,
+    async (req: Request, res: Response) => {
+      const threadId = String(req.params.threadId ?? '').trim();
+      if (!threadId || threadId.length > 120) {
+        res.status(400).json({ error: 'معرّف المحادثة غير صالح.' });
+        return;
+      }
+
+      const parsed = createAttachmentSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'بيانات المرفق غير صالحة.' });
+        return;
+      }
+
+      const validation = validateIncomingAttachment({
+        kind: parsed.data.kind,
+        fileName: parsed.data.fileName,
+        mimeType: parsed.data.mimeType,
+        dataBase64: parsed.data.dataBase64,
+        durationSec: parsed.data.durationSec ?? null,
+      });
+
+      if (!validation.ok) {
+        res.status(400).json({ error: validation.error });
+        return;
+      }
+
+      try {
+        const sql = getSql();
+        const ownership = await sql`
+          SELECT id, peer_user_id, peer_numio_number FROM threads
+          WHERE id = ${threadId} AND owner_user_id = ${req.user!.id}
+          LIMIT 1
+        `;
+
+        if (ownership.length === 0) {
+          res.status(404).json({ error: 'المحادثة غير موجودة.' });
+          return;
+        }
+
+        const peerUserId = ownership[0].peer_user_id ? String(ownership[0].peer_user_id) : null;
+        const validPeerId = peerUserId && peerUserId !== req.user!.id ? peerUserId : null;
+        const att = validation.value;
+        const attachmentId = crypto.randomUUID();
+        const msgId = crypto.randomUUID();
+        const captionText = (parsed.data.caption ?? '').trim();
+
+        await sql`
+          INSERT INTO message_attachments (
+            id, owner_user_id, peer_user_id, kind, original_name, mime_type, size_bytes, duration_sec, content_base64
+          )
+          VALUES (
+            ${attachmentId},
+            ${req.user!.id},
+            ${validPeerId},
+            ${att.kind},
+            ${att.fileName},
+            ${att.mimeType},
+            ${att.sizeBytes},
+            ${att.durationSec},
+            ${att.contentBase64}
+          )
+        `;
+
+        const inserted = await sql`
+          INSERT INTO messages (id, thread_id, user_id, sender, body, attachment_id, is_read)
+          VALUES (${msgId}, ${threadId}, ${req.user!.id}, 'me', ${captionText}, ${attachmentId}, TRUE)
+          RETURNING id, sender, body, is_read, created_at
+        `;
+
+        // Mirror attachment message to registered peer's inbox thread
+        if (validPeerId) {
+          const senderNumber = req.user!.numioNumber;
+          const peerThreadId = `${validPeerId}-num-${senderNumber}`;
+          const senderInitial = req.user!.displayName.trim().slice(0, 1) || 'N';
+          await sql`
+            INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
+            VALUES (${peerThreadId}, ${validPeerId}, ${req.user!.id}, ${senderNumber}, ${req.user!.displayName}, ${senderInitial}, '', ${senderNumber}, 0)
+            ON CONFLICT (id) DO NOTHING
+          `;
+          await sql`
+            INSERT INTO messages (id, thread_id, user_id, sender, body, attachment_id, is_read)
+            VALUES (${crypto.randomUUID()}, ${peerThreadId}, ${validPeerId}, 'them', ${captionText}, ${attachmentId}, FALSE)
+          `;
+        }
+
+        const row = inserted[0];
+        res.status(201).json({
+          message: {
+            id: String(row.id),
+            sender: 'me',
+            text: String(row.body),
+            time: formatMessageTime(row.created_at),
+            read: Boolean(row.is_read),
+            createdAt:
+              row.created_at instanceof Date
+                ? row.created_at.toISOString()
+                : String(row.created_at),
+            attachment: {
+              id: attachmentId,
+              kind: att.kind,
+              name: att.fileName,
+              mimeType: att.mimeType,
+              sizeBytes: att.sizeBytes,
+              durationSec: att.durationSec,
+              url: `/api/attachments/${attachmentId}`,
+            },
+          },
+        });
+      } catch (err) {
+        handleDbError(res, err, 'تعذر رفع المرفق حالياً.');
+      }
+    }
+  );
+
+  // Authenticated attachment download/stream strictly scoped to owner or peer
+  app.get('/api/attachments/:id', requireAuth, async (req: Request, res: Response) => {
+    const attachmentId = String(req.params.id ?? '').trim();
+    if (!UUID_REGEX.test(attachmentId)) {
+      res.status(400).json({ error: 'معرّف المرفق غير صالح.' });
+      return;
+    }
+
+    try {
+      const sql = getSql();
+      const rows = await sql`
+        SELECT kind, original_name, mime_type, content_base64
+        FROM message_attachments
+        WHERE id = ${attachmentId}
+          AND (owner_user_id = ${req.user!.id} OR peer_user_id = ${req.user!.id})
+        LIMIT 1
+      `;
+
+      if (rows.length === 0) {
+        res.status(404).json({ error: 'المرفق غير موجود.' });
+        return;
+      }
+
+      const row = rows[0];
+      const kind = String(row.kind);
+      const fileName = String(row.original_name);
+      const mimeType = String(row.mime_type);
+      const bytes = Buffer.from(String(row.content_base64), 'base64');
+      const inline = kind === 'image' || kind === 'audio';
+
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Content-Length', String(bytes.length));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.setHeader('Content-Disposition', buildSafeContentDisposition(fileName, inline));
+      res.end(bytes);
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تحميل المرفق.');
+    }
+  });
 
   // Admin dashboard endpoints
   app.get('/api/admin/status', async (_req: Request, res: Response) => {

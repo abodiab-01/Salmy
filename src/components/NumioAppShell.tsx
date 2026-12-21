@@ -14,7 +14,6 @@ import {
   RefreshCw,
   ScanLine,
   Search,
-  SendHorizontal,
   ShieldCheck,
   Trash2,
   UserRound,
@@ -34,8 +33,15 @@ import {
   sendThreadMessage,
   startChatWithContact,
   updateAccountSettings,
+  uploadThreadAttachment,
 } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
+import { ChatComposer, type OutgoingAttachmentPayload } from './ChatComposer';
+import {
+  ImageLightbox,
+  MessageAttachmentView,
+  getAttachmentPreviewLabel,
+} from './MessageAttachment';
 import { NumioLogo } from './NumioLogo';
 import { QrCodeModal } from './QrCodeModal';
 import { QrScannerModal } from './QrScannerModal';
@@ -110,6 +116,7 @@ export function NumioAppShell({
   const [sendError, setSendError] = useState('');
   const [copiedWelcome, setCopiedWelcome] = useState(false);
   const [copiedPeerNumber, setCopiedPeerNumber] = useState(false);
+  const [previewImage, setPreviewImage] = useState<{ src: string; name: string } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // Contacts state
@@ -241,8 +248,21 @@ export function NumioAppShell({
     setCopiedPeerNumber(false);
   };
 
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const appendMessageToThread = (targetId: string, saved: ApiMessage) => {
+    setThreads((prev) => {
+      const updated = prev.map((t) =>
+        t.id === targetId ? { ...t, messages: [...t.messages, saved] } : t
+      );
+      const idx = updated.findIndex((t) => t.id === targetId);
+      if (idx > 0) {
+        const [moved] = updated.splice(idx, 1);
+        updated.unshift(moved);
+      }
+      return updated;
+    });
+  };
+
+  const handleSendMessage = async () => {
     const text = draft.trim();
     if (!text || !activeThread || sending) return;
 
@@ -251,22 +271,29 @@ export function NumioAppShell({
     setSendError('');
     try {
       const saved: ApiMessage = await sendThreadMessage(token, targetId, text);
-      setThreads((prev) => {
-        const updated = prev.map((t) =>
-          t.id === targetId ? { ...t, messages: [...t.messages, saved] } : t
-        );
-        const idx = updated.findIndex((t) => t.id === targetId);
-        if (idx > 0) {
-          const [moved] = updated.splice(idx, 1);
-          updated.unshift(moved);
-        }
-        return updated;
-      });
+      appendMessageToThread(targetId, saved);
       setDraft('');
     } catch (err) {
       setSendError(err instanceof ApiError ? err.message : 'تعذر إرسال الرسالة.');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleSendAttachment = async (payload: OutgoingAttachmentPayload) => {
+    if (!activeThread) return;
+    const targetId = activeThread.id;
+    setSendError('');
+    try {
+      const saved: ApiMessage = await uploadThreadAttachment(token, targetId, payload);
+      appendMessageToThread(targetId, saved);
+      if (payload.caption) {
+        setDraft('');
+      }
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : 'تعذر إرسال المرفق.';
+      setSendError(message);
+      throw new Error(message);
     }
   };
 
@@ -569,7 +596,12 @@ export function NumioAppShell({
                             )}
                           </div>
                           <p className="mt-0.5 truncate text-[13px] text-[#525D6A]">
-                            {lastMsg ? lastMsg.text : thread.subtitle}
+                            {lastMsg
+                              ? lastMsg.text ||
+                                (lastMsg.attachment
+                                  ? getAttachmentPreviewLabel(lastMsg.attachment)
+                                  : '')
+                              : thread.subtitle}
                           </p>
                         </div>
                       </button>
@@ -649,13 +681,27 @@ export function NumioAppShell({
                               }`}
                             >
                               <div
-                                className={`rounded-2xl px-4 py-2.5 text-[14px] leading-[1.6] ${
+                                className={`rounded-2xl text-[14px] leading-[1.6] ${
+                                  msg.attachment && msg.attachment.kind === 'image' && !msg.text
+                                    ? 'overflow-hidden p-1.5'
+                                    : 'px-4 py-2.5'
+                                } ${
                                   isMe
                                     ? 'rounded-tr-md bg-[#1D63ED] text-white'
                                     : 'rounded-tl-md border border-[#E4E8EE] bg-white text-[#0D1117]'
                                 }`}
                               >
-                                {msg.text}
+                                {msg.attachment && (
+                                  <MessageAttachmentView
+                                    token={token}
+                                    attachment={msg.attachment}
+                                    isMe={isMe}
+                                    onPreviewImage={(src, name) => setPreviewImage({ src, name })}
+                                  />
+                                )}
+                                {msg.text && (
+                                  <p className={msg.attachment ? 'mt-2' : undefined}>{msg.text}</p>
+                                )}
                               </div>
                               <div className="mt-1 flex items-center gap-1 px-1 text-[11px] text-[#687382] tabular-nums">
                                 <span>{msg.time}</span>
@@ -683,32 +729,15 @@ export function NumioAppShell({
                     </p>
                   )}
 
-                  {/* Full-width Composer */}
-                  <form
-                    onSubmit={handleSendMessage}
-                    className="shrink-0 border-t border-[#E4E8EE] bg-white px-4 py-3 sm:px-8"
-                  >
-                    <div className="flex w-full items-center gap-2.5">
-                      <input
-                        type="text"
-                        value={draft}
-                        onChange={(e) => setDraft(e.target.value)}
-                        placeholder="اكتب رسالة..."
-                        aria-label="اكتب رسالة"
-                        maxLength={1000}
-                        className="h-11 min-w-0 flex-1 rounded-xl bg-[#F5F7FA] px-4 text-[14px] text-[#0D1117] placeholder:text-[#6B7685] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/25"
-                      />
-                      <button
-                        type="submit"
-                        aria-label="إرسال"
-                        disabled={!draft.trim() || sending}
-                        className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#1D63ED] px-4 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#DCE3ED] disabled:text-[#7D8896]"
-                      >
-                        <SendHorizontal className="h-4 w-4 scale-x-[-1]" aria-hidden="true" />
-                        <span className="hidden sm:inline">إرسال</span>
-                      </button>
-                    </div>
-                  </form>
+                  {/* Full-width Composer with + Attachment Menu & Voice Recording */}
+                  <ChatComposer
+                    draft={draft}
+                    onDraftChange={setDraft}
+                    sending={sending}
+                    onSendText={handleSendMessage}
+                    onSendAttachment={handleSendAttachment}
+                    onError={setSendError}
+                  />
                 </>
               ) : (
                 <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
@@ -1322,6 +1351,9 @@ export function NumioAppShell({
         onScan={handleQrScanned}
         onClose={() => setQrScannerOpen(false)}
       />
+
+      {/* Fullscreen Image Attachment Lightbox */}
+      <ImageLightbox image={previewImage} onClose={() => setPreviewImage(null)} />
     </div>
   );
 }

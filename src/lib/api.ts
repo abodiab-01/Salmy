@@ -1,3 +1,15 @@
+export type AttachmentKind = 'image' | 'file' | 'audio';
+
+export interface ApiAttachment {
+  id: string;
+  kind: AttachmentKind;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationSec: number | null;
+  url: string;
+}
+
 export interface ApiMessage {
   id: string;
   sender: 'me' | 'them';
@@ -5,6 +17,7 @@ export interface ApiMessage {
   time: string;
   read?: boolean;
   createdAt?: string;
+  attachment?: ApiAttachment | null;
 }
 
 export interface ApiThread {
@@ -240,6 +253,39 @@ export async function sendThreadMessage(
     }
   );
   return data.message;
+}
+
+export async function uploadThreadAttachment(
+  token: string,
+  threadId: string,
+  payload: {
+    kind: AttachmentKind;
+    fileName: string;
+    mimeType: string;
+    dataBase64: string;
+    caption?: string;
+    durationSec?: number;
+  }
+): Promise<ApiMessage> {
+  const data = await requestJson<{ message: ApiMessage }>(
+    `/api/threads/${encodeURIComponent(threadId)}/attachments`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+    }
+  );
+  return data.message;
+}
+
+export async function fetchAttachmentBlob(token: string, url: string): Promise<Blob> {
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new ApiError('تعذر تحميل المرفق.', response.status);
+  }
+  return response.blob();
 }
 
 export async function fetchContacts(token: string): Promise<ApiContact[]> {
