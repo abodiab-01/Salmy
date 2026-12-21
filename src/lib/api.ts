@@ -40,7 +40,33 @@ export interface AuthResponse {
 
 export interface GenerateNumberResponse {
   numioNumber: string;
+  allowedPrefixes: string[];
   verifiedUnique: boolean;
+}
+
+export interface AdminStatusResponse {
+  configured: boolean;
+  source: 'env' | 'database' | 'none';
+  databaseConfigured: boolean;
+}
+
+export interface AdminOverviewResponse {
+  allowedPrefixes: string[];
+  stats: {
+    totalUsers: number;
+    usersWithEmail: number;
+    usersWithPassword: number;
+    totalMessages: number;
+    totalContacts: number;
+  };
+  recentUsers: Array<{
+    id: string;
+    numioNumber: string;
+    displayName: string;
+    hasEmail: boolean;
+    hasPassword: boolean;
+    createdAt: string;
+  }>;
 }
 
 export interface ForgotLookupResponse {
@@ -216,4 +242,49 @@ export async function startChatWithContact(
     }
   );
   return data.threadId;
+}
+
+export async function fetchAdminStatus(): Promise<AdminStatusResponse> {
+  return requestJson<AdminStatusResponse>('/api/admin/status');
+}
+
+export async function setupAdminPasscode(passcode: string): Promise<string> {
+  const data = await requestJson<{ token: string }>('/api/admin/setup', {
+    method: 'POST',
+    body: JSON.stringify({ passcode }),
+  });
+  return data.token;
+}
+
+export async function loginAdmin(passcode: string): Promise<string> {
+  const data = await requestJson<{ token: string }>('/api/admin/login', {
+    method: 'POST',
+    body: JSON.stringify({ passcode }),
+  });
+  return data.token;
+}
+
+export async function logoutAdmin(token: string): Promise<void> {
+  await requestJson<{ ok: boolean }>('/api/admin/logout', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function fetchAdminOverview(token: string): Promise<AdminOverviewResponse> {
+  return requestJson<AdminOverviewResponse>('/api/admin/overview', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function saveAdminPrefixes(
+  token: string,
+  prefixes: string[]
+): Promise<string[]> {
+  const data = await requestJson<{ allowedPrefixes: string[] }>('/api/admin/prefixes', {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ prefixes }),
+  });
+  return data.allowedPrefixes;
 }

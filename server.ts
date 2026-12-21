@@ -17,11 +17,20 @@ import {
   verifyPassword,
 } from './server/auth.ts';
 import {
+  createAdminSession,
+  getAdminSetupStatus,
+  getEnvAdminPasscode,
+  requireAdmin,
+  verifyAdminPasscode,
+} from './server/admin.ts';
+import {
   DatabaseConfigError,
   ensureSchema,
   generateUniqueNumioNumber,
+  getAllowedPrefixes,
   getSql,
   isDatabaseConfigured,
+  saveAllowedPrefixes,
   seedStarterThreadsForUser,
 } from './server/db.ts';
 
@@ -39,7 +48,18 @@ const MISSING_DB_MESSAGE =
 const numioNumberSchema = z
   .string()
   .transform(normalizeNumioNumber)
-  .refine((val) => /^011\d{8}$/.test(val), 'رقم Numio يجب أن يتكون من 11 رقماً ويبدأ بـ 011.');
+  .refine((val) => /^\d{11}$/.test(val), 'رقم Numio يجب أن يتكون من 11 رقماً.');
+
+const adminPasscodeSchema = z.object({
+  passcode: z.string().min(6, 'كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.').max(128),
+});
+
+const adminPrefixesSchema = z.object({
+  prefixes: z
+    .array(z.string().trim().regex(/^\d{2}$/, 'كل خانة يجب أن تتكون من رقمين فقط (مثال: 01 أو 55).'))
+    .min(1, 'يجب تحديد خانة واحدة مسموحة على الأقل.')
+    .max(50, 'الحد الأقصى هو 50 خانة مسموحة.'),
+});
 
 const signupSchema = z.object({
   numioNumber: numioNumberSchema,
@@ -260,14 +280,11 @@ async function createApp() {
     }
   });
 
-  // Generate a unique 11-digit Numio number (e.g. 01188265411)
+  // Generate a unique 11-digit Numio number using admin-configured allowed 2-digit prefixes
   app.get('/api/auth/generate-number', async (_req: Request, res: Response) => {
     try {
-      const numioNumber = await generateUniqueNumioNumber();
-      res.json({
-        numioNumber,
-        verifiedUnique: isDatabaseConfigured(),
-      });
+      const result = await generateUniqueNumioNumber();
+      res.json(result);
     } catch (err) {
       handleDbError(res, err, 'تعذر توليد رقم فريد حالياً.');
     }
@@ -291,6 +308,15 @@ async function createApp() {
 
     try {
       await ensureSchema();
+      const allowedPrefixes = await getAllowedPrefixes();
+      const prefix = numioNumber.slice(0, 2);
+      if (!allowedPrefixes.includes(prefix)) {
+        res.status(400).json({
+          error: `بداية الرقم (${prefix}) غير ضمن الخانات المسموحة حالياً. اضغط "تغيير الرقم" لتوليد رقم مسموح.`,
+        });
+        return;
+      }
+
       const sql = getSql();
 
       const existingNumber = await sql`
@@ -888,6 +914,160 @@ async function createApp() {
       }
     }
   );
+
+  // Admin dashboard endpoints
+  app.get('/api/admin/status', async (_req: Request, res: Response) => {
+    try {
+      const status = await getAdminSetupStatus();
+      res.json({
+        ...status,
+        databaseConfigured: isDatabaseConfigured(),
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر فحص حالة لوحة التحكم.');
+    }
+  });
+
+  app.post('/api/admin/setup', async (req: Request, res: Response) => {
+    if (getEnvAdminPasscode()) {
+      res.status(409).json({
+        error: 'تم ضبط كلمة مرور الإدارة مسبقاً عبر متغير البيئة ADMIN_PASSCODE.',
+      });
+      return;
+    }
+    if (!isDatabaseConfigured()) {
+      res.status(503).json({ error: MISSING_DB_MESSAGE });
+      return;
+    }
+
+    const parsed = adminPasscodeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'كلمة مرور غير صالحة.' });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const sql = getSql();
+      const hash = await hashPassword(parsed.data.passcode);
+      const inserted = await sql`
+        INSERT INTO admin_credentials (id, password_hash)
+        VALUES (1, ${hash})
+        ON CONFLICT (id) DO NOTHING
+        RETURNING id
+      `;
+      if (inserted.length === 0) {
+        res.status(409).json({ error: 'تم إعداد كلمة مرور لوحة التحكم مسبقاً.' });
+        return;
+      }
+
+      const token = await createAdminSession();
+      res.status(201).json({ token });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر إعداد لوحة التحكم.');
+    }
+  });
+
+  app.post('/api/admin/login', async (req: Request, res: Response) => {
+    if (!isDatabaseConfigured()) {
+      res.status(503).json({ error: MISSING_DB_MESSAGE });
+      return;
+    }
+
+    const parsed = adminPasscodeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'يرجى إدخال كلمة مرور لوحة التحكم.' });
+      return;
+    }
+
+    try {
+      const ok = await verifyAdminPasscode(parsed.data.passcode);
+      if (!ok) {
+        res.status(401).json({ error: 'كلمة مرور لوحة التحكم غير صحيحة.' });
+        return;
+      }
+      const token = await createAdminSession();
+      res.json({ token });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تسجيل الدخول إلى لوحة التحكم.');
+    }
+  });
+
+  app.post('/api/admin/logout', requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const sql = getSql();
+      if (req.adminSessionTokenHash) {
+        await sql`DELETE FROM admin_sessions WHERE token_hash = ${req.adminSessionTokenHash}`;
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر إنهاء جلسة الإدارة.');
+    }
+  });
+
+  app.get('/api/admin/overview', requireAdmin, async (_req: Request, res: Response) => {
+    try {
+      const sql = getSql();
+      const allowedPrefixes = await getAllowedPrefixes();
+      const [userStatsRows, msgCountRows, contactCountRows, recentUsers] = await Promise.all([
+        sql`
+          SELECT
+            COUNT(*)::int AS total_users,
+            COUNT(*) FILTER (WHERE email IS NOT NULL)::int AS with_email,
+            COUNT(*) FILTER (WHERE password_hash IS NOT NULL)::int AS with_password
+          FROM users
+        `,
+        sql`SELECT COUNT(*)::int AS total_messages FROM messages`,
+        sql`SELECT COUNT(*)::int AS total_contacts FROM contacts`,
+        sql`
+          SELECT id, numio_number, display_name,
+                 (email IS NOT NULL) AS has_email,
+                 (password_hash IS NOT NULL) AS has_password,
+                 created_at
+          FROM users
+          ORDER BY created_at DESC
+          LIMIT 25
+        `,
+      ]);
+
+      const uStats = userStatsRows[0] ?? {};
+      res.json({
+        allowedPrefixes,
+        stats: {
+          totalUsers: Number(uStats.total_users ?? 0),
+          usersWithEmail: Number(uStats.with_email ?? 0),
+          usersWithPassword: Number(uStats.with_password ?? 0),
+          totalMessages: Number(msgCountRows[0]?.total_messages ?? 0),
+          totalContacts: Number(contactCountRows[0]?.total_contacts ?? 0),
+        },
+        recentUsers: recentUsers.map((row) => ({
+          id: String(row.id),
+          numioNumber: String(row.numio_number ?? ''),
+          displayName: String(row.display_name ?? ''),
+          hasEmail: Boolean(row.has_email),
+          hasPassword: Boolean(row.has_password),
+          createdAt: String(row.created_at),
+        })),
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تحميل بيانات لوحة التحكم.');
+    }
+  });
+
+  app.put('/api/admin/prefixes', requireAdmin, async (req: Request, res: Response) => {
+    const parsed = adminPrefixesSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'قائمة الخانات غير صالحة.' });
+      return;
+    }
+
+    try {
+      const allowedPrefixes = await saveAllowedPrefixes(parsed.data.prefixes);
+      res.json({ allowedPrefixes });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر حفظ الخانات المسموحة.');
+    }
+  });
 
   app.all('/api/*', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'المسار غير موجود.' });

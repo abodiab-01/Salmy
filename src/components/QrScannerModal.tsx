@@ -1,0 +1,298 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import jsQR from 'jsqr';
+import { Camera, ImageUp, X } from 'lucide-react';
+
+interface QrScannerModalProps {
+  isOpen: boolean;
+  onScan: (numioNumber: string) => void;
+  onClose: () => void;
+}
+
+/**
+ * Strictly parses a Numio QR payload: accepts `numio:<11 digits>` or a bare 11-digit number.
+ * Never executes, redirects, or renders arbitrary URLs from scanned QR codes.
+ */
+function extractNumioNumber(raw: string): string | null {
+  const trimmed = raw.trim();
+  const prefixed = trimmed.match(/^numio:(\d{11})$/i);
+  if (prefixed) return prefixed[1];
+
+  const digitsOnly = trimmed.replace(/\s+/g, '');
+  if (/^\d{11}$/.test(digitsOnly)) return digitsOnly;
+
+  return null;
+}
+
+export function QrScannerModal({ isOpen, onScan, onClose }: QrScannerModalProps) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const handledRef = useRef(false);
+
+  const [cameraStatus, setCameraStatus] = useState<'starting' | 'active' | 'error'>('starting');
+  const [error, setError] = useState('');
+
+  const stopCamera = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  }, []);
+
+  const handleDecoded = useCallback(
+    (payload: string) => {
+      if (handledRef.current) return;
+      const number = extractNumioNumber(payload);
+      if (!number) {
+        setError('هذا الرمز لا يحتوي على رقم Numio صالح (مكون من 11 رقماً).');
+        return;
+      }
+      handledRef.current = true;
+      stopCamera();
+      onScan(number);
+    },
+    [onScan, stopCamera]
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    handledRef.current = false;
+    setError('');
+    setCameraStatus('starting');
+
+    let cancelled = false;
+
+    const scanLoop = () => {
+      if (cancelled || handledRef.current) return;
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+      if (video && canvas && video.readyState >= video.HAVE_ENOUGH_DATA) {
+        const width = video.videoWidth;
+        const height = video.videoHeight;
+        if (width > 0 && height > 0) {
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (ctx) {
+            ctx.drawImage(video, 0, 0, width, height);
+            const imageData = ctx.getImageData(0, 0, width, height);
+            const decoded = jsQR(imageData.data, imageData.width, imageData.height, {
+              inversionAttempts: 'dontInvert',
+            });
+            if (decoded?.data) {
+              handleDecoded(decoded.data);
+              if (handledRef.current) return;
+            }
+          }
+        }
+      }
+      rafRef.current = window.requestAnimationFrame(scanLoop);
+    };
+
+    const startCamera = async () => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        if (!cancelled) {
+          setCameraStatus('error');
+          setError('الكاميرا غير متوفرة في هذا المتصفح. يمكنك اختيار صورة للرمز بدلاً من ذلك.');
+        }
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play();
+        }
+        setCameraStatus('active');
+        rafRef.current = window.requestAnimationFrame(scanLoop);
+      } catch {
+        if (!cancelled) {
+          setCameraStatus('error');
+          setError('تعذر الوصول إلى الكاميرا. اسمح بإذن الكاميرا أو اختر صورة رمز QR.');
+        }
+      }
+    };
+
+    void startCamera();
+
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        stopCamera();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('keydown', handleKey);
+      stopCamera();
+    };
+  }, [isOpen, handleDecoded, onClose, stopCamera]);
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setError('');
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = canvasRef.current ?? document.createElement('canvas');
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) {
+          setError('تعذر قراءة الصورة.');
+          return;
+        }
+        ctx.drawImage(img, 0, 0);
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const decoded = jsQR(imageData.data, imageData.width, imageData.height, {
+          inversionAttempts: 'attemptBoth',
+        });
+        if (!decoded?.data) {
+          setError('لم يتم العثور على رمز QR واضح في هذه الصورة.');
+          return;
+        }
+        handleDecoded(decoded.data);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      setError('تعذر فتح ملف الصورة المختار.');
+    };
+    img.src = objectUrl;
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0D1117]/60 px-4 py-6 backdrop-blur-[2px]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="qr-scanner-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          stopCamera();
+          onClose();
+        }
+      }}
+    >
+      <div className="animate-modal-enter relative w-full max-w-[400px] rounded-[24px] border border-[#E4E8EE] bg-white p-5 shadow-[0_24px_60px_-24px_rgba(13,17,23,0.38)] sm:p-6">
+        <div className="flex items-center justify-between gap-4">
+          <h2 id="qr-scanner-title" className="text-[18px] font-semibold text-[#0D1117]">
+            مسح رمز QR
+          </h2>
+          <button
+            type="button"
+            onClick={() => {
+              stopCamera();
+              onClose();
+            }}
+            aria-label="إغلاق الماسح"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#525D6A] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117]"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <p className="mt-1.5 text-[13px] text-[#525D6A]">
+          وجّه الكاميرا نحو رمز QR الخاص برقم Numio أو اختر صورة من جهازك.
+        </p>
+
+        {/* Camera viewfinder */}
+        <div className="relative mt-4 aspect-square w-full overflow-hidden rounded-[20px] bg-[#0D1117]">
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            className={`h-full w-full object-cover ${cameraStatus === 'active' ? 'opacity-100' : 'opacity-0'}`}
+          />
+
+          {/* Subtle corner reticle frame when camera active */}
+          {cameraStatus === 'active' && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <div className="relative h-56 w-56 rounded-2xl border-2 border-white/80 shadow-[0_0_0_999px_rgba(13,17,23,0.35)]" />
+            </div>
+          )}
+
+          {cameraStatus === 'starting' && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-white/85">
+              <Camera className="h-8 w-8" aria-hidden="true" />
+              <span className="text-[13px]">جاري تشغيل الكاميرا...</span>
+            </div>
+          )}
+
+          {cameraStatus === 'error' && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center text-white/90">
+              <Camera className="h-8 w-8 text-white/60" aria-hidden="true" />
+              <span className="text-[13px] leading-relaxed">
+                الكاميرا غير متاحة حالياً. يمكنك رفع صورة رمز QR بالأسفل.
+              </span>
+            </div>
+          )}
+        </div>
+
+        <canvas ref={canvasRef} className="hidden" aria-hidden="true" />
+
+        {error && (
+          <p className="mt-3 text-[13px] font-medium text-[#C0362C]" role="alert">
+            {error}
+          </p>
+        )}
+
+        <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleImageUpload}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-4 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+          >
+            <ImageUp className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
+            <span>اختيار صورة QR</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              stopCamera();
+              onClose();
+            }}
+            className="inline-flex h-11 items-center justify-center whitespace-nowrap rounded-xl bg-[#F5F7FA] px-5 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#E8EDF3]"
+          >
+            إلغاء
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -12,7 +12,9 @@ import {
   Mail,
   MessageSquare,
   Plus,
+  QrCode,
   RefreshCw,
+  ScanLine,
   Search,
   SendHorizontal,
   ShieldCheck,
@@ -35,7 +37,10 @@ import {
   startChatWithContact,
   updateAccountSettings,
 } from '../lib/api';
+import { toEnglishDigits } from '../lib/digits';
 import { NumioLogo } from './NumioLogo';
+import { QrCodeModal } from './QrCodeModal';
+import { QrScannerModal } from './QrScannerModal';
 
 type AppTab = 'chats' | 'contacts' | 'account';
 
@@ -117,6 +122,11 @@ export function NumioAppShell({
   const [newContactName, setNewContactName] = useState('');
   const [addingContact, setAddingContact] = useState(false);
   const [openingChatId, setOpeningChatId] = useState<string | null>(null);
+  const [addContactOpen, setAddContactOpen] = useState(false);
+  const [addContactError, setAddContactError] = useState('');
+  const [qrScannedNote, setQrScannedNote] = useState(false);
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
 
   // Account state
   const [displayName, setDisplayName] = useState(user.displayName);
@@ -265,14 +275,35 @@ export function NumioAppShell({
     }
   };
 
+  const openAddContactModal = () => {
+    setAddContactError('');
+    setQrScannedNote(false);
+    setAddContactOpen(true);
+  };
+
+  const closeAddContactModal = () => {
+    setAddContactOpen(false);
+    setAddContactError('');
+    setQrScannedNote(false);
+  };
+
+  const handleQrScanned = (scannedNumber: string) => {
+    setNewContactNumber(scannedNumber);
+    setQrScannerOpen(false);
+    setAddContactError('');
+    setQrScannedNote(true);
+    setAddContactOpen(true);
+  };
+
   const handleAddContact = async (e: React.FormEvent) => {
     e.preventDefault();
     if (addingContact) return;
-    const cleanNum = newContactNumber.replace(/\D/g, '');
-    if (!/^011\d{8}$/.test(cleanNum)) {
-      setContactsError('أدخل رقم Numio صحيحاً مكوناً من 11 رقماً ويبدأ بـ 011.');
+    const cleanNum = toEnglishDigits(newContactNumber).replace(/\D/g, '');
+    if (!/^\d{11}$/.test(cleanNum)) {
+      setAddContactError('أدخل رقم Numio صحيحاً مكوناً من 11 رقماً.');
       return;
     }
+    setAddContactError('');
     setContactsError('');
     setAddingContact(true);
     try {
@@ -283,8 +314,10 @@ export function NumioAppShell({
       setContacts((prev) => [created, ...prev]);
       setNewContactNumber('');
       setNewContactName('');
+      setQrScannedNote(false);
+      setAddContactOpen(false);
     } catch (err) {
-      setContactsError(err instanceof ApiError ? err.message : 'تعذر إضافة جهة الاتصال.');
+      setAddContactError(err instanceof ApiError ? err.message : 'تعذر إضافة جهة الاتصال.');
     } finally {
       setAddingContact(false);
     }
@@ -812,95 +845,13 @@ export function NumioAppShell({
           </div>
         )}
 
-        {/* CONTACTS TAB — Full-Screen 2-Column Workspace + Responsive Grid */}
+        {/* CONTACTS TAB — Full-Screen Grid + Floating + Action Button */}
         {activeTab === 'contacts' && (
-          <div className="h-full w-full overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
-            <div className="grid w-full grid-cols-1 gap-6 lg:grid-cols-[340px_1fr] xl:grid-cols-[380px_1fr]">
-              {/* Left/Start Panel: Add Contact Form + Summary */}
-              <div className="space-y-4">
-                <form
-                  onSubmit={handleAddContact}
-                  className="space-y-4 rounded-[20px] border border-[#E4E8EE] bg-white p-5"
-                  noValidate
-                >
-                  <div>
-                    <h2 className="text-[16px] font-semibold text-[#0D1117]">
-                      إضافة جهة اتصال جديدة
-                    </h2>
-                    <p className="mt-1 text-[13px] text-[#687382]">
-                      أدخل رقم Numio لبدء محادثة مباشرة معه.
-                    </p>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="contact-number"
-                      className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                    >
-                      رقم Numio
-                    </label>
-                    <input
-                      id="contact-number"
-                      type="text"
-                      inputMode="numeric"
-                      dir="ltr"
-                      value={newContactNumber}
-                      onChange={(e) =>
-                        setNewContactNumber(e.target.value.replace(/[^\d\s]/g, '').slice(0, 14))
-                      }
-                      placeholder="01188265411"
-                      className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[14px] font-medium text-[#0D1117] tabular-nums placeholder:font-normal placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="contact-name"
-                      className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                    >
-                      الاسم (اختياري)
-                    </label>
-                    <input
-                      id="contact-name"
-                      type="text"
-                      value={newContactName}
-                      onChange={(e) => setNewContactName(e.target.value)}
-                      placeholder="مثال: خالد"
-                      maxLength={50}
-                      className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={addingContact}
-                    className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
-                  >
-                    <Plus className="h-4 w-4" aria-hidden="true" />
-                    <span>{addingContact ? 'جاري الحفظ...' : 'حفظ جهة الاتصال'}</span>
-                  </button>
-                </form>
-
-                {/* Quiet summary row */}
-                <div className="grid grid-cols-2 gap-3 rounded-[20px] border border-[#E4E8EE] bg-white p-5">
-                  <div>
-                    <p className="text-[12px] text-[#687382]">إجمالي الجهات</p>
-                    <p className="mt-1 text-[24px] font-bold text-[#0D1117] tabular-nums">
-                      {contacts.length}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[12px] text-[#687382]">مستخدمون مسجلون</p>
-                    <p className="mt-1 text-[24px] font-bold text-[#1D63ED] tabular-nums">
-                      {registeredContactsCount}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Right/End Panel: Search + Full-Width Responsive Grid */}
-              <div className="min-w-0 space-y-4">
-                <div className="relative">
+          <div className="relative h-full w-full overflow-y-auto px-4 py-6 pb-24 sm:px-6 lg:px-8">
+            <div className="w-full space-y-5">
+              {/* Top Search & Compact Summary Row */}
+              <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                <div className="relative flex-1 md:max-w-[460px]">
                   <Search
                     className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#687382]"
                     aria-hidden="true"
@@ -915,88 +866,122 @@ export function NumioAppShell({
                   />
                 </div>
 
-                {contactsError && (
-                  <p
-                    className="rounded-xl border border-[#F3D3CF] bg-[#FFF6F5] px-4 py-2.5 text-[13px] font-medium text-[#C0362C]"
-                    role="alert"
-                  >
-                    {contactsError}
-                  </p>
-                )}
-
-                {loadingContacts ? (
-                  <div className="rounded-[20px] border border-[#E4E8EE] bg-white px-6 py-16 text-center text-[14px] text-[#687382]">
-                    جاري تحميل جهات الاتصال...
-                  </div>
-                ) : filteredContacts.length === 0 ? (
-                  <div className="rounded-[20px] border border-[#E4E8EE] bg-white px-6 py-16 text-center">
-                    <Users className="mx-auto h-10 w-10 text-[#9AA8BF]" aria-hidden="true" />
-                    <p className="mt-3 text-[16px] font-semibold text-[#0D1117]">
-                      {contacts.length === 0 ? 'لا توجد جهات اتصال بعد' : 'لا توجد نتائج مطابقة'}
-                    </p>
-                    <p className="mx-auto mt-1 max-w-[38ch] text-[14px] text-[#525D6A]">
-                      {contacts.length === 0
-                        ? 'استخدم النموذج الجانبي لإضافة رقم Numio الخاص بأصدقائك ومراسلتهم مباشرة.'
-                        : 'جرّب البحث باسم أو رقم آخر.'}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    {filteredContacts.map((contact) => (
-                      <div
-                        key={contact.id}
-                        className="flex flex-col justify-between gap-4 rounded-[20px] border border-[#E4E8EE] bg-white p-5 transition-colors hover:border-[#D0D8E4]"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex min-w-0 items-center gap-3">
-                            <Avatar
-                              initials={contact.nickname.slice(0, 1) || 'N'}
-                              alt={contact.nickname}
-                              sizeClass="h-11 w-11"
-                            />
-                            <div className="min-w-0">
-                              <p className="truncate text-[15px] font-semibold text-[#0D1117]">
-                                {contact.nickname}
-                              </p>
-                              <p
-                                className="mt-0.5 text-[13px] text-[#525D6A] tabular-nums"
-                                dir="ltr"
-                              >
-                                {contact.numioNumber}
-                              </p>
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteContact(contact.id)}
-                            aria-label={`حذف ${contact.nickname}`}
-                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#687382] transition-colors hover:bg-[#FFF5F4] hover:text-[#C0362C]"
-                          >
-                            <Trash2 className="h-4 w-4" aria-hidden="true" />
-                          </button>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 border-t border-[#F1F3F7] pt-3.5">
-                          <span className="text-[12px] text-[#687382]">
-                            {contact.registered ? 'مستخدم مسجل' : 'غير مسجل بعد'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void handleMessageContact(contact.id)}
-                            disabled={openingChatId === contact.id}
-                            className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#EEF4FF] px-3.5 text-[13px] font-medium text-[#1D63ED] transition-colors hover:bg-[#DFEAFE] disabled:opacity-60"
-                          >
-                            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>مراسلة</span>
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-4 text-[13px] text-[#687382] tabular-nums">
+                  <span>
+                    إجمالي الجهات:{' '}
+                    <strong className="font-semibold text-[#0D1117]">{contacts.length}</strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    مستخدمون مسجلون:{' '}
+                    <strong className="font-semibold text-[#1D63ED]">
+                      {registeredContactsCount}
+                    </strong>
+                  </span>
+                </div>
               </div>
+
+              {contactsError && (
+                <p
+                  className="rounded-xl border border-[#F3D3CF] bg-[#FFF6F5] px-4 py-2.5 text-[13px] font-medium text-[#C0362C]"
+                  role="alert"
+                >
+                  {contactsError}
+                </p>
+              )}
+
+              {loadingContacts ? (
+                <div className="rounded-[20px] border border-[#E4E8EE] bg-white px-6 py-16 text-center text-[14px] text-[#687382]">
+                  جاري تحميل جهات الاتصال...
+                </div>
+              ) : filteredContacts.length === 0 ? (
+                <div className="rounded-[20px] border border-[#E4E8EE] bg-white px-6 py-16 text-center">
+                  <Users className="mx-auto h-10 w-10 text-[#9AA8BF]" aria-hidden="true" />
+                  <p className="mt-3 text-[16px] font-semibold text-[#0D1117]">
+                    {contacts.length === 0 ? 'لا توجد جهات اتصال بعد' : 'لا توجد نتائج مطابقة'}
+                  </p>
+                  <p className="mx-auto mt-1 max-w-[40ch] text-[14px] text-[#525D6A]">
+                    {contacts.length === 0
+                      ? 'اضغط زر + العائم لإضافة رقم Numio أو مسح رمز QR الخاص بأصدقائك.'
+                      : 'جرّب البحث باسم أو رقم آخر.'}
+                  </p>
+                  {contacts.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={openAddContactModal}
+                      className="mt-5 inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9]"
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      <span>إضافة جهة اتصال</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {filteredContacts.map((contact) => (
+                    <div
+                      key={contact.id}
+                      className="flex flex-col justify-between gap-4 rounded-[20px] border border-[#E4E8EE] bg-white p-5 transition-colors hover:border-[#D0D8E4]"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <Avatar
+                            initials={contact.nickname.slice(0, 1) || 'N'}
+                            alt={contact.nickname}
+                            sizeClass="h-11 w-11"
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-[15px] font-semibold text-[#0D1117]">
+                              {contact.nickname}
+                            </p>
+                            <p
+                              className="mt-0.5 text-[13px] text-[#525D6A] tabular-nums"
+                              dir="ltr"
+                            >
+                              {contact.numioNumber}
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteContact(contact.id)}
+                          aria-label={`حذف ${contact.nickname}`}
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#687382] transition-colors hover:bg-[#FFF5F4] hover:text-[#C0362C]"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 border-t border-[#F1F3F7] pt-3.5">
+                        <span className="text-[12px] text-[#687382]">
+                          {contact.registered ? 'مستخدم مسجل' : 'غير مسجل بعد'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleMessageContact(contact.id)}
+                          disabled={openingChatId === contact.id}
+                          className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#EEF4FF] px-3.5 text-[13px] font-medium text-[#1D63ED] transition-colors hover:bg-[#DFEAFE] disabled:opacity-60"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>مراسلة</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
+
+            {/* Floating + Action Button */}
+            <button
+              type="button"
+              onClick={openAddContactModal}
+              aria-label="إضافة جهة اتصال"
+              className="fixed bottom-20 left-5 z-30 inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1D63ED] text-white shadow-[0_12px_28px_-6px_rgba(29,99,237,0.5)] transition-transform duration-150 hover:scale-[1.03] hover:bg-[#1652C9] active:scale-95 sm:left-8"
+            >
+              <Plus className="h-6 w-6" strokeWidth={2.2} aria-hidden="true" />
+            </button>
           </div>
         )}
 
@@ -1021,32 +1006,43 @@ export function NumioAppShell({
                     </div>
                   </div>
 
-                  <div className="mt-5 flex items-center justify-between gap-3 rounded-2xl border border-[#E4E8EE] bg-[#F5F7FA] px-4 py-3.5">
-                    <div>
-                      <p className="text-[12px] text-[#687382]">رقمك الشخصي</p>
-                      <p
-                        className="mt-0.5 text-[22px] font-bold tracking-[0.05em] text-[#0D1117] tabular-nums"
-                        dir="ltr"
+                  <div className="mt-5 rounded-2xl border border-[#E4E8EE] bg-[#F5F7FA] p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-[12px] text-[#687382]">رقمك الشخصي</p>
+                        <p
+                          className="mt-0.5 text-[22px] font-bold tracking-[0.05em] text-[#0D1117] tabular-nums"
+                          dir="ltr"
+                        >
+                          {user.numioNumber}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void copyText(user.numioNumber, setCopiedAccountNum)}
+                        className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#F8FAFC]"
                       >
-                        {user.numioNumber}
-                      </p>
+                        {copiedAccountNum ? (
+                          <>
+                            <Check className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
+                            <span>تم النسخ</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-4 w-4" aria-hidden="true" />
+                            <span>نسخ</span>
+                          </>
+                        )}
+                      </button>
                     </div>
+
                     <button
                       type="button"
-                      onClick={() => void copyText(user.numioNumber, setCopiedAccountNum)}
-                      className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#F8FAFC]"
+                      onClick={() => setQrModalOpen(true)}
+                      className="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-4 text-[13px] font-medium text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EEF4FF] hover:text-[#1D63ED]"
                     >
-                      {copiedAccountNum ? (
-                        <>
-                          <Check className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                          <span>تم النسخ</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-4 w-4" aria-hidden="true" />
-                          <span>نسخ</span>
-                        </>
-                      )}
+                      <QrCode className="h-4 w-4" aria-hidden="true" />
+                      <span>رمز QR Code</span>
                     </button>
                   </div>
 
@@ -1282,6 +1278,129 @@ export function NumioAppShell({
           </button>
         </div>
       </nav>
+
+      {/* Add Contact Modal triggered by Floating + Button */}
+      {addContactOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D1117]/40 px-4 py-6 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-contact-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeAddContactModal();
+          }}
+        >
+          <div className="animate-modal-enter relative w-full max-w-[400px] rounded-[24px] border border-[#E4E8EE] bg-white p-6 shadow-[0_24px_60px_-24px_rgba(13,17,23,0.28)]">
+            <div className="flex items-center justify-between gap-4">
+              <h2
+                id="add-contact-modal-title"
+                className="text-[18px] font-semibold text-[#0D1117]"
+              >
+                إضافة جهة اتصال
+              </h2>
+              <button
+                type="button"
+                onClick={closeAddContactModal}
+                aria-label="إغلاق النافذة"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#525D6A] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddContact} className="mt-5 space-y-4" noValidate>
+              <div>
+                <label
+                  htmlFor="modal-contact-number"
+                  className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
+                >
+                  رقم الهاتف / Numio
+                </label>
+                <input
+                  id="modal-contact-number"
+                  type="text"
+                  inputMode="numeric"
+                  dir="ltr"
+                  value={newContactNumber}
+                  onChange={(e) => {
+                    setNewContactNumber(
+                      toEnglishDigits(e.target.value).replace(/[^\d\s]/g, '').slice(0, 14)
+                    );
+                    setQrScannedNote(false);
+                    setAddContactError('');
+                  }}
+                  placeholder="01188265411"
+                  autoFocus
+                  className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[15px] font-medium tracking-[0.04em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                />
+                {qrScannedNote && (
+                  <p className="mt-1.5 flex items-center gap-1 text-[12px] font-medium text-[#1D63ED]">
+                    <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>تم مسح الرقم بنجاح من رمز QR.</span>
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="modal-contact-name"
+                  className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
+                >
+                  الاسم (اختياري)
+                </label>
+                <input
+                  id="modal-contact-name"
+                  type="text"
+                  value={newContactName}
+                  onChange={(e) => setNewContactName(e.target.value)}
+                  placeholder="مثال: خالد"
+                  maxLength={50}
+                  className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setQrScannerOpen(true)}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-[#F5F7FA] px-4 text-[14px] font-medium text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EEF4FF] hover:text-[#1D63ED]"
+              >
+                <ScanLine className="h-4 w-4" aria-hidden="true" />
+                <span>مسح QR</span>
+              </button>
+
+              {addContactError && (
+                <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
+                  {addContactError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={addingContact}
+                className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>{addingContact ? 'جاري الحفظ...' : 'حفظ جهة الاتصال'}</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* User's Personal QR Code Modal (opened from Account tab) */}
+      <QrCodeModal
+        isOpen={qrModalOpen}
+        numioNumber={user.numioNumber}
+        displayName={user.displayName}
+        onClose={() => setQrModalOpen(false)}
+      />
+
+      {/* Camera / Image QR Scanner Modal (opened from Add Contact modal) */}
+      <QrScannerModal
+        isOpen={qrScannerOpen}
+        onScan={handleQrScanned}
+        onClose={() => setQrScannerOpen(false)}
+      />
     </div>
   );
 }

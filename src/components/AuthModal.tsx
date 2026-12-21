@@ -15,6 +15,7 @@ import {
   loginWithApi,
   signupWithApi,
 } from '../lib/api';
+import { toEnglishDigits } from '../lib/digits';
 import { ForgotPasswordView } from './ForgotPasswordView';
 import { NumioLogo } from './NumioLogo';
 
@@ -38,6 +39,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
 
   // Signup state
   const [generatedNumber, setGeneratedNumber] = useState('');
+  const [allowedPrefixes, setAllowedPrefixes] = useState<string[]>(['01']);
   const [loadingNumber, setLoadingNumber] = useState(false);
   const [copiedNumber, setCopiedNumber] = useState(false);
   const [signupPassword, setSignupPassword] = useState('');
@@ -60,16 +62,21 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
     setError('');
     try {
       const data = await generateNumioNumber();
+      if (Array.isArray(data.allowedPrefixes) && data.allowedPrefixes.length > 0) {
+        setAllowedPrefixes(data.allowedPrefixes);
+      }
       setGeneratedNumber(data.numioNumber);
     } catch {
-      const fallback = `011${Math.floor(Math.random() * 100_000_000)
+      const pool = allowedPrefixes.length > 0 ? allowedPrefixes : ['01'];
+      const prefix = pool[Math.floor(Math.random() * pool.length)];
+      const fallback = `${prefix}${Math.floor(Math.random() * 1_000_000_000)
         .toString()
-        .padStart(8, '0')}`;
+        .padStart(9, '0')}`;
       setGeneratedNumber(fallback);
     } finally {
       setLoadingNumber(false);
     }
-  }, []);
+  }, [allowedPrefixes]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -120,8 +127,13 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
     e.preventDefault();
     if (submitting || loadingNumber) return;
 
-    if (!/^011\d{8}$/.test(generatedNumber)) {
+    if (!/^\d{11}$/.test(generatedNumber)) {
       setError('انتظر توليد رقم Numio أو اضغط تغيير الرقم.');
+      return;
+    }
+
+    if (allowedPrefixes.length > 0 && !allowedPrefixes.includes(generatedNumber.slice(0, 2))) {
+      setError('بداية الرقم تغيّرت. اضغط "تغيير الرقم" للحصول على رقم جديد.');
       return;
     }
 
@@ -165,9 +177,9 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
     e.preventDefault();
     if (submitting) return;
 
-    const cleanNum = loginNumber.replace(/\D/g, '');
-    if (!/^011\d{8}$/.test(cleanNum)) {
-      setError('يرجى إدخال رقم Numio صحيح مكون من 11 رقماً ويبدأ بـ 011.');
+    const cleanNum = toEnglishDigits(loginNumber).replace(/\D/g, '');
+    if (!/^\d{11}$/.test(cleanNum)) {
+      setError('يرجى إدخال رقم Numio صحيح مكون من 11 رقماً.');
       return;
     }
 
@@ -294,6 +306,16 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                   >
                     {loadingNumber ? '•••••••••••' : generatedNumber || '01188265411'}
                   </p>
+
+                  {allowedPrefixes.length > 0 && (
+                    <p className="mt-1.5 text-center text-[12px] text-[#687382]">
+                      البدايات المتاحة:{' '}
+                      <span dir="ltr" className="font-medium text-[#525D6A] tabular-nums">
+                        {allowedPrefixes.slice(0, 6).join(' · ')}
+                        {allowedPrefixes.length > 6 ? ' …' : ''}
+                      </span>
+                    </p>
+                  )}
 
                   <button
                     type="button"
@@ -451,7 +473,9 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                     dir="ltr"
                     value={loginNumber}
                     onChange={(e) =>
-                      setLoginNumber(e.target.value.replace(/[^\d\s]/g, '').slice(0, 14))
+                      setLoginNumber(
+                        toEnglishDigits(e.target.value).replace(/[^\d\s]/g, '').slice(0, 14)
+                      )
                     }
                     placeholder="01188265411"
                     autoComplete="username"

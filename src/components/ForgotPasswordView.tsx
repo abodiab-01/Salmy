@@ -13,6 +13,7 @@ import {
   resetPasswordWithCode,
   sendForgotResetCode,
 } from '../lib/api';
+import { toEnglishDigits } from '../lib/digits';
 
 interface ForgotPasswordViewProps {
   initialNumber?: string;
@@ -38,13 +39,13 @@ export function ForgotPasswordView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const cleanedNumber = numioNumber.replace(/\D/g, '');
+  const cleanedNumber = toEnglishDigits(numioNumber).replace(/\D/g, '');
 
   const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loading) return;
-    if (!/^011\d{8}$/.test(cleanedNumber)) {
-      setError('أدخل رقم Numio صحيحاً مكوناً من 11 رقماً ويبدأ بـ 011.');
+    if (!/^\d{11}$/.test(cleanedNumber)) {
+      setError('أدخل رقم Numio صحيحاً مكوناً من 11 رقماً.');
       return;
     }
     setError('');
@@ -84,7 +85,7 @@ export function ForgotPasswordView({
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loading) return;
-    const cleanCode = code.replace(/\D/g, '');
+    const cleanCode = toEnglishDigits(code).replace(/\D/g, '');
     if (!/^\d{6}$/.test(cleanCode)) {
       setError('أدخل كود التحقق المكون من 6 أرقام.');
       return;
@@ -144,7 +145,9 @@ export function ForgotPasswordView({
               inputMode="numeric"
               dir="ltr"
               value={numioNumber}
-              onChange={(e) => setNumioNumber(e.target.value.replace(/[^\d\s]/g, '').slice(0, 14))}
+              onChange={(e) =>
+                setNumioNumber(toEnglishDigits(e.target.value).replace(/[^\d\s]/g, '').slice(0, 14))
+              }
               placeholder="01188265411"
               className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[15px] font-medium tracking-[0.04em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
               autoFocus
@@ -303,7 +306,7 @@ export function ForgotPasswordView({
               dir="ltr"
               maxLength={6}
               value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              onChange={(e) => setCode(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6))}
               placeholder="123456"
               className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-4 text-center text-[18px] font-semibold tracking-[0.35em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-[#98A2B3] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
               autoFocus

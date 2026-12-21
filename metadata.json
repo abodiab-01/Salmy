@@ -1,6 +1,6 @@
 {
   "name": "Numio",
   "description": "تطبيق مراسلة عصري، بسيط وسريع يجمع محادثاتك الخاصة والجماعية في مكان واحد بخصوصية كاملة.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -25,6 +25,8 @@ export interface ThreadSeedItem {
   messages: Array<{ sender: 'them' | 'me'; body: string; isRead?: boolean }>;
 }
 
+export const DEFAULT_ALLOWED_PREFIXES = ['01'];
+
 export const STARTER_THREADS: ThreadSeedItem[] = [
   {
     slug: 'sara',
@@ -89,24 +91,85 @@ export function getSql(): NeonQueryFunction<false, false> {
   return cachedSql;
 }
 
-export function generateRandomNumioNumber(): string {
-  const suffix = crypto.randomInt(0, 100_000_000).toString().padStart(8, '0');
-  return `011${suffix}`;
+export function sanitizePrefixes(input: unknown): string[] {
+  if (!Array.isArray(input)) return [...DEFAULT_ALLOWED_PREFIXES];
+  const unique = new Set<string>();
+  for (const item of input) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (/^\d{2}$/.test(clean)) {
+      unique.add(clean);
+    }
+  }
+  const list = Array.from(unique).sort();
+  return list.length > 0 ? list : [...DEFAULT_ALLOWED_PREFIXES];
 }
 
-export async function generateUniqueNumioNumber(): Promise<string> {
+export function generateRandomNumioNumber(prefixes: string[]): string {
+  const pool = prefixes.length > 0 ? prefixes : DEFAULT_ALLOWED_PREFIXES;
+  const prefix = pool[crypto.randomInt(0, pool.length)];
+  const suffix = crypto.randomInt(0, 1_000_000_000).toString().padStart(9, '0');
+  return `${prefix}${suffix}`;
+}
+
+export async function getAllowedPrefixes(): Promise<string[]> {
   if (!isDatabaseConfigured()) {
-    return generateRandomNumioNumber();
+    return [...DEFAULT_ALLOWED_PREFIXES];
   }
   await ensureSchema();
   const sql = getSql();
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    const candidate = generateRandomNumioNumber();
+  const rows = await sql`
+    SELECT value FROM app_settings WHERE key = 'allowed_prefixes' LIMIT 1
+  `;
+  if (rows.length === 0) {
+    return [...DEFAULT_ALLOWED_PREFIXES];
+  }
+  return sanitizePrefixes(rows[0].value);
+}
+
+export async function saveAllowedPrefixes(prefixes: string[]): Promise<string[]> {
+  const clean = Array.from(
+    new Set(prefixes.map((p) => p.trim()).filter((p) => /^\d{2}$/.test(p)))
+  ).sort();
+  if (clean.length === 0) {
+    throw new Error('يجب تحديد خانة واحدة على الأقل.');
+  }
+  await ensureSchema();
+  const sql = getSql();
+  const jsonValue = JSON.stringify(clean);
+  await sql`
+    INSERT INTO app_settings (key, value, updated_at)
+    VALUES ('allowed_prefixes', ${jsonValue}::jsonb, NOW())
+    ON CONFLICT (key) DO UPDATE
+    SET value = EXCLUDED.value,
+        updated_at = NOW()
+  `;
+  return clean;
+}
+
+export async function generateUniqueNumioNumber(): Promise<{
+  numioNumber: string;
+  allowedPrefixes: string[];
+  verifiedUnique: boolean;
+}> {
+  if (!isDatabaseConfigured()) {
+    const allowedPrefixes = [...DEFAULT_ALLOWED_PREFIXES];
+    return {
+      numioNumber: generateRandomNumioNumber(allowedPrefixes),
+      allowedPrefixes,
+      verifiedUnique: false,
+    };
+  }
+  await ensureSchema();
+  const sql = getSql();
+  const allowedPrefixes = await getAllowedPrefixes();
+  for (let attempt = 0; attempt < 15; attempt += 1) {
+    const candidate = generateRandomNumioNumber(allowedPrefixes);
     const existing = await sql`
       SELECT 1 FROM users WHERE numio_number = ${candidate} LIMIT 1
     `;
     if (existing.length === 0) {
-      return candidate;
+      return { numioNumber: candidate, allowedPrefixes, verifiedUnique: true };
     }
   }
   throw new DatabaseQueryError('Unable to allocate unique Numio number');
@@ -178,6 +241,37 @@ export async function ensureSchema(): Promise<void> {
     await sql`
       CREATE INDEX IF NOT EXISTS password_reset_codes_user_idx
       ON password_reset_codes(user_id, created_at DESC)
+    `;
+
+    await sql`
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `;
+
+    await sql`
+      INSERT INTO app_settings (key, value)
+      VALUES ('allowed_prefixes', ${JSON.stringify(DEFAULT_ALLOWED_PREFIXES)}::jsonb)
+      ON CONFLICT (key) DO NOTHING
+    `;
+
+    await sql`
+      CREATE TABLE IF NOT EXISTS admin_credentials (
+        id INT PRIMARY KEY CHECK (id = 1),
+        password_hash TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `;
+
+    await sql`
+      CREATE TABLE IF NOT EXISTS admin_sessions (
+        id UUID PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
     `;
 
     await sql`

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpLeft, Smartphone } from 'lucide-react';
+import { AdminDashboard } from './components/AdminDashboard';
 import { AuthModal, AuthMode, AuthSessionResult } from './components/AuthModal';
 import { ChatPreview } from './components/ChatPreview';
 import { ForgotPasswordView } from './components/ForgotPasswordView';
@@ -20,25 +21,43 @@ export default function App() {
   const [isForgotRoute, setIsForgotRoute] = useState(
     () => typeof window !== 'undefined' && window.location.hash === '#forgot'
   );
+  const [isAdminRoute, setIsAdminRoute] = useState(
+    () => typeof window !== 'undefined' && window.location.hash === '#admin'
+  );
 
   useEffect(() => {
     const syncHash = () => {
       setIsForgotRoute(window.location.hash === '#forgot');
+      setIsAdminRoute(window.location.hash === '#admin');
     };
     window.addEventListener('hashchange', syncHash);
     return () => window.removeEventListener('hashchange', syncHash);
   }, []);
 
+  const openAdminPage = () => {
+    window.location.hash = '#admin';
+    setIsAdminRoute(true);
+    setIsForgotRoute(false);
+    setAuthOpen(false);
+  };
+
+  const exitAdminPage = () => {
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    setIsAdminRoute(false);
+  };
+
   const openAuth = (mode: AuthMode) => {
     if (mode === 'forgot') {
       window.location.hash = '#forgot';
       setIsForgotRoute(true);
+      setIsAdminRoute(false);
       setAuthOpen(false);
       return;
     }
-    if (window.location.hash === '#forgot') {
+    if (window.location.hash === '#forgot' || window.location.hash === '#admin') {
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
       setIsForgotRoute(false);
+      setIsAdminRoute(false);
     }
     setAuthMode(mode);
     setAuthOpen(true);
@@ -58,9 +77,10 @@ export default function App() {
     setActiveUser(session.user);
     setJustSignedUp(session.mode === 'signup');
     setAuthOpen(false);
-    if (window.location.hash === '#forgot') {
+    if (window.location.hash === '#forgot' || window.location.hash === '#admin') {
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
       setIsForgotRoute(false);
+      setIsAdminRoute(false);
     }
   };
 
@@ -75,6 +95,11 @@ export default function App() {
       });
     }
   };
+
+  // Dedicated full-screen Admin Dashboard when visiting #admin
+  if (isAdminRoute) {
+    return <AdminDashboard onBackToApp={exitAdminPage} />;
+  }
 
   // Immediately show the main Chats app screen after Login or Signup
   if (authToken && activeUser) {
@@ -367,6 +392,13 @@ export default function App() {
               className="whitespace-nowrap transition-colors hover:text-[#0D1117]"
             >
               المساعدة
+            </button>
+            <button
+              type="button"
+              onClick={openAdminPage}
+              className="whitespace-nowrap transition-colors hover:text-[#0D1117]"
+            >
+              لوحة التحكم
             </button>
           </div>
         </div>
