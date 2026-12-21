@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Ban,
+  BellOff,
   Check,
   CheckCheck,
   Copy,
@@ -16,7 +17,6 @@ import {
   PinOff,
   Plus,
   QrCode,
-  RefreshCw,
   ScanLine,
   Search,
   ShieldCheck,
@@ -24,8 +24,6 @@ import {
   UserRound,
   Users,
   Video,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -41,6 +39,7 @@ import {
   deleteContact,
   deleteMessage,
   deleteThread,
+  fetchAttachmentBlob,
   fetchBlockedUsers,
   fetchContacts,
   fetchUserThreads,
@@ -55,13 +54,10 @@ import {
 } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
 import {
-  SoundPreferences,
-  getSoundPreferences,
   playCallConnected,
   playCallEnded,
   playMessageNotification,
   playMessageSent,
-  saveSoundPreferences,
   startIncomingRingtone,
   startOutgoingRingback,
   stopCallTones,
@@ -81,7 +77,10 @@ import {
   ImageLightbox,
   MessageAttachmentView,
   getAttachmentPreviewLabel,
+  triggerBlobDownload,
 } from './MessageAttachment';
+import { MessageContextMenu } from './MessageContextMenu';
+import { ThreadContextMenu } from './ThreadContextMenu';
 import { NumioLogo } from './NumioLogo';
 import { QrCodeModal } from './QrCodeModal';
 import { QrScannerModal } from './QrScannerModal';
@@ -106,8 +105,44 @@ const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
   ],
+  iceCandidatePoolSize: 4,
 };
+
+async function acquireCallMedia(
+  callType: CallType,
+  facingMode: 'user' | 'environment' = 'user'
+): Promise<{ stream: MediaStream; videoAvailable: boolean }> {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    throw new Error('media_unsupported');
+  }
+  if (callType === 'audio') {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    return { stream, videoAvailable: false };
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: {
+        facingMode: { ideal: facingMode },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+    });
+    return { stream, videoAvailable: stream.getVideoTracks().length > 0 };
+  } catch {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+      return { stream, videoAvailable: stream.getVideoTracks().length > 0 };
+    } catch {
+      // Fall back to audio-only when no camera is present or camera permission was denied
+      const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      return { stream: audioOnly, videoAvailable: false };
+    }
+  }
+}
 
 function Avatar({
   src,
@@ -188,7 +223,6 @@ export function NumioAppShell({
   const [copiedWelcome, setCopiedWelcome] = useState(false);
   const [copiedPeerNumber, setCopiedPeerNumber] = useState(false);
   const [previewImage, setPreviewImage] = useState<{ src: string; name: string } | null>(null);
-  const [soundPrefs, setSoundPrefs] = useState<SoundPreferences>(() => getSoundPreferences());
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // Contacts state
@@ -230,6 +264,44 @@ export function NumioAppShell({
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [dismissedNotice, setDismissedNotice] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
+  const [contextMenuTarget, setContextMenuTarget] = useState<{
+    threadId: string;
+    message: ApiMessage;
+  } | null>(null);
+  const [savingMsg, setSavingMsg] = useState(false);
+  const [actionToast, setActionToast] = useState<string | null>(null);
+  const actionToastTimerRef = useRef<number | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  // Conversation list long-press & per-user preferences (pinned / muted)
+  const [threadMenuTarget, setThreadMenuTarget] = useState<ApiThread | null>(null);
+  const threadLongPressTimerRef = useRef<number | null>(null);
+  const threadLongPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const threadLongPressTriggeredRef = useRef(false);
+  const pinnedStorageKey = `numio:pinned_threads:${user.id}`;
+  const mutedStorageKey = `numio:muted_threads:${user.id}`;
+  const [pinnedThreadIds, setPinnedThreadIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(`numio:pinned_threads:${user.id}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [mutedThreadIds, setMutedThreadIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(`numio:muted_threads:${user.id}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const mutedThreadIdsRef = useRef<Set<string>>(new Set(mutedThreadIds));
+  mutedThreadIdsRef.current = new Set(mutedThreadIds);
 
   // Voice & Video Call state
   const [callSession, setCallSession] = useState<ActiveCallSession | null>(null);
@@ -237,9 +309,11 @@ export function NumioAppShell({
   callSessionRef.current = callSession;
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const callTimerRef = useRef<number | null>(null);
   const callDismissTimerRef = useRef<number | null>(null);
+  const disconnectGraceTimerRef = useRef<number | null>(null);
 
   const activeThreadIdRef = useRef<string | null>(null);
   activeThreadIdRef.current = activeThreadId;
@@ -283,12 +357,17 @@ export function NumioAppShell({
     stopCallTones();
     stopCallDurationTimer();
     pendingCandidatesRef.current = [];
+    if (disconnectGraceTimerRef.current !== null) {
+      window.clearTimeout(disconnectGraceTimerRef.current);
+      disconnectGraceTimerRef.current = null;
+    }
 
     if (peerConnectionRef.current) {
       try {
         peerConnectionRef.current.onicecandidate = null;
         peerConnectionRef.current.ontrack = null;
         peerConnectionRef.current.onconnectionstatechange = null;
+        peerConnectionRef.current.oniceconnectionstatechange = null;
         peerConnectionRef.current.close();
       } catch {
         // ignore
@@ -305,6 +384,15 @@ export function NumioAppShell({
         }
       }
       localStreamRef.current = null;
+    }
+
+    if (remoteStreamRef.current) {
+      for (const track of remoteStreamRef.current.getTracks()) {
+        track.onunmute = null;
+        track.onmute = null;
+        track.onended = null;
+      }
+      remoteStreamRef.current = null;
     }
   }, []);
 
@@ -449,9 +537,9 @@ export function NumioAppShell({
       });
 
       if (!threadFound) {
-        // Unknown brand-new thread initiated by another user — reload silently & chime!
+        // Unknown brand-new thread initiated by another user — reload silently & chime unless muted!
         void loadThreads(undefined, true);
-        if (event.message.sender === 'them') {
+        if (event.message.sender === 'them' && !mutedThreadIdsRef.current.has(event.threadId)) {
           playMessageNotification();
         }
         return;
@@ -460,7 +548,7 @@ export function NumioAppShell({
       if (wasAdded && event.message.sender === 'them') {
         if (isViewingThisThread) {
           void markThreadRead(token, event.threadId).catch(() => {});
-        } else {
+        } else if (!mutedThreadIdsRef.current.has(event.threadId)) {
           playMessageNotification();
         }
       }
@@ -559,9 +647,53 @@ export function NumioAppShell({
     const pc = new RTCPeerConnection(RTC_CONFIG);
     peerConnectionRef.current = pc;
 
+    const remoteStream = new MediaStream();
+    remoteStreamRef.current = remoteStream;
+
     for (const track of stream.getTracks()) {
       pc.addTrack(track, stream);
     }
+
+    const syncRemoteState = (activateIfConnected = false) => {
+      const hasLiveVideo = remoteStream
+        .getVideoTracks()
+        .some((t) => t.readyState === 'live' && t.enabled);
+      setCallSession((prev) => {
+        if (!prev || prev.callId !== callId) return prev;
+        return {
+          ...prev,
+          remoteStream,
+          remoteStreamVersion: (prev.remoteStreamVersion ?? 0) + 1,
+          hasRemoteVideoTrack: hasLiveVideo,
+          phase: activateIfConnected ? 'active' : prev.phase,
+          statusMessage: activateIfConnected ? undefined : prev.statusMessage,
+        };
+      });
+    };
+
+    const markCallConnected = () => {
+      if (disconnectGraceTimerRef.current !== null) {
+        window.clearTimeout(disconnectGraceTimerRef.current);
+        disconnectGraceTimerRef.current = null;
+      }
+      const alreadyActive = callSessionRef.current?.phase === 'active';
+      if (!alreadyActive) {
+        playCallConnected();
+        startCallDurationTimer();
+      }
+      syncRemoteState(true);
+    };
+
+    const handleFatalDisconnect = () => {
+      cleanupMediaAndRtc();
+      playCallEnded();
+      setCallSession((prev) =>
+        prev && prev.callId === callId
+          ? { ...prev, phase: 'ended', statusMessage: 'انقطع الاتصال بالمكالمة' }
+          : prev
+      );
+      scheduleCallClose(2200);
+    };
 
     pc.onicecandidate = (ev) => {
       if (ev.candidate) {
@@ -574,34 +706,44 @@ export function NumioAppShell({
     };
 
     pc.ontrack = (ev) => {
-      const [remoteStream] = ev.streams;
-      if (remoteStream) {
-        setCallSession((prev) =>
-          prev && prev.callId === callId
-            ? { ...prev, remoteStream, phase: 'active', statusMessage: undefined }
-            : prev
-        );
+      const track = ev.track;
+      if (!remoteStream.getTracks().some((t) => t.id === track.id)) {
+        remoteStream.addTrack(track);
       }
+      track.onunmute = () => syncRemoteState(true);
+      track.onmute = () => syncRemoteState(false);
+      track.onended = () => syncRemoteState(false);
+      syncRemoteState(true);
     };
 
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') {
-        playCallConnected();
-        setCallSession((prev) =>
-          prev && prev.callId === callId
-            ? { ...prev, phase: 'active', statusMessage: undefined }
-            : prev
-        );
-        startCallDurationTimer();
-      } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-        cleanupMediaAndRtc();
-        playCallEnded();
-        setCallSession((prev) =>
-          prev && prev.callId === callId
-            ? { ...prev, phase: 'ended', statusMessage: 'انقطع الاتصال بالمكالمة' }
-            : prev
-        );
-        scheduleCallClose(2200);
+      const state = pc.connectionState;
+      if (state === 'connected') {
+        markCallConnected();
+      } else if (state === 'failed') {
+        handleFatalDisconnect();
+      } else if (state === 'disconnected') {
+        // Allow transient Wi-Fi/mobile handoffs up to 8s to recover before ending
+        if (disconnectGraceTimerRef.current === null) {
+          disconnectGraceTimerRef.current = window.setTimeout(() => {
+            disconnectGraceTimerRef.current = null;
+            if (
+              peerConnectionRef.current === pc &&
+              (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')
+            ) {
+              handleFatalDisconnect();
+            }
+          }, 8000);
+        }
+      }
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      const iceState = pc.iceConnectionState;
+      if (iceState === 'connected' || iceState === 'completed') {
+        markCallConnected();
+      } else if (iceState === 'failed') {
+        handleFatalDisconnect();
       }
     };
 
@@ -727,6 +869,19 @@ export function NumioAppShell({
         return;
       }
 
+      if (event.type === 'call:media_state') {
+        setCallSession((prev) =>
+          prev && prev.callId === event.callId
+            ? {
+                ...prev,
+                peerMuted: Boolean(event.muted),
+                peerCameraOff: Boolean(event.cameraOff),
+              }
+            : prev
+        );
+        return;
+      }
+
       if (event.type === 'call:accepted') {
         stopCallTones();
         setCallSession((prev) =>
@@ -735,21 +890,51 @@ export function NumioAppShell({
             : prev
         );
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            audio: true,
-            video: current.callType === 'video',
+          let stream = localStreamRef.current;
+          let videoAvailable = Boolean(stream && stream.getVideoTracks().length > 0);
+          if (!stream) {
+            const acquired = await acquireCallMedia(
+              current.callType,
+              current.facingMode ?? 'user'
+            );
+            // Abort cleanly if user hung up while permission dialog was open
+            if (callSessionRef.current?.callId !== event.callId) {
+              for (const t of acquired.stream.getTracks()) t.stop();
+              return;
+            }
+            stream = acquired.stream;
+            videoAvailable = acquired.videoAvailable;
+            localStreamRef.current = stream;
+            setCallSession((prev) =>
+              prev && prev.callId === event.callId
+                ? {
+                    ...prev,
+                    localStream: stream,
+                    cameraOff: current.callType === 'video' && !videoAvailable,
+                  }
+                : prev
+            );
+          }
+
+          if (callSessionRef.current?.callId !== event.callId) return;
+
+          const pc = peerConnectionRef.current ?? buildPeerConnection(event.callId, stream);
+          const offer = await pc.createOffer({
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: current.callType === 'video',
           });
-          localStreamRef.current = stream;
-          setCallSession((prev) =>
-            prev && prev.callId === event.callId ? { ...prev, localStream: stream } : prev
-          );
-          const pc = buildPeerConnection(event.callId, stream);
-          const offer = await pc.createOffer();
+          if (callSessionRef.current?.callId !== event.callId) return;
           await pc.setLocalDescription(offer);
           sendRealtimeEventRef.current({
             type: 'call:offer',
             callId: event.callId,
-            sdp: offer,
+            sdp: pc.localDescription ?? offer,
+          });
+          sendRealtimeEventRef.current({
+            type: 'call:media_state',
+            callId: event.callId,
+            muted: Boolean(callSessionRef.current?.muted),
+            cameraOff: Boolean(callSessionRef.current?.cameraOff || (current.callType === 'video' && !videoAvailable)),
           });
         } catch {
           sendRealtimeEventRef.current({ type: 'call:end', callId: event.callId });
@@ -780,29 +965,39 @@ export function NumioAppShell({
             if (!stream) return;
             pc = buildPeerConnection(event.callId, stream);
           }
+          if (pc.signalingState !== 'stable' && pc.signalingState !== 'have-local-offer') {
+            return;
+          }
           await pc.setRemoteDescription(new RTCSessionDescription(event.sdp));
           await flushPendingCandidates(pc);
           const answer = await pc.createAnswer();
+          if (callSessionRef.current?.callId !== event.callId) return;
           await pc.setLocalDescription(answer);
           sendRealtimeEventRef.current({
             type: 'call:answer',
             callId: event.callId,
-            sdp: answer,
+            sdp: pc.localDescription ?? answer,
+          });
+          sendRealtimeEventRef.current({
+            type: 'call:media_state',
+            callId: event.callId,
+            muted: Boolean(callSessionRef.current?.muted),
+            cameraOff: Boolean(callSessionRef.current?.cameraOff),
           });
         } catch {
-          // ignore
+          // ignore duplicate/out-of-order signaling errors
         }
         return;
       }
 
       if (event.type === 'call:answer' && event.sdp) {
         const pc = peerConnectionRef.current;
-        if (pc) {
+        if (pc && pc.signalingState === 'have-local-offer') {
           try {
             await pc.setRemoteDescription(new RTCSessionDescription(event.sdp));
             await flushPendingCandidates(pc);
           } catch {
-            // ignore
+            // ignore duplicate answers
           }
         }
         return;
@@ -814,7 +1009,7 @@ export function NumioAppShell({
           try {
             await pc.addIceCandidate(new RTCIceCandidate(event.candidate));
           } catch {
-            // ignore
+            // ignore stale ICE
           }
         } else {
           pendingCandidatesRef.current.push(event.candidate);
@@ -841,9 +1036,9 @@ export function NumioAppShell({
 
   sendRealtimeEventRef.current = sendEvent;
 
-  // Start an outgoing voice or video call
+  // Start an outgoing voice or video call (acquires camera/mic immediately inside click gesture)
   const startCall = useCallback(
-    (
+    async (
       callType: CallType,
       target: {
         threadId?: string;
@@ -882,6 +1077,7 @@ export function NumioAppShell({
           minimized: false,
           localStream: null,
           remoteStream: null,
+          facingMode: 'user',
         });
         playCallEnded();
         scheduleCallClose(3200);
@@ -903,7 +1099,47 @@ export function NumioAppShell({
         minimized: false,
         localStream: null,
         remoteStream: null,
+        facingMode: 'user',
       });
+
+      // Request mic/camera inside the user click gesture so preview shows immediately
+      // and browsers don't block getUserMedia when the peer answers
+      try {
+        const acquired = await acquireCallMedia(callType, 'user');
+        if (callSessionRef.current?.callId !== callId) {
+          for (const t of acquired.stream.getTracks()) t.stop();
+          return;
+        }
+        localStreamRef.current = acquired.stream;
+        setCallSession((prev) =>
+          prev && prev.callId === callId
+            ? {
+                ...prev,
+                localStream: acquired.stream,
+                cameraOff: callType === 'video' && !acquired.videoAvailable,
+              }
+            : prev
+        );
+      } catch {
+        // Still allow signaling invite if user prefers enabling permissions on answer
+        // unless mic is completely denied — show friendly guidance only on failure
+        if (callSessionRef.current?.callId !== callId) return;
+        playCallEnded();
+        setCallSession((prev) =>
+          prev && prev.callId === callId
+            ? {
+                ...prev,
+                phase: 'unavailable',
+                statusMessage:
+                  callType === 'video'
+                    ? 'يرجى السماح بالوصول إلى الميكروفون والكاميرا لبدء المكالمة'
+                    : 'يرجى السماح بالوصول إلى الميكروفون لبدء المكالمة',
+              }
+            : prev
+        );
+        scheduleCallClose(3400);
+        return;
+      }
 
       startOutgoingRingback();
 
@@ -942,15 +1178,22 @@ export function NumioAppShell({
     );
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: current.callType === 'video',
-      });
-      localStreamRef.current = stream;
+      const acquired = await acquireCallMedia(current.callType, current.facingMode ?? 'user');
+      if (callSessionRef.current?.callId !== current.callId) {
+        for (const t of acquired.stream.getTracks()) t.stop();
+        return;
+      }
+      localStreamRef.current = acquired.stream;
       setCallSession((prev) =>
-        prev && prev.callId === current.callId ? { ...prev, localStream: stream } : prev
+        prev && prev.callId === current.callId
+          ? {
+              ...prev,
+              localStream: acquired.stream,
+              cameraOff: current.callType === 'video' && !acquired.videoAvailable,
+            }
+          : prev
       );
-      buildPeerConnection(current.callId, stream);
+      buildPeerConnection(current.callId, acquired.stream);
       sendEvent({ type: 'call:accept', callId: current.callId });
     } catch {
       sendEvent({ type: 'call:reject', callId: current.callId, reason: 'declined' });
@@ -1005,9 +1248,15 @@ export function NumioAppShell({
           t.enabled = !nextMuted;
         }
       }
+      sendEvent({
+        type: 'call:media_state',
+        callId: prev.callId,
+        muted: nextMuted,
+        cameraOff: prev.cameraOff,
+      });
       return { ...prev, muted: nextMuted };
     });
-  }, []);
+  }, [sendEvent]);
 
   const handleToggleCamera = useCallback(() => {
     const stream = localStreamRef.current;
@@ -1019,8 +1268,61 @@ export function NumioAppShell({
           t.enabled = !nextOff;
         }
       }
+      sendEvent({
+        type: 'call:media_state',
+        callId: prev.callId,
+        muted: prev.muted,
+        cameraOff: nextOff,
+      });
       return { ...prev, cameraOff: nextOff };
     });
+  }, [sendEvent]);
+
+  const handleSwitchCamera = useCallback(async () => {
+    const current = callSessionRef.current;
+    const oldStream = localStreamRef.current;
+    if (!current || current.callType !== 'video' || !oldStream) return;
+    const nextFacing: 'user' | 'environment' =
+      current.facingMode === 'environment' ? 'user' : 'environment';
+    try {
+      const nextVideoStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: nextFacing } },
+        audio: false,
+      });
+      const newTrack = nextVideoStream.getVideoTracks()[0];
+      if (!newTrack) return;
+      if (callSessionRef.current?.callId !== current.callId) {
+        newTrack.stop();
+        return;
+      }
+
+      const oldTrack = oldStream.getVideoTracks()[0];
+      const pc = peerConnectionRef.current;
+      if (pc) {
+        const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
+        if (videoSender) {
+          await videoSender.replaceTrack(newTrack);
+        }
+      }
+      if (oldTrack) {
+        oldStream.removeTrack(oldTrack);
+        oldTrack.stop();
+      }
+      oldStream.addTrack(newTrack);
+      newTrack.enabled = !current.cameraOff;
+
+      setCallSession((prev) =>
+        prev && prev.callId === current.callId
+          ? {
+              ...prev,
+              facingMode: nextFacing,
+              localStream: new MediaStream(oldStream.getTracks()),
+            }
+          : prev
+      );
+    } catch {
+      // Single-camera devices ignore switch gracefully
+    }
   }, []);
 
   // Total unread count & document title badge
@@ -1037,9 +1339,12 @@ export function NumioAppShell({
     };
   }, [totalUnreadCount]);
 
+  const pinnedSet = useMemo(() => new Set(pinnedThreadIds), [pinnedThreadIds]);
+  const mutedSet = useMemo(() => new Set(mutedThreadIds), [mutedThreadIds]);
+
   const filteredThreads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return threads.filter((t) => {
+    const list = threads.filter((t) => {
       const unread = t.unreadCount ?? computeUnreadCount(t.messages);
       if (chatFilter === 'unread' && unread === 0) return false;
       if (!q) return true;
@@ -1051,7 +1356,13 @@ export function NumioAppShell({
         lastMsg.toLowerCase().includes(q)
       );
     });
-  }, [threads, searchQuery, chatFilter]);
+    // Sort pinned chats to top while preserving relative recency within each group
+    return [...list].sort((a, b) => {
+      const aPinned = pinnedSet.has(a.id) ? 0 : 1;
+      const bPinned = pinnedSet.has(b.id) ? 0 : 1;
+      return aPinned - bPinned;
+    });
+  }, [threads, searchQuery, chatFilter, pinnedSet]);
 
   const filteredContacts = useMemo(() => {
     const q = contactSearch.trim().toLowerCase();
@@ -1076,18 +1387,6 @@ export function NumioAppShell({
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [activeTab, activeThread?.id, activeThread?.messages.length]);
-
-  const toggleQuickSound = () => {
-    const anyOn = soundPrefs.notificationsEnabled || soundPrefs.ringtoneEnabled;
-    const next: SoundPreferences = {
-      ...soundPrefs,
-      notificationsEnabled: !anyOn,
-      ringtoneEnabled: !anyOn,
-      sendSoundEnabled: !anyOn,
-    };
-    setSoundPrefs(next);
-    saveSoundPreferences(next);
-  };
 
   const copyText = async (text: string, onDone: (state: boolean) => void) => {
     try {
@@ -1302,7 +1601,269 @@ export function NumioAppShell({
     }
   };
 
-  const handleTogglePinMessage = async (threadId: string, messageId: string | null) => {
+  const showActionToast = useCallback((text: string) => {
+    setActionToast(text);
+    if (actionToastTimerRef.current !== null) {
+      window.clearTimeout(actionToastTimerRef.current);
+    }
+    actionToastTimerRef.current = window.setTimeout(() => {
+      setActionToast(null);
+      actionToastTimerRef.current = null;
+    }, 2200);
+  }, []);
+
+  const cancelLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (actionToastTimerRef.current !== null) {
+        window.clearTimeout(actionToastTimerRef.current);
+      }
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+      }
+      if (threadLongPressTimerRef.current !== null) {
+        window.clearTimeout(threadLongPressTimerRef.current);
+      }
+    };
+  }, []);
+
+  const cancelThreadLongPress = useCallback(() => {
+    if (threadLongPressTimerRef.current !== null) {
+      window.clearTimeout(threadLongPressTimerRef.current);
+      threadLongPressTimerRef.current = null;
+    }
+    threadLongPressStartRef.current = null;
+  }, []);
+
+  const handleThreadPointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    thread: ApiThread
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    cancelThreadLongPress();
+    threadLongPressTriggeredRef.current = false;
+    threadLongPressStartRef.current = { x: e.clientX, y: e.clientY };
+
+    threadLongPressTimerRef.current = window.setTimeout(() => {
+      threadLongPressTimerRef.current = null;
+      threadLongPressStartRef.current = null;
+      threadLongPressTriggeredRef.current = true;
+      try {
+        navigator.vibrate?.(12);
+      } catch {
+        // Ignore unsupported vibration API.
+      }
+      setThreadMenuTarget(thread);
+    }, 450);
+  };
+
+  const handleThreadPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const start = threadLongPressStartRef.current;
+    if (!start) return;
+    const dx = Math.abs(e.clientX - start.x);
+    const dy = Math.abs(e.clientY - start.y);
+    if (dx > 10 || dy > 10) {
+      cancelThreadLongPress();
+    }
+  };
+
+  const handleThreadContextMenu = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    thread: ApiThread
+  ) => {
+    e.preventDefault();
+    cancelThreadLongPress();
+    setThreadMenuTarget(thread);
+  };
+
+  const handleTogglePinThreadTop = (thread: ApiThread) => {
+    const exists = pinnedThreadIds.includes(thread.id);
+    const next = exists
+      ? pinnedThreadIds.filter((id) => id !== thread.id)
+      : [thread.id, ...pinnedThreadIds];
+    setPinnedThreadIds(next);
+    try {
+      localStorage.setItem(pinnedStorageKey, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota issues.
+    }
+    showActionToast(exists ? 'تم إلغاء تثبيت المحادثة' : 'تم تثبيت المحادثة بالأعلى');
+    setThreadMenuTarget(null);
+  };
+
+  const handleToggleMuteThread = (thread: ApiThread) => {
+    const exists = mutedThreadIds.includes(thread.id);
+    const next = exists
+      ? mutedThreadIds.filter((id) => id !== thread.id)
+      : [...mutedThreadIds, thread.id];
+    setMutedThreadIds(next);
+    try {
+      localStorage.setItem(mutedStorageKey, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota issues.
+    }
+    showActionToast(exists ? 'تم تفعيل إشعارات المحادثة' : 'تم كتم إشعارات المحادثة');
+    setThreadMenuTarget(null);
+  };
+
+  const handleToggleReadThreadFromMenu = async (thread: ApiThread) => {
+    setThreadMenuTarget(null);
+    const unread = thread.unreadCount ?? computeUnreadCount(thread.messages);
+    if (unread > 0) {
+      sendReadForThread(thread.id);
+      showActionToast('تم تمييز المحادثة كمقروءة');
+      return;
+    }
+    try {
+      const res = await markThreadUnread(token, thread.id);
+      setThreads((prev) =>
+        prev.map((t) => {
+          if (t.id !== thread.id) return t;
+          const lastIncomingIdx = [...t.messages].reverse().findIndex((m) => m.sender === 'them');
+          const actualIdx = lastIncomingIdx >= 0 ? t.messages.length - 1 - lastIncomingIdx : -1;
+          return {
+            ...t,
+            unreadCount: res.unreadCount,
+            messages:
+              actualIdx >= 0
+                ? t.messages.map((m, i) => (i === actualIdx ? { ...m, read: false } : m))
+                : t.messages,
+          };
+        })
+      );
+      showActionToast('تم تمييز المحادثة كغير مقروءة');
+    } catch (err) {
+      setSendError(err instanceof ApiError ? err.message : 'تعذر تحديث حالة القراءة.');
+    }
+  };
+
+  const handleToggleBlockFromThreadMenu = (thread: ApiThread) => {
+    const num = thread.peerNumioNumber;
+    if (!num) return;
+    setThreadMenuTarget(null);
+    if (blockedUsers.some((b) => b.numioNumber === num)) {
+      void handleUnblockNumber(num)
+        .then(() => showActionToast('تم إلغاء حظر المستخدم'))
+        .catch((err) =>
+          setSendError(err instanceof ApiError ? err.message : 'تعذر إلغاء حظر المستخدم.')
+        );
+      return;
+    }
+    setBlockConfirmTarget({ numioNumber: num, label: thread.name });
+  };
+
+  const handleMsgPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    threadId: string,
+    message: ApiMessage
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('input, textarea, select')) return;
+
+    cancelLongPress();
+    longPressTriggeredRef.current = false;
+    longPressStartRef.current = { x: e.clientX, y: e.clientY };
+
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressStartRef.current = null;
+      longPressTriggeredRef.current = true;
+      try {
+        navigator.vibrate?.(12);
+      } catch {
+        // Ignore unsupported vibration API.
+      }
+      setSelectedMsgActionsId(null);
+      setContextMenuTarget({ threadId, message });
+    }, 450);
+  };
+
+  const handleMsgPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = longPressStartRef.current;
+    if (!start) return;
+    const dx = Math.abs(e.clientX - start.x);
+    const dy = Math.abs(e.clientY - start.y);
+    if (dx > 10 || dy > 10) {
+      cancelLongPress();
+    }
+  };
+
+  const handleMsgContextMenu = (
+    e: React.MouseEvent<HTMLDivElement>,
+    threadId: string,
+    message: ApiMessage
+  ) => {
+    e.preventDefault();
+    cancelLongPress();
+    setSelectedMsgActionsId(null);
+    setContextMenuTarget({ threadId, message });
+  };
+
+  const handleCopyMessageText = async (msg: ApiMessage) => {
+    const text = msg.text?.trim();
+    if (!text) return;
+    setContextMenuTarget(null);
+    try {
+      await navigator.clipboard.writeText(msg.text);
+      showActionToast('تم نسخ الرسالة');
+    } catch {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = msg.text;
+        textarea.setAttribute('readonly', 'true');
+        textarea.className = 'fixed -left-[9999px] top-0 opacity-0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        const copied = document.execCommand('copy');
+        textarea.remove();
+        showActionToast(copied ? 'تم نسخ الرسالة' : 'تعذر نسخ الرسالة');
+      } catch {
+        showActionToast('تعذر نسخ الرسالة');
+      }
+    }
+  };
+
+  const handleSaveMessage = async (msg: ApiMessage) => {
+    if (savingMsg || msg.deletedForAll) return;
+    if (msg.attachment) {
+      setSavingMsg(true);
+      try {
+        const blob = await fetchAttachmentBlob(token, msg.attachment.url);
+        triggerBlobDownload(blob, msg.attachment.name);
+        setContextMenuTarget(null);
+        showActionToast('تم حفظ المرفق');
+      } catch {
+        showActionToast('تعذر حفظ المرفق');
+      } finally {
+        setSavingMsg(false);
+      }
+      return;
+    }
+    const text = msg.text?.trim();
+    if (text) {
+      const safeStamp = (msg.createdAt ?? new Date().toISOString())
+        .replace(/[:.]/g, '-')
+        .slice(0, 19);
+      const blob = new Blob([msg.text], { type: 'text/plain;charset=utf-8' });
+      triggerBlobDownload(blob, `numio-message-${safeStamp}.txt`);
+      setContextMenuTarget(null);
+      showActionToast('تم حفظ الرسالة');
+    }
+  };
+
+  const handleTogglePinMessage = async (
+    threadId: string,
+    messageId: string | null,
+    showFeedback = false
+  ) => {
     if (pinBusy) return;
     setPinBusy(true);
     setSendError('');
@@ -1314,6 +1875,10 @@ export function NumioAppShell({
         )
       );
       setSelectedMsgActionsId(null);
+      setContextMenuTarget(null);
+      if (showFeedback) {
+        showActionToast(res.pinnedMessageId ? 'تم تثبيت الرسالة' : 'تم إلغاء تثبيت الرسالة');
+      }
     } catch (err) {
       setSendError(err instanceof ApiError ? err.message : 'تعذر تثبيت الرسالة.');
     } finally {
@@ -1368,7 +1933,6 @@ export function NumioAppShell({
         : 'حسابي';
 
   const hideBottomBarOnMobileThread = activeTab === 'chats' && mobileThreadOpen;
-  const soundsActive = soundPrefs.notificationsEnabled || soundPrefs.ringtoneEnabled;
   const activePeerOnline = Boolean(
     activeThread?.peerUserId && onlineUserIds.has(activeThread.peerUserId)
   );
@@ -1407,57 +1971,11 @@ export function NumioAppShell({
 
           <div className="flex shrink-0 items-center gap-1.5">
             <span
-              className="hidden text-[12px] font-medium text-[#64748B] tabular-nums md:inline md:ml-2"
+              className="hidden text-[12px] font-medium text-[#64748B] tabular-nums md:inline"
               dir="ltr"
             >
               {user.numioNumber}
             </span>
-
-            <button
-              type="button"
-              onClick={toggleQuickSound}
-              aria-label={soundsActive ? 'كتم أصوات التطبيق' : 'تفعيل أصوات التطبيق'}
-              title={soundsActive ? 'الأصوات مفعّلة' : 'الأصوات مكتومة'}
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
-                soundsActive
-                  ? 'text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0D1117]'
-                  : 'bg-[#FFF1F2] text-[#DC2626] hover:bg-[#FFE4E6]'
-              }`}
-            >
-              {soundsActive ? (
-                <Volume2 className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <VolumeX className="h-4 w-4" aria-hidden="true" />
-              )}
-            </button>
-
-            {activeTab === 'chats' && (
-              <button
-                type="button"
-                onClick={() => void loadThreads(activeThreadId ?? undefined)}
-                aria-label="تحديث الدردشات"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117]"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${loadingThreads ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-              </button>
-            )}
-
-            {activeTab === 'contacts' && (
-              <button
-                type="button"
-                onClick={() => void loadContacts()}
-                aria-label="تحديث جهات الاتصال"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117]"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${loadingContacts ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-              </button>
-            )}
           </div>
         </div>
       </header>
@@ -1644,13 +2162,32 @@ export function NumioAppShell({
                     const isOnline = Boolean(
                       thread.peerUserId && onlineUserIds.has(thread.peerUserId)
                     );
+                    const isPinnedTop = pinnedSet.has(thread.id);
+                    const isMutedThread = mutedSet.has(thread.id);
                     return (
                       <button
                         key={thread.id}
                         type="button"
+                        onPointerDown={(e) => handleThreadPointerDown(e, thread)}
+                        onPointerMove={handleThreadPointerMove}
+                        onPointerUp={cancelThreadLongPress}
+                        onPointerCancel={cancelThreadLongPress}
+                        onPointerLeave={cancelThreadLongPress}
+                        onContextMenu={(e) => handleThreadContextMenu(e, thread)}
+                        onClickCapture={(e) => {
+                          if (threadLongPressTriggeredRef.current) {
+                            threadLongPressTriggeredRef.current = false;
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }
+                        }}
                         onClick={() => handleSelectThread(thread)}
-                        className={`flex w-full items-center gap-2.5 px-3 py-2.5 text-right transition-colors duration-150 ${
-                          selected ? 'bg-[#EFF4FF]' : 'hover:bg-[#F7F9FC]'
+                        className={`flex w-full select-none [-webkit-touch-callout:none] items-center gap-2.5 px-3 py-2.5 text-right transition-colors duration-150 ${
+                          selected
+                            ? 'bg-[#EFF4FF]'
+                            : isPinnedTop
+                              ? 'bg-[#FAFBFD] hover:bg-[#F3F6FB]'
+                              : 'hover:bg-[#F7F9FC]'
                         }`}
                       >
                         <Avatar
@@ -1663,7 +2200,7 @@ export function NumioAppShell({
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
                             <p
-                              className={`truncate text-[13px] ${
+                              className={`flex min-w-0 items-center gap-1 text-[13px] ${
                                 unread > 0
                                   ? 'font-bold text-[#0D1117]'
                                   : 'font-semibold text-[#0D1117]'
@@ -1678,17 +2215,31 @@ export function NumioAppShell({
                                   : undefined
                               }
                             >
-                              {thread.name}
+                              <span className="truncate">{thread.name}</span>
+                              {isMutedThread && (
+                                <BellOff
+                                  className="h-3 w-3 shrink-0 text-[#94A3B8]"
+                                  aria-label="الإشعارات مكتومة"
+                                />
+                              )}
                             </p>
-                            {lastMsg && (
-                              <span
-                                className={`shrink-0 text-[10.5px] tabular-nums ${
-                                  unread > 0 ? 'font-semibold text-[#1D63ED]' : 'text-[#7A8699]'
-                                }`}
-                              >
-                                {lastMsg.time}
-                              </span>
-                            )}
+                            <div className="flex shrink-0 items-center gap-1">
+                              {isPinnedTop && (
+                                <Pin
+                                  className="h-3 w-3 text-[#1D63ED]"
+                                  aria-label="محادثة مثبتة"
+                                />
+                              )}
+                              {lastMsg && (
+                                <span
+                                  className={`text-[10.5px] tabular-nums ${
+                                    unread > 0 ? 'font-semibold text-[#1D63ED]' : 'text-[#7A8699]'
+                                  }`}
+                                >
+                                  {lastMsg.time}
+                                </span>
+                              )}
+                            </div>
                           </div>
 
                           <div className="mt-0.5 flex items-center justify-between gap-2">
@@ -1952,12 +2503,29 @@ export function NumioAppShell({
                                   }`}
                                 >
                                   <div
+                                    onPointerDown={(e) =>
+                                      handleMsgPointerDown(e, activeThread.id, msg)
+                                    }
+                                    onPointerMove={handleMsgPointerMove}
+                                    onPointerUp={cancelLongPress}
+                                    onPointerCancel={cancelLongPress}
+                                    onPointerLeave={cancelLongPress}
+                                    onContextMenu={(e) =>
+                                      handleMsgContextMenu(e, activeThread.id, msg)
+                                    }
+                                    onClickCapture={(e) => {
+                                      if (longPressTriggeredRef.current) {
+                                        longPressTriggeredRef.current = false;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                      }
+                                    }}
                                     onClick={() =>
                                       setSelectedMsgActionsId((curr) =>
                                         curr === msg.id ? null : msg.id
                                       )
                                     }
-                                    className={`cursor-pointer rounded-2xl text-[13px] leading-[1.55] ${
+                                    className={`cursor-pointer select-none sm:select-text [-webkit-touch-callout:none] rounded-2xl text-[13px] leading-[1.55] transition-transform active:scale-[0.985] ${
                                       isDeleted
                                         ? 'border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 italic text-[#64748B]'
                                         : msg.attachment &&
@@ -2596,7 +3164,7 @@ export function NumioAppShell({
               <div className="px-4 py-5 sm:px-6 lg:px-10 lg:py-7">
                 <div className="max-w-[680px]">
                   <SecuritySection token={token} user={user} onUserUpdated={onUserUpdated} />
-                  <SoundSettingsSection onPrefsChanged={setSoundPrefs} />
+                  <SoundSettingsSection />
                   <BlockedUsersSection
                     blocks={blockedUsers}
                     loading={loadingBlocks}
@@ -2806,6 +3374,7 @@ export function NumioAppShell({
         onEnd={handleEndCall}
         onToggleMute={handleToggleMute}
         onToggleCamera={handleToggleCamera}
+        onSwitchCamera={() => void handleSwitchCamera()}
         onToggleMinimize={() =>
           setCallSession((prev) => (prev ? { ...prev, minimized: !prev.minimized } : prev))
         }
@@ -2997,6 +3566,72 @@ export function NumioAppShell({
       />
 
       <ImageLightbox image={previewImage} onClose={() => setPreviewImage(null)} />
+
+      {/* Long-Press Message Action Sheet */}
+      <MessageContextMenu
+        message={contextMenuTarget?.message ?? null}
+        isPinned={Boolean(
+          contextMenuTarget &&
+            threads.find((t) => t.id === contextMenuTarget.threadId)?.pinnedMessageId ===
+              contextMenuTarget.message.id
+        )}
+        saving={savingMsg}
+        pinBusy={pinBusy}
+        onClose={() => setContextMenuTarget(null)}
+        onCopy={(msg) => void handleCopyMessageText(msg)}
+        onSave={(msg) => void handleSaveMessage(msg)}
+        onTogglePin={(msg) => {
+          if (!contextMenuTarget) return;
+          const targetThread = threads.find((t) => t.id === contextMenuTarget.threadId);
+          const currentlyPinned = targetThread?.pinnedMessageId === msg.id;
+          void handleTogglePinMessage(
+            contextMenuTarget.threadId,
+            currentlyPinned ? null : msg.id,
+            true
+          );
+        }}
+        onDelete={(msg) => {
+          if (!contextMenuTarget) return;
+          const targetThreadId = contextMenuTarget.threadId;
+          setContextMenuTarget(null);
+          setDeleteMsgTarget({ threadId: targetThreadId, message: msg });
+        }}
+      />
+
+      {/* Long-Press Conversation Action Sheet */}
+      <ThreadContextMenu
+        thread={threadMenuTarget}
+        isPinned={Boolean(threadMenuTarget && pinnedSet.has(threadMenuTarget.id))}
+        isMuted={Boolean(threadMenuTarget && mutedSet.has(threadMenuTarget.id))}
+        isBlocked={Boolean(
+          threadMenuTarget?.peerNumioNumber &&
+            blockedNumbersSet.has(threadMenuTarget.peerNumioNumber)
+        )}
+        hasUnread={Boolean(
+          threadMenuTarget &&
+            (threadMenuTarget.unreadCount ?? computeUnreadCount(threadMenuTarget.messages)) > 0
+        )}
+        onClose={() => setThreadMenuTarget(null)}
+        onTogglePin={handleTogglePinThreadTop}
+        onToggleMute={handleToggleMuteThread}
+        onToggleRead={(t) => void handleToggleReadThreadFromMenu(t)}
+        onToggleBlock={handleToggleBlockFromThreadMenu}
+        onDelete={(t) => {
+          setThreadMenuTarget(null);
+          setDeleteThreadTarget(t);
+        }}
+      />
+
+      {/* Action Feedback Toast */}
+      {actionToast && (
+        <div
+          className="animate-modal-enter pointer-events-none fixed bottom-20 left-1/2 z-[75] -translate-x-1/2 rounded-full bg-[#0D1117]/90 px-4 py-2 text-[12.5px] font-medium text-white shadow-lg backdrop-blur-md"
+          role="status"
+          aria-live="polite"
+        >
+          {actionToast}
+        </div>
+      )}
     </div>
   );
 }

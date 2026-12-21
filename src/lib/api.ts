@@ -662,22 +662,53 @@ export async function fetchAdminUsers(
   );
 }
 
+export async function generateAdminRandomNumber(
+  token: string
+): Promise<{ numioNumber: string; verifiedUnique: boolean }> {
+  return requestJson<{ numioNumber: string; verifiedUnique: boolean }>(
+    '/api/admin/generate-number',
+    { headers: buildAuthHeaders(token) }
+  );
+}
+
+export async function createAdminUser(
+  token: string,
+  payload: {
+    mode: 'custom' | 'random';
+    numioNumber?: string;
+    displayName?: string;
+    password: string;
+    email?: string;
+  }
+): Promise<AdminUserItem> {
+  const data = await requestJson<{ user: AdminUserItem }>('/api/admin/users', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify(payload),
+  });
+  return data.user;
+}
+
 export async function updateAdminUser(
   token: string,
   userId: string,
   payload: {
     displayName?: string;
+    newNumioNumber?: string;
     isBanned?: boolean;
     banReason?: string | null;
     disableTwoFactor?: boolean;
     newPassword?: string;
   }
-): Promise<void> {
-  await requestJson<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
-    method: 'PATCH',
-    headers: buildAuthHeaders(token),
-    body: JSON.stringify(payload),
-  });
+): Promise<{ ok: boolean; numioNumber?: string }> {
+  return requestJson<{ ok: boolean; numioNumber?: string }>(
+    `/api/admin/users/${encodeURIComponent(userId)}`,
+    {
+      method: 'PATCH',
+      headers: buildAuthHeaders(token),
+      body: JSON.stringify(payload),
+    }
+  );
 }
 
 export async function revokeAdminUserSessions(token: string, userId: string): Promise<void> {

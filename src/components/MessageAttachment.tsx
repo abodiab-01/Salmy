@@ -31,7 +31,7 @@ export function getAttachmentPreviewLabel(attachment: ApiAttachment): string {
   return `ملف: ${attachment.name}`;
 }
 
-function triggerBlobDownload(blob: Blob, fileName: string) {
+export function triggerBlobDownload(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

@@ -500,6 +500,17 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         fromUserId: userId,
         candidate: msg.candidate,
       });
+      return;
+    }
+
+    if (type === 'call:media_state') {
+      sendToUser(otherId, {
+        type: 'call:media_state',
+        callId,
+        fromUserId: userId,
+        muted: Boolean(msg.muted),
+        cameraOff: Boolean(msg.cameraOff),
+      });
     }
   };
 
@@ -528,7 +539,7 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
       if (!ws.userId) {
         ws.close(4001, 'Unauthorized');
       }
-    }, 6000);
+    }, 15_000);
 
     ws.on('message', (raw) => {
       let msg: Record<string, unknown>;
@@ -578,7 +589,8 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         type === 'call:end' ||
         type === 'call:offer' ||
         type === 'call:answer' ||
-        type === 'call:ice'
+        type === 'call:ice' ||
+        type === 'call:media_state'
       ) {
         handleCallSignal(ws, type, msg);
       }

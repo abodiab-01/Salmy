@@ -1,12 +1,16 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  Lock,
+  Maximize,
   Maximize2,
   Mic,
   MicOff,
+  Minimize,
   Minimize2,
   Phone,
   PhoneIncoming,
   PhoneOff,
+  SwitchCamera,
   Video,
   VideoOff,
   X,
@@ -36,9 +40,14 @@ export interface ActiveCallSession {
   durationSec: number;
   muted: boolean;
   cameraOff: boolean;
+  peerMuted?: boolean;
+  peerCameraOff?: boolean;
   minimized: boolean;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
+  remoteStreamVersion?: number;
+  hasRemoteVideoTrack?: boolean;
+  facingMode?: 'user' | 'environment';
 }
 
 interface CallOverlayProps {
@@ -48,6 +57,7 @@ interface CallOverlayProps {
   onEnd: () => void;
   onToggleMute: () => void;
   onToggleCamera: () => void;
+  onSwitchCamera?: () => void;
   onToggleMinimize: () => void;
   onDismissNotice: () => void;
 }
@@ -62,7 +72,7 @@ function CallAvatar({
   src,
   initials,
   name,
-  sizeClass = 'h-20 w-20',
+  sizeClass = 'h-28 w-28 sm:h-32 sm:w-32',
   pulse = false,
 }: {
   src?: string;
@@ -76,11 +86,11 @@ function CallAvatar({
       {pulse && (
         <>
           <span
-            className="animate-call-ring pointer-events-none absolute -inset-3 rounded-full border border-[#3B82FF]/45"
+            className="animate-call-ring pointer-events-none absolute -inset-4 rounded-full border border-[#3B82FF]/50"
             aria-hidden="true"
           />
           <span
-            className="animate-call-ring-delayed pointer-events-none absolute -inset-7 rounded-full border border-[#3B82FF]/25"
+            className="animate-call-ring-delayed pointer-events-none absolute -inset-9 rounded-full border border-[#3B82FF]/25"
             aria-hidden="true"
           />
         </>
@@ -90,11 +100,11 @@ function CallAvatar({
           src={src}
           alt={name}
           referrerPolicy="no-referrer"
-          className={`${sizeClass} relative z-10 rounded-full border-2 border-white/15 object-cover object-top shadow-xl`}
+          className={`${sizeClass} relative z-10 rounded-full border-2 border-white/20 object-cover object-top shadow-2xl`}
         />
       ) : (
         <span
-          className={`${sizeClass} relative z-10 inline-flex items-center justify-center rounded-full border-2 border-white/15 bg-gradient-to-br from-[#2563EB] to-[#1E3A8A] text-[24px] font-bold text-white shadow-xl`}
+          className={`${sizeClass} relative z-10 inline-flex items-center justify-center rounded-full border-2 border-white/20 bg-gradient-to-br from-[#2563EB] to-[#1E3A8A] text-[36px] font-bold text-white shadow-2xl sm:text-[42px]`}
           aria-hidden="true"
         >
           {initials}
@@ -111,149 +121,217 @@ export function CallOverlay({
   onEnd,
   onToggleMute,
   onToggleCamera,
+  onSwitchCamera,
   onToggleMinimize,
   onDismissNotice,
 }: CallOverlayProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const remoteAudioRef = useRef<HTMLAudioElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const localVideoRef = useRef<HTMLVideoElement>(null);
+  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
 
+  const isVideo = session?.callType === 'video';
+  const hasRemoteVideo = Boolean(
+    isVideo &&
+      !session?.peerCameraOff &&
+      session?.remoteStream &&
+      (session.hasRemoteVideoTrack ||
+        session.remoteStream.getVideoTracks().some((t) => t.readyState === 'live' && t.enabled))
+  );
+  const hasLocalVideo = Boolean(
+    isVideo &&
+      !session?.cameraOff &&
+      session?.localStream &&
+      session.localStream.getVideoTracks().some((t) => t.readyState === 'live' && t.enabled)
+  );
+
+  // Keep browser fullscreen state in sync
+  useEffect(() => {
+    const handleFsChange = () => {
+      setIsBrowserFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () => document.removeEventListener('fullscreenchange', handleFsChange);
+  }, []);
+
+  // Attach & play remote audio stream reliably across phase / minimize / track updates
   useEffect(() => {
     const stream = session?.remoteStream ?? null;
-    if (remoteAudioRef.current) {
-      if (remoteAudioRef.current.srcObject !== stream) {
-        remoteAudioRef.current.srcObject = stream;
-      }
-      if (stream) {
-        void remoteAudioRef.current.play().catch(() => {});
-      }
+    const audioEl = remoteAudioRef.current;
+    if (!audioEl) return;
+    if (audioEl.srcObject !== stream) {
+      audioEl.srcObject = stream;
     }
-    if (remoteVideoRef.current) {
-      if (remoteVideoRef.current.srcObject !== stream) {
-        remoteVideoRef.current.srcObject = stream;
-      }
-      if (stream) {
-        void remoteVideoRef.current.play().catch(() => {});
-      }
+    if (stream && stream.getAudioTracks().length > 0) {
+      audioEl.muted = false;
+      void audioEl.play().catch(() => {});
     }
-  }, [session?.remoteStream, session?.minimized, session?.callType]);
+  }, [session?.remoteStream, session?.remoteStreamVersion, session?.minimized, session?.phase]);
 
+  // Attach & play remote video stream whenever video element mounts or tracks update
+  useEffect(() => {
+    const stream = session?.remoteStream ?? null;
+    const videoEl = remoteVideoRef.current;
+    if (!videoEl || !hasRemoteVideo) return;
+    if (videoEl.srcObject !== stream) {
+      videoEl.srcObject = stream;
+    }
+    if (stream) {
+      void videoEl.play().catch(() => {});
+    }
+  }, [
+    hasRemoteVideo,
+    session?.remoteStream,
+    session?.remoteStreamVersion,
+    session?.minimized,
+    session?.phase,
+  ]);
+
+  // Attach & play local video preview (works while ringing too!)
   useEffect(() => {
     const stream = session?.localStream ?? null;
-    if (localVideoRef.current) {
-      if (localVideoRef.current.srcObject !== stream) {
-        localVideoRef.current.srcObject = stream;
-      }
-      if (stream) {
-        void localVideoRef.current.play().catch(() => {});
-      }
+    const videoEl = localVideoRef.current;
+    if (!videoEl || !hasLocalVideo) return;
+    if (videoEl.srcObject !== stream) {
+      videoEl.srcObject = stream;
     }
-  }, [session?.localStream, session?.minimized, session?.cameraOff]);
+    if (stream) {
+      void videoEl.play().catch(() => {});
+    }
+  }, [
+    hasLocalVideo,
+    hasRemoteVideo,
+    session?.localStream,
+    session?.minimized,
+    session?.cameraOff,
+    session?.phase,
+  ]);
+
+  const toggleBrowserFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (containerRef.current?.requestFullscreen) {
+        await containerRef.current.requestFullscreen();
+      }
+    } catch {
+      // Fullscreen API may be restricted inside some sandboxed contexts
+    }
+  };
 
   if (!session || session.phase === 'idle') return null;
 
-  const isVideo = session.callType === 'video';
-  const hasRemoteVideo =
-    isVideo &&
-    Boolean(
-      session.remoteStream &&
-        session.remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
-    );
-  const hasLocalVideo =
-    isVideo &&
-    !session.cameraOff &&
-    Boolean(
-      session.localStream &&
-        session.localStream.getVideoTracks().some((t) => t.readyState === 'live')
-    );
-
-  // Incoming call floating prompt (compact, sleek, unmistakable)
+  // Full-screen Incoming Call View
   if (session.phase === 'incoming') {
     return (
       <div
-        className="fixed inset-x-0 top-4 z-[60] flex justify-center px-4"
+        className="fixed inset-0 z-[70] flex h-[100dvh] w-[100dvw] flex-col justify-between overflow-hidden bg-gradient-to-b from-[#0A1324] via-[#0D1A33] to-[#060B16] px-6 py-10 text-white"
         role="alertdialog"
-        aria-modal="false"
+        aria-modal="true"
         aria-label="مكالمة واردة"
       >
-        <div className="animate-modal-enter flex w-full max-w-[390px] items-center justify-between gap-3 rounded-2xl border border-white/15 bg-[#0D1526]/95 p-3.5 text-white shadow-[0_24px_56px_-12px_rgba(7,12,24,0.65)] backdrop-blur-xl">
-          <div className="flex min-w-0 items-center gap-3">
-            <CallAvatar
-              src={session.peerAvatar}
-              initials={session.peerInitials}
-              name={session.peerName}
-              sizeClass="h-11 w-11"
-              pulse
-            />
-            <div className="min-w-0">
-              <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#7EB0FF]">
-                {isVideo ? (
-                  <Video className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                ) : (
-                  <PhoneIncoming className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                )}
-                <span>{isVideo ? 'مكالمة فيديو واردة' : 'مكالمة صوتية واردة'}</span>
-              </p>
-              <p
-                className="mt-0.5 truncate text-[14px] font-semibold text-white"
-                dir={session.peerNumber && session.peerName === session.peerNumber ? 'ltr' : undefined}
-              >
-                {session.peerName}
-              </p>
-              {session.peerNumber && session.peerName !== session.peerNumber && (
-                <p className="text-[11px] text-white/60 tabular-nums" dir="ltr">
-                  {session.peerNumber}
-                </p>
-              )}
-            </div>
-          </div>
+        {/* Subtle ambient radial glow */}
+        <div
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_38%,rgba(29,99,237,0.28),transparent_58%)]"
+          aria-hidden="true"
+        />
 
-          <div className="flex shrink-0 items-center gap-2">
+        {/* Top indicator */}
+        <div className="relative z-10 flex flex-col items-center gap-2 text-center">
+          <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/8 px-3.5 py-1.5 text-[12px] font-medium text-[#93C5FD] backdrop-blur-md">
+            {isVideo ? (
+              <Video className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <PhoneIncoming className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{isVideo ? 'مكالمة فيديو واردة' : 'مكالمة صوتية واردة'}</span>
+          </div>
+        </div>
+
+        {/* Centered caller identity */}
+        <div className="relative z-10 flex flex-col items-center text-center">
+          <CallAvatar
+            src={session.peerAvatar}
+            initials={session.peerInitials}
+            name={session.peerName}
+            pulse
+          />
+          <h2
+            className="mt-8 max-w-[90vw] truncate text-[28px] font-bold tracking-[-0.02em] text-white sm:text-[34px]"
+            dir={session.peerNumber && session.peerName === session.peerNumber ? 'ltr' : undefined}
+          >
+            {session.peerName}
+          </h2>
+          {session.peerNumber && session.peerName !== session.peerNumber && (
+            <p className="mt-1.5 text-[15px] text-white/65 tabular-nums" dir="ltr">
+              {session.peerNumber}
+            </p>
+          )}
+          <p className="mt-3 text-[14px] font-medium text-[#93C5FD]">
+            {isVideo ? 'يرغب في بدء مكالمة فيديو معك...' : 'يتصل بك الآن...'}
+          </p>
+        </div>
+
+        {/* Bottom Accept / Decline Controls */}
+        <div className="relative z-10 flex items-center justify-center gap-12 pb-6 sm:gap-16">
+          <div className="flex flex-col items-center gap-2.5">
             <button
               type="button"
               onClick={onReject}
               aria-label="رفض المكالمة"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#DC2626] text-white transition-transform hover:scale-105 hover:bg-[#B91C1C] active:scale-95"
+              className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-[#DC2626] text-white shadow-[0_12px_32px_rgba(220,38,38,0.45)] transition-transform hover:scale-105 hover:bg-[#B91C1C] active:scale-95 sm:h-[70px] sm:w-[70px]"
             >
-              <PhoneOff className="h-4 w-4" aria-hidden="true" />
+              <PhoneOff className="h-7 w-7" aria-hidden="true" />
             </button>
+            <span className="text-[13px] font-medium text-white/75">رفض</span>
+          </div>
+
+          <div className="flex flex-col items-center gap-2.5">
             <button
               type="button"
               onClick={onAccept}
               aria-label="الرد على المكالمة"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#10B981] text-white transition-transform hover:scale-105 hover:bg-[#059669] active:scale-95"
+              className="inline-flex h-16 w-16 animate-pulse items-center justify-center rounded-full bg-[#10B981] text-white shadow-[0_12px_32px_rgba(16,185,129,0.45)] transition-transform hover:scale-105 hover:bg-[#059669] active:scale-95 sm:h-[70px] sm:w-[70px]"
             >
               {isVideo ? (
-                <Video className="h-4 w-4" aria-hidden="true" />
+                <Video className="h-7 w-7" aria-hidden="true" />
               ) : (
-                <Phone className="h-4 w-4" aria-hidden="true" />
+                <Phone className="h-7 w-7" aria-hidden="true" />
               )}
             </button>
+            <span className="text-[13px] font-medium text-white/75">رد</span>
           </div>
         </div>
       </div>
     );
   }
 
-  // Minimized active call floating dock
-  if (session.minimized && (session.phase === 'active' || session.phase === 'connecting' || session.phase === 'ringing' || session.phase === 'calling')) {
+  // Minimized floating dock so users can still read messages during an active call
+  if (
+    session.minimized &&
+    (session.phase === 'active' ||
+      session.phase === 'connecting' ||
+      session.phase === 'ringing' ||
+      session.phase === 'calling')
+  ) {
     return (
       <>
         <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
         <div
-          className="fixed left-4 top-14 z-[60] flex items-center gap-3 rounded-full border border-white/15 bg-[#0D1526]/95 py-1.5 pl-2 pr-3 text-white shadow-[0_16px_38px_-10px_rgba(7,12,24,0.55)] backdrop-blur-xl"
+          className="fixed left-4 top-14 z-[70] flex items-center gap-3 rounded-full border border-white/15 bg-[#0D1526]/95 py-1.5 pl-2 pr-3 text-white shadow-[0_16px_38px_-10px_rgba(7,12,24,0.6)] backdrop-blur-xl"
           role="region"
           aria-label="مكالمة نشطة"
         >
           <span
-            className={`h-2 w-2 shrink-0 rounded-full ${
+            className={`h-2.5 w-2.5 shrink-0 rounded-full ${
               session.phase === 'active' ? 'bg-[#10B981]' : 'animate-pulse bg-[#60A5FA]'
             }`}
             aria-hidden="true"
           />
           <div className="min-w-0 max-w-[140px]">
             <p className="truncate text-[12px] font-semibold leading-tight">{session.peerName}</p>
-            <p className="text-[11px] leading-tight text-white/65 tabular-nums">
+            <p className="text-[11px] leading-tight text-white/70 tabular-nums">
               {session.phase === 'active'
                 ? formatCallDuration(session.durationSec)
                 : session.phase === 'ringing'
@@ -268,7 +346,7 @@ export function CallOverlay({
               onClick={onToggleMute}
               aria-label={session.muted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
               className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
-                session.muted ? 'bg-white/25 text-white' : 'bg-white/10 text-white/85 hover:bg-white/20'
+                session.muted ? 'bg-white text-[#0D1117]' : 'bg-white/10 text-white/90 hover:bg-white/20'
               }`}
             >
               {session.muted ? (
@@ -280,8 +358,8 @@ export function CallOverlay({
             <button
               type="button"
               onClick={onToggleMinimize}
-              aria-label="توسيع شاشة المكالمة"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/85 hover:bg-white/20"
+              aria-label="العودة لملء الشاشة"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/90 hover:bg-white/20"
             >
               <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -317,91 +395,128 @@ export function CallOverlay({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#070D19]/80 p-3 backdrop-blur-md sm:p-6"
+      ref={containerRef}
+      className="fixed inset-0 z-[70] flex h-[100dvh] w-[100dvw] flex-col overflow-hidden bg-gradient-to-b from-[#0A1222] via-[#0D172B] to-[#060B16] text-white"
       role="dialog"
       aria-modal="true"
       aria-label={isVideo ? 'مكالمة فيديو' : 'مكالمة صوتية'}
     >
+      {/* Hidden audio element ensures remote voice always plays even in video calls */}
       <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
-      <div className="animate-modal-enter relative flex h-full max-h-[620px] w-full max-w-[820px] flex-col overflow-hidden rounded-[24px] border border-white/12 bg-gradient-to-b from-[#0E182B] to-[#080E1B] text-white shadow-[0_32px_90px_-20px_rgba(0,0,0,0.75)]">
-        {/* Top bar */}
-        <div className="relative z-20 flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
-          <div className="flex min-w-0 items-center gap-2 text-[12px] text-white/75">
-            {isVideo ? (
-              <Video className="h-4 w-4 shrink-0 text-[#60A5FA]" aria-hidden="true" />
-            ) : (
-              <Phone className="h-4 w-4 shrink-0 text-[#60A5FA]" aria-hidden="true" />
-            )}
-            <span className="truncate font-medium">
+      {/* Full-viewport Remote Video (or soft local preview backdrop before remote connects) */}
+      {hasRemoteVideo ? (
+        <video
+          ref={remoteVideoRef}
+          autoPlay
+          playsInline
+          muted
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      ) : !hasRemoteVideo && isVideo && hasLocalVideo && (session.phase === 'calling' || session.phase === 'ringing' || session.phase === 'connecting') ? (
+        <video
+          ref={localVideoRef}
+          autoPlay
+          playsInline
+          muted
+          className={`absolute inset-0 h-full w-full object-cover opacity-80 ${
+            session.facingMode !== 'environment' ? 'scale-x-[-1]' : ''
+          }`}
+        />
+      ) : (
+        <div
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(29,99,237,0.22),transparent_62%)]"
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Subtle scrim gradients so top bar, identity, and controls remain super legible */}
+      {(hasRemoteVideo || (isVideo && hasLocalVideo && session.phase !== 'active')) && (
+        <div
+          className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#060B16]/75 via-[#060B16]/15 to-[#060B16]/85"
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Top Floating Bar */}
+      <header className="relative z-20 flex shrink-0 items-center justify-between gap-3 px-4 py-4 sm:px-6">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/30 px-3 py-1 text-[12px] font-medium text-white/90 backdrop-blur-md">
+            <Lock className="h-3 w-3 text-[#60A5FA]" aria-hidden="true" />
+            <span className="truncate">
               {isVideo ? 'مكالمة فيديو مشفرة' : 'مكالمة صوتية مشفرة'}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {!isFinished && (
+          {hasRemoteVideo && (
+            <div className="hidden items-center gap-2 rounded-full border border-white/15 bg-black/30 px-3 py-1 text-[12px] backdrop-blur-md sm:inline-flex">
+              <span className="font-semibold text-white">{session.peerName}</span>
+              <span className="text-white/40">·</span>
+              <span className="font-medium text-[#34D399] tabular-nums">{statusLabel}</span>
+            </div>
+          )}
+
+          {session.peerMuted && session.phase === 'active' && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-black/40 px-2.5 py-1 text-[11px] font-medium text-[#FCD34D] backdrop-blur-md">
+              <MicOff className="h-3 w-3" aria-hidden="true" />
+              <span>صوت الطرف مكتوم</span>
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {!isFinished && (
+            <>
+              <button
+                type="button"
+                onClick={() => void toggleBrowserFullscreen()}
+                aria-label={isBrowserFullscreen ? 'إنهاء ملء الشاشة' : 'ملء الشاشة الكامل'}
+                title={isBrowserFullscreen ? 'إنهاء ملء الشاشة' : 'ملء الشاشة الكامل'}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/30 text-white/85 backdrop-blur-md transition-colors hover:bg-white/20 hover:text-white"
+              >
+                {isBrowserFullscreen ? (
+                  <Minimize className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Maximize className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
               <button
                 type="button"
                 onClick={onToggleMinimize}
-                aria-label="تصغير نافذة المكالمة"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white/80 transition-colors hover:bg-white/20 hover:text-white"
+                aria-label="تصغير للعودة للمحادثة"
+                title="تصغير للعودة للمحادثة"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/30 text-white/85 backdrop-blur-md transition-colors hover:bg-white/20 hover:text-white"
               >
                 <Minimize2 className="h-4 w-4" aria-hidden="true" />
               </button>
-            )}
-            {isFinished && (
-              <button
-                type="button"
-                onClick={onDismissNotice}
-                aria-label="إغلاق"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white/80 transition-colors hover:bg-white/20 hover:text-white"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            )}
-          </div>
+            </>
+          )}
+          {isFinished && (
+            <button
+              type="button"
+              onClick={onDismissNotice}
+              aria-label="إغلاق"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/30 text-white/85 backdrop-blur-md transition-colors hover:bg-white/20 hover:text-white"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
         </div>
+      </header>
 
-        {/* Center Stage */}
-        <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden px-5 py-6">
-          {/* Remote Video Stream (fills stage when active) */}
-          {hasRemoteVideo && (
-            <video
-              ref={remoteVideoRef}
-              autoPlay
-              playsInline
-              className="absolute inset-0 h-full w-full object-cover"
+      {/* Center Stage */}
+      <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 text-center">
+        {!hasRemoteVideo && (
+          <>
+            <CallAvatar
+              src={session.peerAvatar}
+              initials={session.peerInitials}
+              name={session.peerName}
+              pulse={session.phase === 'calling' || session.phase === 'ringing'}
             />
-          )}
-
-          {/* Subtle scrim when remote video is playing so overlay text stays crisp */}
-          {hasRemoteVideo && (
-            <div
-              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080E1B]/85 via-transparent to-[#080E1B]/55"
-              aria-hidden="true"
-            />
-          )}
-
-          {/* Caller Avatar & Status */}
-          <div
-            className={`relative z-10 flex flex-col items-center text-center ${
-              hasRemoteVideo ? 'mt-auto mb-4' : ''
-            }`}
-          >
-            {!hasRemoteVideo && (
-              <div className="mb-6">
-                <CallAvatar
-                  src={session.peerAvatar}
-                  initials={session.peerInitials}
-                  name={session.peerName}
-                  sizeClass="h-24 w-24"
-                  pulse={session.phase === 'calling' || session.phase === 'ringing'}
-                />
-              </div>
-            )}
 
             <h2
-              className={`text-[20px] font-bold tracking-[-0.01em] text-white sm:text-[22px] ${
+              className={`mt-7 max-w-[90vw] truncate text-[26px] font-bold tracking-[-0.02em] text-white sm:text-[32px] ${
                 session.peerNumber && session.peerName === session.peerNumber ? 'tabular-nums' : ''
               }`}
               dir={session.peerNumber && session.peerName === session.peerNumber ? 'ltr' : undefined}
@@ -410,13 +525,13 @@ export function CallOverlay({
             </h2>
 
             {session.peerNumber && session.peerName !== session.peerNumber && (
-              <p className="mt-0.5 text-[12px] text-white/60 tabular-nums" dir="ltr">
+              <p className="mt-1 text-[14px] text-white/65 tabular-nums" dir="ltr">
                 {session.peerNumber}
               </p>
             )}
 
             <p
-              className={`mt-2 text-[13px] font-medium tabular-nums ${
+              className={`mt-3 text-[15px] font-medium tabular-nums ${
                 session.phase === 'active'
                   ? 'text-[#34D399]'
                   : session.phase === 'unavailable'
@@ -426,85 +541,113 @@ export function CallOverlay({
             >
               {statusLabel}
             </p>
+
+            {session.peerCameraOff && isVideo && session.phase === 'active' && (
+              <p className="mt-2 text-[12.5px] text-white/60">أوقف الطرف الآخر الكاميرا مؤقتاً</p>
+            )}
+          </>
+        )}
+
+        {/* Mobile peer name + timer overlay when remote video fills viewport */}
+        {hasRemoteVideo && (
+          <div className="mt-auto mb-3 flex flex-col items-center sm:hidden">
+            <h2 className="text-[18px] font-bold text-white drop-shadow">{session.peerName}</h2>
+            <p className="text-[13px] font-medium text-[#34D399] tabular-nums drop-shadow">
+              {statusLabel}
+            </p>
           </div>
+        )}
 
-          {/* Local PiP Video Preview */}
-          {hasLocalVideo && (
-            <div className="absolute bottom-4 left-4 z-20 h-28 w-20 overflow-hidden rounded-xl border border-white/20 bg-[#0B1220] shadow-2xl sm:h-36 sm:w-28">
-              <video
-                ref={localVideoRef}
-                autoPlay
-                playsInline
-                muted
-                className="h-full w-full scale-x-[-1] object-cover"
-              />
-            </div>
-          )}
-        </div>
+        {/* Floating Local PiP Video Preview when remote video is active */}
+        {hasLocalVideo && (hasRemoteVideo || session.phase === 'active') && (
+          <div className="absolute bottom-4 left-4 z-20 h-36 w-24 overflow-hidden rounded-2xl border-2 border-white/25 bg-[#0B1220] shadow-2xl sm:bottom-6 sm:left-6 sm:h-48 sm:w-36">
+            <video
+              ref={localVideoRef}
+              autoPlay
+              playsInline
+              muted
+              className={`h-full w-full object-cover ${
+                session.facingMode !== 'environment' ? 'scale-x-[-1]' : ''
+              }`}
+            />
+          </div>
+        )}
+      </div>
 
-        {/* Bottom Controls */}
-        <div className="relative z-20 flex items-center justify-center gap-3 px-5 py-5">
-          {isFinished ? (
+      {/* Bottom Floating Control Dock */}
+      <footer className="relative z-20 flex shrink-0 items-center justify-center px-4 pb-8 pt-4 sm:pb-10">
+        {isFinished ? (
+          <button
+            type="button"
+            onClick={onDismissNotice}
+            className="inline-flex h-11 items-center justify-center rounded-full border border-white/20 bg-white/15 px-8 text-[14px] font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/25"
+          >
+            إغلاق
+          </button>
+        ) : (
+          <div className="inline-flex items-center gap-3 rounded-full border border-white/15 bg-black/40 px-4 py-2.5 backdrop-blur-xl sm:gap-4 sm:px-5 sm:py-3">
             <button
               type="button"
-              onClick={onDismissNotice}
-              className="inline-flex h-10 items-center justify-center rounded-xl bg-white/15 px-6 text-[13px] font-medium text-white transition-colors hover:bg-white/25"
+              onClick={onToggleMute}
+              aria-label={session.muted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
+              title={session.muted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
+              className={`inline-flex h-13 w-13 items-center justify-center rounded-full transition-all sm:h-14 sm:w-14 ${
+                session.muted
+                  ? 'bg-white text-[#0D1117] hover:bg-white/90'
+                  : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
             >
-              إغلاق
+              {session.muted ? (
+                <MicOff className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
+              ) : (
+                <Mic className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
+              )}
             </button>
-          ) : (
-            <>
+
+            {isVideo && (
               <button
                 type="button"
-                onClick={onToggleMute}
-                aria-label={session.muted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
-                title={session.muted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
-                className={`inline-flex h-12 w-12 items-center justify-center rounded-full transition-all ${
-                  session.muted
+                onClick={onToggleCamera}
+                aria-label={session.cameraOff ? 'تشغيل الكاميرا' : 'إيقاف الكاميرا'}
+                title={session.cameraOff ? 'تشغيل الكاميرا' : 'إيقاف الكاميرا'}
+                className={`inline-flex h-13 w-13 items-center justify-center rounded-full transition-all sm:h-14 sm:w-14 ${
+                  session.cameraOff
                     ? 'bg-white text-[#0D1117] hover:bg-white/90'
-                    : 'bg-white/12 text-white hover:bg-white/22'
+                    : 'bg-white/15 text-white hover:bg-white/25'
                 }`}
               >
-                {session.muted ? (
-                  <MicOff className="h-5 w-5" aria-hidden="true" />
+                {session.cameraOff ? (
+                  <VideoOff className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
                 ) : (
-                  <Mic className="h-5 w-5" aria-hidden="true" />
+                  <Video className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
                 )}
               </button>
+            )}
 
-              {isVideo && (
-                <button
-                  type="button"
-                  onClick={onToggleCamera}
-                  aria-label={session.cameraOff ? 'تشغيل الكاميرا' : 'إيقاف الكاميرا'}
-                  title={session.cameraOff ? 'تشغيل الكاميرا' : 'إيقاف الكاميرا'}
-                  className={`inline-flex h-12 w-12 items-center justify-center rounded-full transition-all ${
-                    session.cameraOff
-                      ? 'bg-white text-[#0D1117] hover:bg-white/90'
-                      : 'bg-white/12 text-white hover:bg-white/22'
-                  }`}
-                >
-                  {session.cameraOff ? (
-                    <VideoOff className="h-5 w-5" aria-hidden="true" />
-                  ) : (
-                    <Video className="h-5 w-5" aria-hidden="true" />
-                  )}
-                </button>
-              )}
-
+            {isVideo && onSwitchCamera && hasLocalVideo && (
               <button
                 type="button"
-                onClick={onEnd}
-                aria-label="إنهاء المكالمة"
-                title="إنهاء المكالمة"
-                className="inline-flex h-12 w-14 items-center justify-center rounded-full bg-[#DC2626] text-white shadow-lg transition-all hover:scale-[1.03] hover:bg-[#B91C1C] active:scale-95"
+                onClick={onSwitchCamera}
+                aria-label="تبديل الكاميرا"
+                title="تبديل الكاميرا"
+                className="inline-flex h-13 w-13 items-center justify-center rounded-full bg-white/15 text-white transition-all hover:bg-white/25 sm:h-14 sm:w-14"
               >
-                <PhoneOff className="h-5 w-5" aria-hidden="true" />
+                <SwitchCamera className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
               </button>
-            </>
-          )}
-        </div>
-      </div>
+            )}
+
+            <button
+              type="button"
+              onClick={onEnd}
+              aria-label="إنهاء المكالمة"
+              title="إنهاء المكالمة"
+              className="inline-flex h-13 w-16 items-center justify-center rounded-full bg-[#DC2626] text-white shadow-[0_8px_24px_rgba(220,38,38,0.45)] transition-all hover:scale-[1.03] hover:bg-[#B91C1C] active:scale-95 sm:h-14 sm:w-[72px]"
+            >
+              <PhoneOff className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </footer>
     </div>
   );
 }

@@ -27,7 +27,8 @@ export interface RealtimeCallEvent {
     | 'call:ended'
     | 'call:offer'
     | 'call:answer'
-    | 'call:ice';
+    | 'call:ice'
+    | 'call:media_state';
   callId: string;
   fromUserId?: string;
   fromNumioNumber?: string;
@@ -37,6 +38,8 @@ export interface RealtimeCallEvent {
   reason?: string;
   peerUserId?: string;
   peerOnline?: boolean;
+  muted?: boolean;
+  cameraOff?: boolean;
   sdp?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;
 }

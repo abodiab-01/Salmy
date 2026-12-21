@@ -7,7 +7,11 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Database,
+  Dices,
+  Eye,
+  EyeOff,
   FileAudio,
   FileText,
   HardDrive,
@@ -30,6 +34,7 @@ import {
   ShieldOff,
   Trash2,
   UserCheck,
+  UserPlus,
   Users,
   Video,
   X,
@@ -46,6 +51,7 @@ import {
   AdminUserItem,
   ApiError,
   SiteConfig,
+  createAdminUser,
   deleteAdminAttachment,
   deleteAdminBlock,
   deleteAdminMessage,
@@ -61,6 +67,7 @@ import {
   fetchAdminSessions,
   fetchAdminThreads,
   fetchAdminUsers,
+  generateAdminRandomNumber,
   revokeAdminUserSessions,
   revokeAllAdminSessions,
   saveAdminPrefixes,
@@ -240,9 +247,23 @@ export function AdminDashboard({
   const [usersPage, setUsersPage] = useState(0);
   const [selectedUser, setSelectedUser] = useState<AdminUserItem | null>(null);
   const [editDisplayName, setEditDisplayName] = useState('');
+  const [editNumioNumber, setEditNumioNumber] = useState('');
+  const [generatingEditNum, setGeneratingEditNum] = useState(false);
   const [editBanReason, setEditBanReason] = useState('');
   const [editNewPassword, setEditNewPassword] = useState('');
   const [userActionBusy, setUserActionBusy] = useState(false);
+
+  // Create new account modal
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [createMode, setCreateMode] = useState<'custom' | 'random'>('custom');
+  const [createNumber, setCreateNumber] = useState('');
+  const [createDisplayName, setCreateDisplayName] = useState('');
+  const [createEmail, setCreateEmail] = useState('');
+  const [createPassword, setCreatePassword] = useState('');
+  const [showCreatePassword, setShowCreatePassword] = useState(false);
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [generatingCreateNum, setGeneratingCreateNum] = useState(false);
+  const [createError, setCreateError] = useState('');
 
   // Moderation (messages + threads)
   const [modSubTab, setModSubTab] = useState<'messages' | 'threads'>('messages');
@@ -427,9 +448,96 @@ export function AdminDashboard({
     if (activeTab === 'logs') void loadLogs();
   };
 
+  const generateStrongPassword = () => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$';
+    const bytes = new Uint8Array(12);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+  };
+
+  const handleGenerateCreateNumber = async () => {
+    setGeneratingCreateNum(true);
+    setCreateError('');
+    try {
+      const res = await generateAdminRandomNumber(authToken);
+      setCreateNumber(res.numioNumber);
+    } catch (err) {
+      setCreateError(err instanceof ApiError ? err.message : 'تعذر توليد رقم عشوائي.');
+    } finally {
+      setGeneratingCreateNum(false);
+    }
+  };
+
+  const openCreateUserModal = () => {
+    setCreateMode('custom');
+    setCreateNumber('');
+    setCreateDisplayName('');
+    setCreateEmail('');
+    setCreatePassword('');
+    setShowCreatePassword(false);
+    setCreateError('');
+    setCreateModalOpen(true);
+  };
+
+  const handleCreateUserSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (creatingUser) return;
+    setCreateError('');
+
+    const cleanNum = toEnglishDigits(createNumber).replace(/\D/g, '');
+    if (createMode === 'custom' && !/^\d{11}$/.test(cleanNum)) {
+      setCreateError('يرجى إدخال رقم Numio مكون من 11 رقماً.');
+      return;
+    }
+    if (cleanNum && !/^\d{11}$/.test(cleanNum)) {
+      setCreateError('رقم Numio يجب أن يتكون من 11 رقماً.');
+      return;
+    }
+    if (createPassword.length < 6) {
+      setCreateError('كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.');
+      return;
+    }
+    if (createDisplayName.trim() && createDisplayName.trim().length < 2) {
+      setCreateError('الاسم الظاهر يجب أن يتكون من حرفين على الأقل.');
+      return;
+    }
+
+    setCreatingUser(true);
+    try {
+      const created = await createAdminUser(authToken, {
+        mode: createMode,
+        ...(cleanNum ? { numioNumber: cleanNum } : {}),
+        ...(createDisplayName.trim() ? { displayName: createDisplayName.trim() } : {}),
+        ...(createEmail.trim() ? { email: createEmail.trim() } : {}),
+        password: createPassword,
+      });
+      setCreateModalOpen(false);
+      showToast(`تم إنشاء الحساب ${created.numioNumber} بنجاح.`);
+      void loadUsers();
+      void loadOverview();
+    } catch (err) {
+      setCreateError(err instanceof ApiError ? err.message : 'تعذر إنشاء الحساب.');
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const handleGenerateEditNumber = async () => {
+    setGeneratingEditNum(true);
+    try {
+      const res = await generateAdminRandomNumber(authToken);
+      setEditNumioNumber(res.numioNumber);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'تعذر توليد رقم عشوائي.', 'err');
+    } finally {
+      setGeneratingEditNum(false);
+    }
+  };
+
   const openUserInspector = (u: AdminUserItem) => {
     setSelectedUser(u);
     setEditDisplayName(u.displayName);
+    setEditNumioNumber(u.numioNumber);
     setEditBanReason(u.banReason ?? '');
     setEditNewPassword('');
   };
@@ -441,6 +549,19 @@ export function AdminDashboard({
       const payload: Parameters<typeof updateAdminUser>[2] = {
         displayName: editDisplayName.trim(),
       };
+      const cleanNewNumber = toEnglishDigits(editNumioNumber).replace(/\D/g, '');
+      const wantsNumberChange =
+        !selectedUser.isAdmin && cleanNewNumber !== selectedUser.numioNumber;
+
+      if (wantsNumberChange) {
+        if (!/^\d{11}$/.test(cleanNewNumber)) {
+          showToast('رقم Numio الجديد يجب أن يتكون من 11 رقماً.', 'err');
+          setUserActionBusy(false);
+          return;
+        }
+        payload.newNumioNumber = cleanNewNumber;
+      }
+
       if (editNewPassword.trim()) {
         if (editNewPassword.trim().length < 6) {
           showToast('كلمة المرور يجب أن لا تقل عن 6 أحرف.', 'err');
@@ -449,11 +570,33 @@ export function AdminDashboard({
         }
         payload.newPassword = editNewPassword.trim();
       }
-      await updateAdminUser(authToken, selectedUser.id, payload);
-      showToast('تم تحديث بيانات المستخدم بنجاح.');
+      const res = await updateAdminUser(authToken, selectedUser.id, payload);
+      const updatedNumber = res.numioNumber ?? selectedUser.numioNumber;
+      const oldNum = selectedUser.numioNumber;
+      showToast(
+        wantsNumberChange
+          ? `تم تغيير رقم المستخدم إلى ${updatedNumber} بنجاح.`
+          : 'تم تحديث بيانات المستخدم بنجاح.'
+      );
       setEditNewPassword('');
+      setEditNumioNumber(updatedNumber);
       setSelectedUser((prev) =>
-        prev ? { ...prev, displayName: editDisplayName.trim() || prev.displayName, hasPassword: payload.newPassword ? true : prev.hasPassword } : null
+        prev
+          ? {
+              ...prev,
+              numioNumber: updatedNumber,
+              displayName:
+                wantsNumberChange &&
+                editDisplayName.trim() === oldNum &&
+                prev.displayName === oldNum
+                  ? updatedNumber
+                  : editDisplayName.trim() || prev.displayName,
+              hasPassword: payload.newPassword ? true : prev.hasPassword,
+              activeSessions:
+                wantsNumberChange || payload.newPassword ? 0 : prev.activeSessions,
+              onlineNow: wantsNumberChange || payload.newPassword ? false : prev.onlineNow,
+            }
+          : null
       );
       void loadUsers();
       void loadOverview();
@@ -1107,30 +1250,41 @@ export function AdminDashboard({
                   />
                 </form>
 
-                <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F5F7FA] p-1">
-                  {[
-                    { id: 'all', label: 'الكل' },
-                    { id: 'active', label: 'نشط' },
-                    { id: 'banned', label: 'محظور' },
-                    { id: 'email', label: 'بريد مربوط' },
-                    { id: '2fa', label: '2FA' },
-                  ].map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => {
-                        setUserStatusFilter(f.id);
-                        setUsersPage(0);
-                      }}
-                      className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
-                        userStatusFilter === f.id
-                          ? 'bg-white text-[#0D1117] shadow-xs'
-                          : 'text-[#525D6A] hover:text-[#0D1117]'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F5F7FA] p-1">
+                    {[
+                      { id: 'all', label: 'الكل' },
+                      { id: 'active', label: 'نشط' },
+                      { id: 'banned', label: 'محظور' },
+                      { id: 'email', label: 'بريد مربوط' },
+                      { id: '2fa', label: '2FA' },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => {
+                          setUserStatusFilter(f.id);
+                          setUsersPage(0);
+                        }}
+                        className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                          userStatusFilter === f.id
+                            ? 'bg-white text-[#0D1117] shadow-xs'
+                            : 'text-[#525D6A] hover:text-[#0D1117]'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={openCreateUserModal}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#1D63ED] px-3.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1652C9]"
+                  >
+                    <UserPlus className="h-4 w-4" aria-hidden="true" />
+                    <span>إنشاء حساب</span>
+                  </button>
                 </div>
               </div>
 
@@ -2082,6 +2236,48 @@ export function AdminDashboard({
               </div>
 
               <div className="space-y-3 border-t border-[#EEF1F5] pt-4">
+                {!selectedUser.isAdmin && (
+                  <div>
+                    <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
+                      رقم Numio (11 رقماً)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        dir="ltr"
+                        inputMode="numeric"
+                        maxLength={11}
+                        value={editNumioNumber}
+                        onChange={(e) =>
+                          setEditNumioNumber(
+                            toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 11)
+                          )
+                        }
+                        placeholder="01XXXXXXXXX"
+                        className="h-9.5 flex-1 rounded-lg border border-[#DCE2EA] px-3 text-left text-[13px] font-medium tracking-wider tabular-nums focus:border-[#1D63ED] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={generatingEditNum || userActionBusy}
+                        onClick={() => void handleGenerateEditNumber()}
+                        title="توليد رقم عشوائي متاح"
+                        className="inline-flex h-9.5 shrink-0 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] px-3 text-[12px] font-medium text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EFF4FF] hover:text-[#1D63ED] disabled:opacity-50"
+                      >
+                        <Dices
+                          className={`h-3.5 w-3.5 ${generatingEditNum ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>عشوائي</span>
+                      </button>
+                    </div>
+                    {toEnglishDigits(editNumioNumber).replace(/\D/g, '') !==
+                      selectedUser.numioNumber && (
+                      <p className="mt-1 text-[11px] text-[#1D4ED8]">
+                        سيتم تحديث الرقم في جهات الاتصال والمحادثات والحظر وإنهاء الجلسات القديمة تلقائياً.
+                      </p>
+                    )}
+                  </div>
+                )}
                 <div>
                   <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
                     الاسم الظاهر
@@ -2201,6 +2397,237 @@ export function AdminDashboard({
                 )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create New User Account Modal */}
+      {createModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D1117]/45 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="إنشاء حساب جديد"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !creatingUser) setCreateModalOpen(false);
+          }}
+        >
+          <div className="w-full max-w-[460px] overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#EEF1F5] px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#EFF4FF] text-[#1D63ED]">
+                  <UserPlus className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 className="text-[15px] font-bold text-[#0D1117]">إنشاء حساب جديد</h2>
+                  <p className="text-[11.5px] text-[#687382]">
+                    حدد رقماً فورياً أو ولّد رقماً عشوائياً مع تعيين كلمة مرور
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={creatingUser}
+                onClick={() => setCreateModalOpen(false)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#687382] hover:bg-[#F5F7FA]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleCreateUserSubmit(e)} className="space-y-4 p-5">
+              {/* Mode Toggle */}
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#F1F5F9] p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateMode('custom');
+                    setCreateError('');
+                  }}
+                  className={`flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition-colors ${
+                    createMode === 'custom'
+                      ? 'bg-white text-[#0D1117] shadow-xs'
+                      : 'text-[#525D6A] hover:text-[#0D1117]'
+                  }`}
+                >
+                  <Hash className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>رقم فوري (مخصص)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateMode('random');
+                    setCreateError('');
+                    if (!createNumber) void handleGenerateCreateNumber();
+                  }}
+                  className={`flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition-colors ${
+                    createMode === 'random'
+                      ? 'bg-white text-[#0D1117] shadow-xs'
+                      : 'text-[#525D6A] hover:text-[#0D1117]'
+                  }`}
+                >
+                  <Dices className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>توليد عشوائي</span>
+                </button>
+              </div>
+
+              {/* Numio Number */}
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
+                  رقم Numio (11 رقماً)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    dir="ltr"
+                    inputMode="numeric"
+                    maxLength={11}
+                    readOnly={createMode === 'random'}
+                    value={createNumber}
+                    onChange={(e) =>
+                      setCreateNumber(
+                        toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 11)
+                      )
+                    }
+                    placeholder={
+                      createMode === 'random' ? 'اضغط توليد عشوائي' : 'مثال: 01234567890'
+                    }
+                    className={`h-10 flex-1 rounded-lg border border-[#DCE2EA] px-3 text-left text-[13.5px] font-semibold tracking-wider tabular-nums focus:border-[#1D63ED] focus:outline-none ${
+                      createMode === 'random' ? 'bg-[#F8FAFC] text-[#1D4ED8]' : 'bg-white text-[#0D1117]'
+                    }`}
+                  />
+                  {createMode === 'random' && (
+                    <button
+                      type="button"
+                      disabled={generatingCreateNum}
+                      onClick={() => void handleGenerateCreateNumber()}
+                      className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] px-3 text-[12px] font-semibold text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EFF4FF] hover:text-[#1D63ED] disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${generatingCreateNum ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>توليد</span>
+                    </button>
+                  )}
+                  {createNumber && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(createNumber).catch(() => {});
+                        showToast('تم نسخ الرقم.');
+                      }}
+                      title="نسخ الرقم"
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#DCE2EA] bg-white text-[#475569] hover:bg-[#F5F7FA]"
+                    >
+                      <Copy className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Display Name */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
+                    الاسم الظاهر (اختياري)
+                  </label>
+                  <input
+                    type="text"
+                    value={createDisplayName}
+                    onChange={(e) => setCreateDisplayName(e.target.value)}
+                    placeholder="افتراضياً: نفس الرقم"
+                    maxLength={50}
+                    className="h-9.5 w-full rounded-lg border border-[#DCE2EA] px-3 text-[13px] focus:border-[#1D63ED] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
+                    البريد الإلكتروني (اختياري)
+                  </label>
+                  <input
+                    type="email"
+                    dir="ltr"
+                    value={createEmail}
+                    onChange={(e) => setCreateEmail(e.target.value)}
+                    placeholder="name@example.com"
+                    className="h-9.5 w-full rounded-lg border border-[#DCE2EA] px-3 text-left text-[13px] focus:border-[#1D63ED] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Password */}
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-[12px] font-semibold text-[#0D1117]">
+                    كلمة المرور (6 أحرف على الأقل)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pw = generateStrongPassword();
+                      setCreatePassword(pw);
+                      setShowCreatePassword(true);
+                    }}
+                    className="text-[11.5px] font-semibold text-[#1D63ED] hover:underline"
+                  >
+                    توليد كلمة مرور قوية
+                  </button>
+                </div>
+                <div className="relative flex items-center">
+                  <input
+                    type={showCreatePassword ? 'text' : 'password'}
+                    dir="ltr"
+                    value={createPassword}
+                    onChange={(e) => setCreatePassword(e.target.value)}
+                    placeholder="••••••••"
+                    required
+                    minLength={6}
+                    className="h-10 w-full rounded-lg border border-[#DCE2EA] pl-10 pr-3 text-left text-[13px] focus:border-[#1D63ED] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCreatePassword((s) => !s)}
+                    aria-label={showCreatePassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                    className="absolute left-2 inline-flex h-7 w-7 items-center justify-center rounded-md text-[#687382] hover:bg-[#F1F5F9]"
+                  >
+                    {showCreatePassword ? (
+                      <EyeOff className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {createError && (
+                <div
+                  className="rounded-lg border border-[#F0C7C3] bg-[#FFF5F4] px-3 py-2 text-[12.5px] font-medium text-[#B42318]"
+                  role="alert"
+                >
+                  {createError}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={creatingUser}
+                  className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1D63ED] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#1652C9] disabled:opacity-50"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>{creatingUser ? 'جاري الإنشاء...' : 'إنشاء الحساب الآن'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={creatingUser}
+                  onClick={() => setCreateModalOpen(false)}
+                  className="inline-flex h-10 items-center justify-center rounded-lg border border-[#DCE2EA] px-4 text-[13px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -1,0 +1,174 @@
+import { useEffect } from 'react';
+import {
+  Ban,
+  Bell,
+  BellOff,
+  CheckCheck,
+  Mail,
+  Pin,
+  PinOff,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import type { ApiThread } from '../lib/api';
+
+interface ThreadContextMenuProps {
+  thread: ApiThread | null;
+  isPinned: boolean;
+  isMuted: boolean;
+  isBlocked: boolean;
+  hasUnread: boolean;
+  onClose: () => void;
+  onTogglePin: (thread: ApiThread) => void;
+  onToggleMute: (thread: ApiThread) => void;
+  onToggleRead: (thread: ApiThread) => void;
+  onToggleBlock: (thread: ApiThread) => void;
+  onDelete: (thread: ApiThread) => void;
+}
+
+export function ThreadContextMenu({
+  thread,
+  isPinned,
+  isMuted,
+  isBlocked,
+  hasUnread,
+  onClose,
+  onTogglePin,
+  onToggleMute,
+  onToggleRead,
+  onToggleBlock,
+  onDelete,
+}: ThreadContextMenuProps) {
+  useEffect(() => {
+    if (!thread) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [thread, onClose]);
+
+  if (!thread) return null;
+
+  const canBlock = Boolean(thread.peerNumioNumber);
+
+  return (
+    <div
+      className="fixed inset-0 z-[65] flex items-center justify-center bg-[#0D1117]/40 px-4 py-6 backdrop-blur-[3px]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="خيارات المحادثة"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <div className="animate-modal-enter flex w-full max-w-[300px] flex-col gap-2.5">
+        {/* Conversation Header Preview */}
+        <div className="flex items-center gap-3 rounded-2xl border border-[#E5E9F0] bg-white px-3.5 py-2.5 shadow-lg">
+          {thread.avatar ? (
+            <img
+              src={thread.avatar}
+              alt={thread.name}
+              referrerPolicy="no-referrer"
+              className="h-10 w-10 shrink-0 rounded-full object-cover object-top"
+            />
+          ) : (
+            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EFF4FF] text-[14px] font-bold text-[#1D63ED]">
+              {thread.initials}
+            </span>
+          )}
+          <div className="min-w-0 flex-1">
+            <p
+              className={`truncate text-[13.5px] font-bold text-[#0D1117] ${
+                thread.peerNumioNumber && thread.name === thread.peerNumioNumber
+                  ? 'tabular-nums'
+                  : ''
+              }`}
+              dir={
+                thread.peerNumioNumber && thread.name === thread.peerNumioNumber
+                  ? 'ltr'
+                  : undefined
+              }
+            >
+              {thread.name}
+            </p>
+            <p className="truncate text-[11.5px] text-[#64748B]" dir={thread.peerNumioNumber ? 'ltr' : undefined}>
+              {thread.peerNumioNumber || thread.subtitle}
+            </p>
+          </div>
+        </div>
+
+        {/* Action Sheet */}
+        <div className="overflow-hidden rounded-2xl border border-[#E5E9F0] bg-white/95 shadow-[0_18px_40px_-12px_rgba(13,17,23,0.28)] backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => onTogglePin(thread)}
+            className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF]"
+          >
+            {isPinned ? (
+              <PinOff className="h-4 w-4 shrink-0 text-[#1D63ED]" aria-hidden="true" />
+            ) : (
+              <Pin className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
+            )}
+            <span>{isPinned ? 'إلغاء التثبيت من الأعلى' : 'تثبيت بالأعلى'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onToggleRead(thread)}
+            className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF]"
+          >
+            {hasUnread ? (
+              <CheckCheck className="h-4 w-4 shrink-0 text-[#1D63ED]" aria-hidden="true" />
+            ) : (
+              <Mail className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
+            )}
+            <span>{hasUnread ? 'تمييز كمقروء' : 'تمييز كغير مقروء'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onToggleMute(thread)}
+            className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF]"
+          >
+            {isMuted ? (
+              <Bell className="h-4 w-4 shrink-0 text-[#1D63ED]" aria-hidden="true" />
+            ) : (
+              <BellOff className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
+            )}
+            <span>{isMuted ? 'تفعيل الإشعارات' : 'كتم الإشعارات'}</span>
+          </button>
+
+          {canBlock && (
+            <button
+              type="button"
+              onClick={() => onToggleBlock(thread)}
+              className={`flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-medium transition-colors ${
+                isBlocked
+                  ? 'text-[#059669] hover:bg-[#ECFDF5]'
+                  : 'text-[#B45309] hover:bg-[#FFFBEB]'
+              }`}
+            >
+              {isBlocked ? (
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <Ban className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>{isBlocked ? 'إلغاء حظر المستخدم' : 'حظر المستخدم'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onDelete(thread)}
+            className="flex w-full items-center gap-3 px-4 py-3 text-right text-[13.5px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF5F4] active:bg-[#FEECEC]"
+          >
+            <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>حذف الدردشة</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

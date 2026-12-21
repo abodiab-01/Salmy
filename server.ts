@@ -2395,6 +2395,133 @@ async function createApp() {
     }
   });
 
+  app.get('/api/admin/generate-number', requireAdmin, async (_req: Request, res: Response) => {
+    try {
+      const result = await generateUniqueNumioNumber();
+      res.json({
+        numioNumber: result.numioNumber,
+        verifiedUnique: result.verifiedUnique,
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر توليد رقم عشوائي متاح.');
+    }
+  });
+
+  app.post('/api/admin/users', requireAdmin, async (req: Request, res: Response) => {
+    const parsed = z
+      .object({
+        mode: z.enum(['custom', 'random']).default('custom'),
+        numioNumber: numioNumberSchema.optional(),
+        displayName: z.string().trim().min(2, 'الاسم يجب أن يتكون من حرفين على الأقل.').max(50).optional(),
+        password: z
+          .string()
+          .min(6, 'كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.')
+          .max(128, 'كلمة المرور طويلة جداً.'),
+        email: z
+          .string()
+          .trim()
+          .email('يرجى إدخال بريد إلكتروني صحيح.')
+          .max(160)
+          .optional()
+          .or(z.literal('')),
+      })
+      .safeParse(req.body);
+
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'بيانات غير صالحة.' });
+      return;
+    }
+
+    try {
+      const sql = getSql();
+      let finalNumber = parsed.data.numioNumber ?? '';
+
+      if (parsed.data.mode === 'random' && !finalNumber) {
+        const generated = await generateUniqueNumioNumber();
+        finalNumber = generated.numioNumber;
+      }
+
+      if (!finalNumber || !/^\d{11}$/.test(finalNumber)) {
+        res.status(400).json({ error: 'يرجى إدخال رقم Numio مكون من 11 رقماً أو اختيار التوليد العشوائي.' });
+        return;
+      }
+
+      if (isAdminNumber(finalNumber)) {
+        res.status(400).json({ error: 'هذا الرقم محجوز لحساب الإدارة الرئيسي.' });
+        return;
+      }
+
+      const existing = await sql`
+        SELECT 1 FROM users WHERE numio_number = ${finalNumber} LIMIT 1
+      `;
+      if (existing.length > 0) {
+        res.status(409).json({ error: 'رقم Numio هذا مستخدم بالفعل لحساب آخر.' });
+        return;
+      }
+
+      const normalizedEmail = parsed.data.email ? parsed.data.email.trim().toLowerCase() : null;
+      if (normalizedEmail) {
+        const emailExists = await sql`
+          SELECT 1 FROM users WHERE LOWER(email) = ${normalizedEmail} LIMIT 1
+        `;
+        if (emailExists.length > 0) {
+          res.status(409).json({ error: 'البريد الإلكتروني مرتبط بحساب آخر بالفعل.' });
+          return;
+        }
+      }
+
+      const userId = crypto.randomUUID();
+      const displayName = parsed.data.displayName?.trim() || finalNumber;
+      const passwordHash = await hashPassword(parsed.data.password);
+
+      await sql`
+        INSERT INTO users (id, numio_number, display_name, email, password_hash)
+        VALUES (${userId}, ${finalNumber}, ${displayName}, ${normalizedEmail}, ${passwordHash})
+      `;
+
+      await writeAdminAuditLog({
+        actorLabel: adminActorLabel(req),
+        action: 'إنشاء حساب مستخدم',
+        target: finalNumber,
+        details:
+          parsed.data.mode === 'random'
+            ? `توليد عشوائي · ${displayName}`
+            : `رقم فوري · ${displayName}`,
+      });
+
+      res.status(201).json({
+        user: {
+          id: userId,
+          numioNumber: finalNumber,
+          displayName,
+          email: normalizedEmail,
+          hasPassword: true,
+          totpEnabled: false,
+          isBanned: false,
+          banReason: null,
+          bannedAt: null,
+          isAdmin: false,
+          activeSessions: 0,
+          sentMessages: 0,
+          contactsCount: 0,
+          onlineNow: false,
+          lastActiveAt: null,
+          createdAt: new Date().toISOString(),
+        },
+      });
+    } catch (err) {
+      const pgCode =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (pgCode === '23505') {
+        res.status(409).json({ error: 'رقم Numio أو البريد الإلكتروني مستخدم بالفعل.' });
+        return;
+      }
+      handleDbError(res, err, 'تعذر إنشاء الحساب الجديد.');
+    }
+  });
+
   app.patch('/api/admin/users/:id', requireAdmin, async (req: Request, res: Response) => {
     const userId = String(req.params.id ?? '').trim();
     if (!UUID_REGEX.test(userId)) {
@@ -2405,6 +2532,7 @@ async function createApp() {
     const parsed = z
       .object({
         displayName: z.string().trim().min(2).max(50).optional(),
+        newNumioNumber: numioNumberSchema.optional(),
         isBanned: z.boolean().optional(),
         banReason: z.string().trim().max(200).nullable().optional(),
         disableTwoFactor: z.boolean().optional(),
@@ -2426,15 +2554,92 @@ async function createApp() {
         res.status(404).json({ error: 'المستخدم غير موجود.' });
         return;
       }
-      const targetNumber = String(targetRows[0].numio_number ?? '');
+      const oldNumber = String(targetRows[0].numio_number ?? '');
+      const oldDisplayName = String(targetRows[0].display_name ?? '');
+      let effectiveNumber = oldNumber;
+      let numberChanged = false;
 
-      if (parsed.data.isBanned === true && isAdminNumber(targetNumber)) {
+      if (parsed.data.isBanned === true && isAdminNumber(oldNumber)) {
         res.status(400).json({ error: 'لا يمكن حظر حساب الإدارة الرئيسي.' });
         return;
       }
 
+      if (parsed.data.newNumioNumber && parsed.data.newNumioNumber !== oldNumber) {
+        const nextNumber = parsed.data.newNumioNumber;
+        if (isAdminNumber(oldNumber)) {
+          res.status(400).json({ error: 'لا يمكن تغيير رقم حساب الإدارة الرئيسي.' });
+          return;
+        }
+        if (isAdminNumber(nextNumber)) {
+          res.status(400).json({ error: 'هذا الرقم محجوز لحساب الإدارة الرئيسي.' });
+          return;
+        }
+        const collision = await sql`
+          SELECT 1 FROM users WHERE numio_number = ${nextNumber} AND id <> ${userId} LIMIT 1
+        `;
+        if (collision.length > 0) {
+          res.status(409).json({ error: 'الرقم الجديد مستخدم بالفعل لحساب آخر.' });
+          return;
+        }
+
+        await sql`UPDATE users SET numio_number = ${nextNumber} WHERE id = ${userId}`;
+
+        // Sync cached number references safely without triggering unique constraint collisions
+        await sql`
+          UPDATE threads
+          SET peer_numio_number = ${nextNumber},
+              name = CASE WHEN name = ${oldNumber} THEN ${nextNumber} ELSE name END
+          WHERE peer_user_id = ${userId} OR peer_numio_number = ${oldNumber}
+        `;
+
+        await sql`
+          DELETE FROM contacts c1
+          WHERE c1.contact_numio_number = ${oldNumber}
+            AND EXISTS (
+              SELECT 1 FROM contacts c2
+              WHERE c2.owner_user_id = c1.owner_user_id
+                AND c2.contact_numio_number = ${nextNumber}
+            )
+        `;
+        await sql`
+          UPDATE contacts
+          SET contact_numio_number = ${nextNumber},
+              nickname = CASE WHEN nickname = ${oldNumber} THEN ${nextNumber} ELSE nickname END
+          WHERE contact_numio_number = ${oldNumber}
+        `;
+
+        await sql`
+          DELETE FROM blocked_users b1
+          WHERE b1.blocked_numio_number = ${oldNumber}
+            AND EXISTS (
+              SELECT 1 FROM blocked_users b2
+              WHERE b2.blocker_user_id = b1.blocker_user_id
+                AND b2.blocked_numio_number = ${nextNumber}
+            )
+        `;
+        await sql`
+          UPDATE blocked_users
+          SET blocked_numio_number = ${nextNumber},
+              label = CASE WHEN label = ${oldNumber} THEN ${nextNumber} ELSE label END
+          WHERE blocked_numio_number = ${oldNumber}
+        `;
+
+        // Disconnect stale sessions so the user signs in cleanly with their new number
+        await sql`DELETE FROM sessions WHERE user_id = ${userId}`;
+        realtime.disconnectUser(userId);
+
+        effectiveNumber = nextNumber;
+        numberChanged = true;
+      }
+
       if (parsed.data.displayName) {
-        await sql`UPDATE users SET display_name = ${parsed.data.displayName} WHERE id = ${userId}`;
+        const nextName =
+          numberChanged && parsed.data.displayName === oldNumber && oldDisplayName === oldNumber
+            ? effectiveNumber
+            : parsed.data.displayName;
+        await sql`UPDATE users SET display_name = ${nextName} WHERE id = ${userId}`;
+      } else if (numberChanged && oldDisplayName === oldNumber) {
+        await sql`UPDATE users SET display_name = ${effectiveNumber} WHERE id = ${userId}`;
       }
 
       if (typeof parsed.data.isBanned === 'boolean') {
@@ -2474,8 +2679,9 @@ async function createApp() {
 
       await writeAdminAuditLog({
         actorLabel: adminActorLabel(req),
-        action:
-          typeof parsed.data.isBanned === 'boolean'
+        action: numberChanged
+          ? 'تغيير رقم مستخدم'
+          : typeof parsed.data.isBanned === 'boolean'
             ? parsed.data.isBanned
               ? 'حظر مستخدم'
               : 'إلغاء حظر مستخدم'
@@ -2484,12 +2690,22 @@ async function createApp() {
               : parsed.data.disableTwoFactor
                 ? 'تعطيل المصادقة الثنائية'
                 : 'تعديل حساب مستخدم',
-        target: targetNumber,
-        details: parsed.data.banReason ?? parsed.data.displayName ?? null,
+        target: effectiveNumber,
+        details: numberChanged
+          ? `${oldNumber} ← ${effectiveNumber}`
+          : (parsed.data.banReason ?? parsed.data.displayName ?? null),
       });
 
-      res.json({ ok: true });
+      res.json({ ok: true, numioNumber: effectiveNumber });
     } catch (err) {
+      const pgCode =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (pgCode === '23505') {
+        res.status(409).json({ error: 'الرقم الجديد مستخدم بالفعل لحساب آخر.' });
+        return;
+      }
       handleDbError(res, err, 'تعذر تحديث حساب المستخدم.');
     }
   });
