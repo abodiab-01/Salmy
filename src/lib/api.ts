@@ -1,0 +1,169 @@
+export interface ApiMessage {
+  id: string;
+  sender: 'me' | 'them';
+  text: string;
+  time: string;
+  read?: boolean;
+}
+
+export interface ApiThread {
+  id: string;
+  name: string;
+  initials: string;
+  avatar: string;
+  subtitle: string;
+  messages: ApiMessage[];
+}
+
+export interface ApiUser {
+  id: string;
+  numioNumber: string;
+  displayName: string;
+  email: string | null;
+  hasPassword: boolean;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: ApiUser;
+}
+
+export interface GenerateNumberResponse {
+  numioNumber: string;
+  verifiedUnique: boolean;
+}
+
+export interface ForgotLookupResponse {
+  found: boolean;
+  hasEmail: boolean;
+  maskedEmail?: string;
+}
+
+export interface SendResetCodeResponse {
+  ok: boolean;
+  maskedEmail: string;
+  expiresInMinutes: number;
+  deliveryConfigured: boolean;
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+async function requestJson<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch(url, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options.headers ?? {}),
+    },
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as { error?: string } & T;
+  if (!response.ok) {
+    throw new ApiError(payload.error || 'حدث خطأ أثناء الاتصال بالخادم.', response.status);
+  }
+  return payload;
+}
+
+export async function fetchPreviewThreads(): Promise<ApiThread[]> {
+  const data = await requestJson<{ threads: ApiThread[] }>('/api/preview/threads');
+  return data.threads;
+}
+
+export async function generateNumioNumber(): Promise<GenerateNumberResponse> {
+  return requestJson<GenerateNumberResponse>('/api/auth/generate-number');
+}
+
+export async function signupWithApi(payload: {
+  numioNumber: string;
+  password?: string;
+  email?: string;
+}): Promise<AuthResponse> {
+  return requestJson<AuthResponse>('/api/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function loginWithApi(payload: {
+  numioNumber: string;
+  password: string;
+}): Promise<AuthResponse> {
+  return requestJson<AuthResponse>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function lookupForgotPassword(numioNumber: string): Promise<ForgotLookupResponse> {
+  return requestJson<ForgotLookupResponse>('/api/auth/forgot/lookup', {
+    method: 'POST',
+    body: JSON.stringify({ numioNumber }),
+  });
+}
+
+export async function sendForgotResetCode(numioNumber: string): Promise<SendResetCodeResponse> {
+  return requestJson<SendResetCodeResponse>('/api/auth/forgot/send-code', {
+    method: 'POST',
+    body: JSON.stringify({ numioNumber }),
+  });
+}
+
+export async function resetPasswordWithCode(payload: {
+  numioNumber: string;
+  code: string;
+  newPassword: string;
+}): Promise<void> {
+  await requestJson<{ ok: boolean }>('/api/auth/forgot/reset', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAccountSettings(
+  token: string,
+  payload: { password?: string; email?: string }
+): Promise<ApiUser> {
+  const data = await requestJson<{ user: ApiUser }>('/api/auth/account', {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload),
+  });
+  return data.user;
+}
+
+export async function logoutWithApi(token: string): Promise<void> {
+  await requestJson<{ ok: boolean }>('/api/auth/logout', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function fetchUserThreads(token: string): Promise<ApiThread[]> {
+  const data = await requestJson<{ threads: ApiThread[] }>('/api/threads', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return data.threads;
+}
+
+export async function sendThreadMessage(
+  token: string,
+  threadId: string,
+  text: string
+): Promise<ApiMessage> {
+  const data = await requestJson<{ message: ApiMessage }>(
+    `/api/threads/${encodeURIComponent(threadId)}/messages`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ text }),
+    }
+  );
+  return data.message;
+}
