@@ -184,6 +184,8 @@ export async function ensureSchema(): Promise<void> {
       CREATE TABLE IF NOT EXISTS threads (
         id TEXT PRIMARY KEY,
         owner_user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+        peer_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+        peer_numio_number TEXT,
         name TEXT NOT NULL,
         initials TEXT NOT NULL,
         avatar TEXT NOT NULL,
@@ -193,8 +195,27 @@ export async function ensureSchema(): Promise<void> {
       )
     `;
 
+    await sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS peer_user_id UUID REFERENCES users(id) ON DELETE SET NULL`;
+    await sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS peer_numio_number TEXT`;
+
     await sql`
       CREATE INDEX IF NOT EXISTS threads_owner_idx ON threads(owner_user_id)
+    `;
+
+    await sql`
+      CREATE TABLE IF NOT EXISTS contacts (
+        id UUID PRIMARY KEY,
+        owner_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        contact_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+        contact_numio_number TEXT NOT NULL,
+        nickname TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (owner_user_id, contact_numio_number)
+      )
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS contacts_owner_idx ON contacts(owner_user_id)
     `;
 
     await sql`

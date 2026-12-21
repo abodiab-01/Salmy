@@ -4,6 +4,7 @@ export interface ApiMessage {
   text: string;
   time: string;
   read?: boolean;
+  createdAt?: string;
 }
 
 export interface ApiThread {
@@ -12,7 +13,16 @@ export interface ApiThread {
   initials: string;
   avatar: string;
   subtitle: string;
+  peerNumioNumber?: string | null;
   messages: ApiMessage[];
+}
+
+export interface ApiContact {
+  id: string;
+  numioNumber: string;
+  nickname: string;
+  registered: boolean;
+  createdAt: string;
 }
 
 export interface ApiUser {
@@ -128,7 +138,7 @@ export async function resetPasswordWithCode(payload: {
 
 export async function updateAccountSettings(
   token: string,
-  payload: { password?: string; email?: string }
+  payload: { displayName?: string; password?: string; email?: string }
 ): Promise<ApiUser> {
   const data = await requestJson<{ user: ApiUser }>('/api/auth/account', {
     method: 'PATCH',
@@ -166,4 +176,44 @@ export async function sendThreadMessage(
     }
   );
   return data.message;
+}
+
+export async function fetchContacts(token: string): Promise<ApiContact[]> {
+  const data = await requestJson<{ contacts: ApiContact[] }>('/api/contacts', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return data.contacts;
+}
+
+export async function addContact(
+  token: string,
+  payload: { numioNumber: string; nickname?: string }
+): Promise<ApiContact> {
+  const data = await requestJson<{ contact: ApiContact }>('/api/contacts', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload),
+  });
+  return data.contact;
+}
+
+export async function deleteContact(token: string, contactId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/contacts/${encodeURIComponent(contactId)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function startChatWithContact(
+  token: string,
+  contactId: string
+): Promise<string> {
+  const data = await requestJson<{ threadId: string }>(
+    `/api/contacts/${encodeURIComponent(contactId)}/chat`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  );
+  return data.threadId;
 }

@@ -79,6 +79,12 @@ const resetPasswordSchema = z.object({
 
 const updateAccountSchema = z
   .object({
+    displayName: z
+      .string()
+      .trim()
+      .min(2, 'الاسم يجب أن يتكون من حرفين على الأقل.')
+      .max(50, 'الاسم طويل جداً.')
+      .optional(),
     password: z
       .string()
       .min(6, 'كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.')
@@ -91,7 +97,15 @@ const updateAccountSchema = z
       .max(120)
       .optional(),
   })
-  .refine((data) => Boolean(data.password || data.email), 'يرجى إدخال قيمة واحدة على الأقل للتحديث.');
+  .refine(
+    (data) => Boolean(data.displayName || data.password || data.email),
+    'يرجى إدخال قيمة واحدة على الأقل للتحديث.'
+  );
+
+const createContactSchema = z.object({
+  numioNumber: numioNumberSchema,
+  nickname: z.string().trim().max(50, 'الاسم طويل جداً.').optional(),
+});
 
 const createMessageSchema = z.object({
   text: z.string().trim().min(1, 'لا يمكن إرسال رسالة فارغة.').max(1000, 'الرسالة طويلة جداً.'),
@@ -128,6 +142,7 @@ interface ThreadRow {
   initials: string;
   avatar: string;
   subtitle: string;
+  peer_numio_number: string | null;
   sort_order: number;
 }
 
@@ -146,16 +161,16 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
   const threadRows = (
     ownerUserId === null
       ? await sql`
-          SELECT id, name, initials, avatar, subtitle, sort_order
+          SELECT id, name, initials, avatar, subtitle, peer_numio_number, sort_order
           FROM threads
           WHERE owner_user_id IS NULL
           ORDER BY sort_order ASC, created_at ASC
         `
       : await sql`
-          SELECT id, name, initials, avatar, subtitle, sort_order
+          SELECT id, name, initials, avatar, subtitle, peer_numio_number, sort_order
           FROM threads
           WHERE owner_user_id = ${ownerUserId}
-          ORDER BY sort_order ASC, created_at ASC
+          ORDER BY sort_order ASC, created_at DESC
         `
   ) as ThreadRow[];
 
@@ -173,30 +188,53 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
 
   const messagesByThread = new Map<
     string,
-    Array<{ id: string; sender: 'me' | 'them'; text: string; time: string; read: boolean }>
+    Array<{
+      id: string;
+      sender: 'me' | 'them';
+      text: string;
+      time: string;
+      read: boolean;
+      createdAt: string;
+    }>
   >();
 
   for (const row of messageRows) {
     const tid = String(row.thread_id);
     const list = messagesByThread.get(tid) ?? [];
+    const createdAtDate =
+      row.created_at instanceof Date ? row.created_at : new Date(String(row.created_at));
     list.push({
       id: String(row.id),
       sender: row.sender === 'me' ? 'me' : 'them',
       text: String(row.body),
-      time: formatMessageTime(row.created_at),
+      time: formatMessageTime(createdAtDate),
       read: Boolean(row.is_read),
+      createdAt: Number.isNaN(createdAtDate.getTime())
+        ? new Date().toISOString()
+        : createdAtDate.toISOString(),
     });
     messagesByThread.set(tid, list);
   }
 
-  return threadRows.map((thread) => ({
-    id: String(thread.id),
-    name: String(thread.name),
-    initials: String(thread.initials),
-    avatar: String(thread.avatar),
-    subtitle: String(thread.subtitle),
-    messages: messagesByThread.get(String(thread.id)) ?? [],
-  }));
+  const mapped = threadRows.map((thread) => {
+    const messages = messagesByThread.get(String(thread.id)) ?? [];
+    return {
+      id: String(thread.id),
+      name: String(thread.name),
+      initials: String(thread.initials),
+      avatar: String(thread.avatar),
+      subtitle: String(thread.subtitle),
+      peerNumioNumber: thread.peer_numio_number ? String(thread.peer_numio_number) : null,
+      messages,
+      lastTs: messages.length > 0 ? new Date(messages[messages.length - 1].createdAt).getTime() : 0,
+    };
+  });
+
+  if (ownerUserId !== null) {
+    mapped.sort((a, b) => b.lastTs - a.lastTs);
+  }
+
+  return mapped.map(({ lastTs: _lastTs, ...rest }) => rest);
 }
 
 async function createApp() {
@@ -559,6 +597,10 @@ async function createApp() {
       const sql = getSql();
       const userId = req.user!.id;
 
+      if (parsed.data.displayName) {
+        await sql`UPDATE users SET display_name = ${parsed.data.displayName} WHERE id = ${userId}`;
+      }
+
       if (parsed.data.email) {
         const normalizedEmail = parsed.data.email.toLowerCase();
         const taken = await sql`
@@ -593,6 +635,159 @@ async function createApp() {
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحديث بيانات الحساب.');
+    }
+  });
+
+  // Contacts endpoints (authenticated, strictly scoped to owner_user_id)
+  app.get('/api/contacts', requireAuth, async (req: Request, res: Response) => {
+    try {
+      const sql = getSql();
+      const rows = await sql`
+        SELECT c.id, c.contact_numio_number, c.nickname, c.contact_user_id, c.created_at,
+               u.id AS live_user_id
+        FROM contacts c
+        LEFT JOIN users u ON u.numio_number = c.contact_numio_number
+        WHERE c.owner_user_id = ${req.user!.id}
+        ORDER BY c.created_at DESC
+      `;
+
+      res.json({
+        contacts: rows.map((row) => ({
+          id: String(row.id),
+          numioNumber: String(row.contact_numio_number),
+          nickname: String(row.nickname),
+          registered: Boolean(row.live_user_id || row.contact_user_id),
+          createdAt: String(row.created_at),
+        })),
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تحميل جهات الاتصال.');
+    }
+  });
+
+  app.post('/api/contacts', requireAuth, async (req: Request, res: Response) => {
+    const parsed = createContactSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'بيانات غير صالحة.' });
+      return;
+    }
+
+    const { numioNumber, nickname } = parsed.data;
+    if (numioNumber === req.user!.numioNumber) {
+      res.status(400).json({ error: 'لا يمكنك إضافة رقمك الشخصي إلى جهات الاتصال.' });
+      return;
+    }
+
+    try {
+      const sql = getSql();
+      const peerRows = await sql`
+        SELECT id, display_name FROM users WHERE numio_number = ${numioNumber} LIMIT 1
+      `;
+      const peerId = peerRows[0]?.id ? String(peerRows[0].id) : null;
+      const finalName =
+        nickname && nickname.length > 0
+          ? nickname
+          : peerRows[0]?.display_name
+            ? String(peerRows[0].display_name)
+            : `Numio ${numioNumber.slice(-4)}`;
+
+      const existing = await sql`
+        SELECT id FROM contacts
+        WHERE owner_user_id = ${req.user!.id} AND contact_numio_number = ${numioNumber}
+        LIMIT 1
+      `;
+      if (existing.length > 0) {
+        res.status(409).json({ error: 'هذا الرقم مضاف بالفعل إلى جهات اتصالك.' });
+        return;
+      }
+
+      const id = crypto.randomUUID();
+      const inserted = await sql`
+        INSERT INTO contacts (id, owner_user_id, contact_user_id, contact_numio_number, nickname)
+        VALUES (${id}, ${req.user!.id}, ${peerId}, ${numioNumber}, ${finalName})
+        RETURNING id, contact_numio_number, nickname, created_at
+      `;
+      const row = inserted[0];
+
+      res.status(201).json({
+        contact: {
+          id: String(row.id),
+          numioNumber: String(row.contact_numio_number),
+          nickname: String(row.nickname),
+          registered: Boolean(peerId),
+          createdAt: String(row.created_at),
+        },
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر إضافة جهة الاتصال.');
+    }
+  });
+
+  app.delete('/api/contacts/:id', requireAuth, async (req: Request, res: Response) => {
+    const contactId = String(req.params.id ?? '').trim();
+    if (!contactId || contactId.length > 80) {
+      res.status(400).json({ error: 'معرّف غير صالح.' });
+      return;
+    }
+
+    try {
+      const sql = getSql();
+      const deleted = await sql`
+        DELETE FROM contacts
+        WHERE id = ${contactId} AND owner_user_id = ${req.user!.id}
+        RETURNING id
+      `;
+      if (deleted.length === 0) {
+        res.status(404).json({ error: 'جهة الاتصال غير موجودة.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر حذف جهة الاتصال.');
+    }
+  });
+
+  app.post('/api/contacts/:id/chat', requireAuth, async (req: Request, res: Response) => {
+    const contactId = String(req.params.id ?? '').trim();
+    if (!contactId || contactId.length > 80) {
+      res.status(400).json({ error: 'معرّف غير صالح.' });
+      return;
+    }
+
+    try {
+      const sql = getSql();
+      const contactRows = await sql`
+        SELECT c.id, c.contact_numio_number, c.nickname, u.id AS peer_id
+        FROM contacts c
+        LEFT JOIN users u ON u.numio_number = c.contact_numio_number
+        WHERE c.id = ${contactId} AND c.owner_user_id = ${req.user!.id}
+        LIMIT 1
+      `;
+
+      if (contactRows.length === 0) {
+        res.status(404).json({ error: 'جهة الاتصال غير موجودة.' });
+        return;
+      }
+
+      const contact = contactRows[0];
+      const peerNumber = String(contact.contact_numio_number);
+      const nickname = String(contact.nickname);
+      const peerId = contact.peer_id ? String(contact.peer_id) : null;
+      const threadId = `${req.user!.id}-num-${peerNumber}`;
+      const initials = nickname.trim().slice(0, 1) || 'N';
+
+      await sql`
+        INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
+        VALUES (${threadId}, ${req.user!.id}, ${peerId}, ${peerNumber}, ${nickname}, ${initials}, '', ${peerNumber}, 0)
+        ON CONFLICT (id) DO UPDATE
+        SET name = EXCLUDED.name,
+            initials = EXCLUDED.initials,
+            peer_user_id = COALESCE(EXCLUDED.peer_user_id, threads.peer_user_id)
+      `;
+
+      res.json({ threadId });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر فتح المحادثة.');
     }
   });
 
@@ -640,7 +835,7 @@ async function createApp() {
       try {
         const sql = getSql();
         const ownership = await sql`
-          SELECT id FROM threads
+          SELECT id, peer_user_id, peer_numio_number FROM threads
           WHERE id = ${threadId} AND owner_user_id = ${req.user!.id}
           LIMIT 1
         `;
@@ -657,6 +852,23 @@ async function createApp() {
           RETURNING id, sender, body, is_read, created_at
         `;
 
+        // Mirror message to registered peer's inbox thread when chatting via real Numio number
+        const peerUserId = ownership[0].peer_user_id ? String(ownership[0].peer_user_id) : null;
+        if (peerUserId && peerUserId !== req.user!.id) {
+          const senderNumber = req.user!.numioNumber;
+          const peerThreadId = `${peerUserId}-num-${senderNumber}`;
+          const senderInitial = req.user!.displayName.trim().slice(0, 1) || 'N';
+          await sql`
+            INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
+            VALUES (${peerThreadId}, ${peerUserId}, ${req.user!.id}, ${senderNumber}, ${req.user!.displayName}, ${senderInitial}, '', ${senderNumber}, 0)
+            ON CONFLICT (id) DO NOTHING
+          `;
+          await sql`
+            INSERT INTO messages (id, thread_id, user_id, sender, body, is_read)
+            VALUES (${crypto.randomUUID()}, ${peerThreadId}, ${peerUserId}, 'them', ${parsed.data.text}, FALSE)
+          `;
+        }
+
         const row = inserted[0];
         res.status(201).json({
           message: {
@@ -665,6 +877,10 @@ async function createApp() {
             text: String(row.body),
             time: formatMessageTime(row.created_at),
             read: Boolean(row.is_read),
+            createdAt:
+              row.created_at instanceof Date
+                ? row.created_at.toISOString()
+                : String(row.created_at),
           },
         });
       } catch (err) {

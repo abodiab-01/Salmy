@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpLeft, Check, CheckCircle2, Copy, Settings, Smartphone } from 'lucide-react';
-import { AccountModal } from './components/AccountModal';
+import { ArrowUpLeft, Smartphone } from 'lucide-react';
 import { AuthModal, AuthMode, AuthSessionResult } from './components/AuthModal';
 import { ChatPreview } from './components/ChatPreview';
 import { ForgotPasswordView } from './components/ForgotPasswordView';
 import { InfoModal } from './components/InfoModal';
+import { NumioAppShell } from './components/NumioAppShell';
 import { NumioLogo } from './components/NumioLogo';
 import { CORE_FEATURES, InfoModalType, LIFESTYLE_IMAGE } from './data/numioData';
 import { ApiUser, logoutWithApi } from './lib/api';
@@ -12,11 +12,10 @@ import { ApiUser, logoutWithApi } from './lib/api';
 export default function App() {
   const [authOpen, setAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<AuthMode>('signup');
-  const [accountOpen, setAccountOpen] = useState(false);
   const [infoModal, setInfoModal] = useState<InfoModalType | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [activeUser, setActiveUser] = useState<ApiUser | null>(null);
-  const [copiedBannerNumber, setCopiedBannerNumber] = useState(false);
+  const [justSignedUp, setJustSignedUp] = useState(false);
   const [lifestyleFailed, setLifestyleFailed] = useState(false);
   const [isForgotRoute, setIsForgotRoute] = useState(
     () => typeof window !== 'undefined' && window.location.hash === '#forgot'
@@ -57,13 +56,19 @@ export default function App() {
   const handleAuthSuccess = (session: AuthSessionResult) => {
     setAuthToken(session.token);
     setActiveUser(session.user);
+    setJustSignedUp(session.mode === 'signup');
+    setAuthOpen(false);
+    if (window.location.hash === '#forgot') {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      setIsForgotRoute(false);
+    }
   };
 
   const handleLogout = async () => {
     const token = authToken;
     setAuthToken(null);
     setActiveUser(null);
-    setAccountOpen(false);
+    setJustSignedUp(false);
     if (token) {
       await logoutWithApi(token).catch(() => {
         // Session cleared locally even if network disconnects.
@@ -71,16 +76,19 @@ export default function App() {
     }
   };
 
-  const handleCopyBannerNumber = async () => {
-    if (!activeUser) return;
-    try {
-      await navigator.clipboard.writeText(activeUser.numioNumber);
-      setCopiedBannerNumber(true);
-      window.setTimeout(() => setCopiedBannerNumber(false), 1800);
-    } catch {
-      // Clipboard API may be unavailable in restricted contexts.
-    }
-  };
+  // Immediately show the main Chats app screen after Login or Signup
+  if (authToken && activeUser) {
+    return (
+      <NumioAppShell
+        token={authToken}
+        user={activeUser}
+        justSignedUp={justSignedUp}
+        onDismissWelcome={() => setJustSignedUp(false)}
+        onUserUpdated={(updated) => setActiveUser(updated)}
+        onLogout={() => void handleLogout()}
+      />
+    );
+  }
 
   // Dedicated Forgot Password page view when visiting #forgot
   if (isForgotRoute) {
@@ -169,10 +177,10 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => (activeUser ? void handleLogout() : openAuth('signup'))}
+            onClick={() => openAuth('signup')}
             className="inline-flex h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9]"
           >
-            {activeUser ? 'خروج' : 'اشتراك'}
+            اشتراك
           </button>
         </div>
       </header>
@@ -183,39 +191,6 @@ export default function App() {
           <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-10">
             {/* Primary Copy & Dual Actions (Login + Signup) */}
             <div className="lg:col-span-6">
-              {activeUser && (
-                <div className="mb-5 flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-2xl border border-[#DCE6FA] bg-[#F4F8FF] px-3.5 py-2.5 text-[13px] text-[#0D1117]">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-[#1D63ED]" aria-hidden="true" />
-                  <span>رقمك:</span>
-                  <span className="font-bold tracking-[0.03em] tabular-nums" dir="ltr">
-                    {activeUser.numioNumber}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyBannerNumber()}
-                    aria-label="نسخ رقم Numio"
-                    className="inline-flex items-center gap-1 text-[#525D6A] hover:text-[#0D1117]"
-                  >
-                    {copiedBannerNumber ? (
-                      <Check className="h-3.5 w-3.5 text-[#1D63ED]" aria-hidden="true" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                  </button>
-                  <span aria-hidden="true" className="text-[#BCC8DC]">
-                    ·
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setAccountOpen(true)}
-                    className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-[#1D63ED] hover:underline"
-                  >
-                    <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>الحساب</span>
-                  </button>
-                </div>
-              )}
-
               <h1 className="text-balance text-[clamp(2.25rem,4.4vw,3.5rem)] font-bold leading-[1.18] tracking-[-0.02em] text-[#0D1117]">
                 رسائلك، بسرعة وببساطة.
               </h1>
@@ -255,7 +230,7 @@ export default function App() {
 
             {/* Interactive Compact Chat Preview */}
             <div className="lg:col-span-6">
-              <ChatPreview authToken={authToken} />
+              <ChatPreview authToken={null} />
             </div>
           </div>
         </section>
@@ -383,13 +358,6 @@ export default function App() {
         initialMode={authMode}
         onClose={() => setAuthOpen(false)}
         onSuccess={handleAuthSuccess}
-      />
-      <AccountModal
-        isOpen={accountOpen}
-        token={authToken}
-        user={activeUser}
-        onClose={() => setAccountOpen(false)}
-        onUserUpdated={(updated) => setActiveUser(updated)}
       />
       <InfoModal type={infoModal} onClose={() => setInfoModal(null)} />
     </div>

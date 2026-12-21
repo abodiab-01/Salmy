@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Check,
-  CheckCircle2,
   Copy,
   Eye,
   EyeOff,
@@ -53,8 +52,6 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
   // Shared UI state
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [doneUser, setDoneUser] = useState<ApiUser | null>(null);
-  const [doneMode, setDoneMode] = useState<'login' | 'signup'>('signup');
   const [error, setError] = useState('');
 
   const fetchNewNumber = useCallback(async () => {
@@ -77,7 +74,6 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
   useEffect(() => {
     if (!isOpen) return;
     setMode(initialMode);
-    setDoneUser(null);
     setError('');
     setSubmitting(false);
     setShowPassword(false);
@@ -99,7 +95,6 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
 
   const switchMode = (next: AuthMode, prefillLoginNumber?: string) => {
     setMode(next);
-    setDoneUser(null);
     setError('');
     setShowPassword(false);
     if (prefillLoginNumber) {
@@ -153,11 +148,10 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
         email: showEmailField && trimmedEmail ? trimmedEmail : undefined,
       });
 
-      setDoneMode('signup');
-      setDoneUser(result.user);
       setSignupPassword('');
       setOptionalEmail('');
       onSuccess({ mode: 'signup', token: result.token, user: result.user });
+      onClose();
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : 'تعذر إنشاء الحساب حالياً. حاول مرة أخرى.'
@@ -191,10 +185,9 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
         password: loginPassword,
       });
 
-      setDoneMode('login');
-      setDoneUser(result.user);
       setLoginPassword('');
       onSuccess({ mode: 'login', token: result.token, user: result.user });
+      onClose();
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : 'تعذر تسجيل الدخول حالياً. حاول مرة أخرى.'
@@ -227,37 +220,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
           </button>
         </div>
 
-        {doneUser ? (
-          <div className="mt-6 text-center">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF4FF] text-[#1D63ED]">
-              <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
-            </div>
-            <h2 id="numio-auth-title" className="text-[20px] font-semibold text-[#0D1117]">
-              {doneMode === 'signup' ? 'تم إنشاء حسابك في Numio' : 'مرحباً بعودتك'}
-            </h2>
-            <p className="mt-1.5 text-[13px] text-[#687382]">رقمك الشخصي هو</p>
-            <p
-              className="mt-1 text-[24px] font-bold tracking-[0.06em] text-[#0D1117] tabular-nums"
-              dir="ltr"
-            >
-              {doneUser.numioNumber}
-            </p>
-            <p className="mt-2.5 text-[13px] leading-relaxed text-[#525D6A]">
-              {doneUser.hasPassword
-                ? doneUser.email
-                  ? `الحساب محمي بكلمة مرور ومربوط بالبريد ${doneUser.email}.`
-                  : 'الحساب محمي بكلمة مرور. يمكنك ربط بريد لاحقاً للاسترداد من إعدادات الحساب.'
-                : 'تم تخطي كلمة المرور — يمكنك تعيين كلمة مرور أو ربط بريد من إعدادات الحساب.'}
-            </p>
-            <button
-              type="button"
-              onClick={onClose}
-              className="mt-6 h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9]"
-            >
-              فتح المحادثات
-            </button>
-          </div>
-        ) : mode === 'forgot' ? (
+        {mode === 'forgot' ? (
           <ForgotPasswordView
             initialNumber={loginNumber}
             onBackToLogin={(prefill) => switchMode('login', prefill)}
