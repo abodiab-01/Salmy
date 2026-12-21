@@ -166,7 +166,7 @@ export function ChatPreview({ authToken }: ChatPreviewProps) {
 
   return (
     <div
-      className="mx-auto flex w-full max-w-[440px] flex-col overflow-hidden rounded-[24px] border border-[#E4E8EE] bg-white shadow-[0_20px_50px_-28px_rgba(13,17,23,0.18)] lg:mx-0 lg:ms-auto"
+      className="mx-auto flex w-full max-w-[460px] flex-col overflow-hidden rounded-[24px] border border-[#E4E8EE] bg-white shadow-[0_20px_50px_-28px_rgba(13,17,23,0.18)] lg:mx-0 lg:ms-auto lg:max-w-[560px]"
       aria-label="معاينة تفاعلية لمحادثات Numio"
     >
       {/* Thread Switcher Header */}

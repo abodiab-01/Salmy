@@ -90,12 +90,12 @@ export default function App() {
     );
   }
 
-  // Dedicated Forgot Password page view when visiting #forgot
+  // Dedicated full-screen Forgot Password page view when visiting #forgot
   if (isForgotRoute) {
     return (
-      <div className="min-h-screen bg-[#F5F7FA] text-[#0D1117] flex flex-col">
-        <header className="border-b border-[#E4E8EE] bg-white">
-          <div className="mx-auto flex h-16 max-w-[1080px] items-center justify-between gap-8 px-5 sm:px-8">
+      <div className="min-h-screen w-full bg-white text-[#0D1117] flex flex-col">
+        <header className="w-full border-b border-[#EEF1F5] bg-white">
+          <div className="flex h-16 w-full items-center justify-between gap-8 px-5 sm:px-10 lg:px-14">
             <button
               type="button"
               onClick={() => exitForgotPage(false)}
@@ -114,16 +114,35 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex flex-1 items-center justify-center px-5 py-12">
-          <div className="w-full max-w-[440px] rounded-[24px] border border-[#E4E8EE] bg-white p-6 shadow-[0_20px_50px_-28px_rgba(13,17,23,0.16)] sm:p-7">
-            <NumioLogo size="sm" />
-            <ForgotPasswordView
-              onBackToLogin={() => exitForgotPage(true)}
-              onOpenSignup={() => {
-                exitForgotPage(false);
-                openAuth('signup');
-              }}
-            />
+        <main className="grid w-full flex-1 grid-cols-1 lg:grid-cols-2">
+          <div className="flex items-center justify-center px-5 py-12 sm:px-12 lg:px-16">
+            <div className="w-full max-w-[440px]">
+              <NumioLogo size="sm" />
+              <ForgotPasswordView
+                onBackToLogin={() => exitForgotPage(true)}
+                onOpenSignup={() => {
+                  exitForgotPage(false);
+                  openAuth('signup');
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="hidden flex-col justify-center border-r border-[#EEF1F5] bg-[#F5F7FA] px-12 py-16 lg:flex xl:px-20">
+            <div className="max-w-[460px]">
+              <h2 className="text-balance text-[30px] font-bold leading-[1.3] tracking-[-0.02em] text-[#0D1117]">
+                استرداد سريع وآمن لحسابك في Numio.
+              </h2>
+              <p className="mt-4 text-[15px] leading-[1.75] text-[#525D6A]">
+                إذا ربطت بريدك الإلكتروني برقمك أثناء التسجيل أو من صفحة «حسابي»، نرسل لك كود تحقق
+                لتعيين كلمة مرور جديدة خلال ثوانٍ.
+              </p>
+              <div className="mt-8 space-y-4 border-t border-[#E4E8EE] pt-6 text-[14px] text-[#525D6A]">
+                <p>01. أدخل رقمك الشخصي المكون من 11 رقماً.</p>
+                <p>02. نتحقق مما إذا كان الرقم مربوطاً ببريد إلكتروني.</p>
+                <p>03. أدخل كود التحقق وعيّن كلمة المرور الجديدة.</p>
+              </div>
+            </div>
           </div>
         </main>
       </div>
@@ -131,10 +150,10 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-white text-[#0D1117] flex flex-col">
-      {/* Top Bar — 3-Zone Contract: Brand Wordmark · Concise Links · 1 Primary Action */}
-      <header className="sticky top-0 z-30 border-b border-[#EEF1F5] bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-[1080px] items-center justify-between gap-8 px-5 sm:px-8">
+    <div className="min-h-screen w-full bg-white text-[#0D1117] flex flex-col">
+      {/* Full-Width Top Bar — 3-Zone Contract */}
+      <header className="sticky top-0 z-30 w-full border-b border-[#EEF1F5] bg-white/95 backdrop-blur-sm">
+        <div className="flex h-16 w-full items-center justify-between gap-8 px-5 sm:px-10 lg:px-14">
           <a
             href="#top"
             className="whitespace-nowrap shrink-0 focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4"
@@ -185,41 +204,41 @@ export default function App() {
         </div>
       </header>
 
-      <main id="top" className="flex-1">
-        {/* Compact Messaging-Style Hero Split */}
-        <section className="mx-auto max-w-[1080px] px-5 pt-12 pb-16 sm:px-8 lg:pt-16 lg:pb-20">
-          <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-10">
+      <main id="top" className="w-full flex-1">
+        {/* Full-Screen Fluid Hero Split */}
+        <section className="flex min-h-[calc(100dvh-64px)] w-full items-center px-5 py-12 sm:px-10 lg:px-14">
+          <div className="grid w-full grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-14">
             {/* Primary Copy & Dual Actions (Login + Signup) */}
             <div className="lg:col-span-6">
-              <h1 className="text-balance text-[clamp(2.25rem,4.4vw,3.5rem)] font-bold leading-[1.18] tracking-[-0.02em] text-[#0D1117]">
+              <h1 className="text-balance text-[clamp(2.35rem,4.6vw,4rem)] font-bold leading-[1.16] tracking-[-0.02em] text-[#0D1117]">
                 رسائلك، بسرعة وببساطة.
               </h1>
 
-              <p className="mt-4 max-w-[46ch] text-[16px] leading-[1.7] text-[#525D6A]">
+              <p className="mt-5 max-w-[52ch] text-[16px] leading-[1.75] text-[#525D6A] sm:text-[17px]">
                 احصل على رقم خاص بك في Numio خلال ثوانٍ وتواصل مع أصدقائك وفريقك في مساحة واحدة
                 هادئة وسريعة دون مشاركة رقم هاتفك.
               </p>
 
               {/* Two Requested Compact Buttons: Signup & Login */}
-              <div className="mt-7 flex flex-wrap items-center gap-3">
+              <div className="mt-8 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   onClick={() => openAuth('signup')}
-                  className="inline-flex h-11 min-w-[132px] shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-[#1D63ED] px-6 text-[15px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9]"
+                  className="inline-flex h-12 min-w-[144px] shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-[#1D63ED] px-7 text-[15px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9]"
                 >
                   اشتراك
                 </button>
                 <button
                   type="button"
                   onClick={() => openAuth('login')}
-                  className="inline-flex h-11 min-w-[132px] shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-[#D4DBE5] bg-white px-6 text-[15px] font-medium text-[#0D1117] transition-colors duration-150 hover:border-[#B9C3D1] hover:bg-[#F5F7FA]"
+                  className="inline-flex h-12 min-w-[144px] shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-[#D4DBE5] bg-white px-7 text-[15px] font-medium text-[#0D1117] transition-colors duration-150 hover:border-[#B9C3D1] hover:bg-[#F5F7FA]"
                 >
                   دخول
                 </button>
               </div>
 
               {/* Clean unboxed metadata (zero pills) */}
-              <div className="mt-6 flex flex-wrap items-center gap-2 text-[13px] text-[#687382]">
+              <div className="mt-7 flex flex-wrap items-center gap-2 text-[13px] text-[#687382]">
                 <span>رقم فريد لكل مستخدم</span>
                 <span aria-hidden="true">·</span>
                 <span>iOS · Android · الويب</span>
@@ -228,31 +247,31 @@ export default function App() {
               </div>
             </div>
 
-            {/* Interactive Compact Chat Preview */}
+            {/* Interactive Chat Preview */}
             <div className="lg:col-span-6">
               <ChatPreview authToken={null} />
             </div>
           </div>
         </section>
 
-        {/* Compact 3-Column Feature Strip */}
+        {/* Full-Width 3-Column Feature Strip */}
         <section
           id="features"
-          className="border-t border-[#EEF1F5] bg-white"
+          className="w-full border-t border-[#EEF1F5] bg-white"
           aria-labelledby="features-heading"
         >
-          <div className="mx-auto max-w-[1080px] px-5 py-14 sm:px-8">
+          <div className="w-full px-5 py-16 sm:px-10 lg:px-14">
             <h2 id="features-heading" className="sr-only">
               مزايا Numio
             </h2>
-            <div className="grid grid-cols-1 gap-8 md:grid-cols-3 md:gap-10">
+            <div className="grid w-full grid-cols-1 gap-8 md:grid-cols-3 md:gap-12">
               {CORE_FEATURES.map((feature) => (
                 <div key={feature.index} className="space-y-2">
                   <p className="font-brand text-[13px] font-semibold text-[#1D63ED] tabular-nums">
                     {feature.index}
                   </p>
-                  <h3 className="text-[18px] font-semibold text-[#0D1117]">{feature.title}</h3>
-                  <p className="max-w-[34ch] text-[14px] leading-[1.7] text-[#525D6A]">
+                  <h3 className="text-[19px] font-semibold text-[#0D1117]">{feature.title}</h3>
+                  <p className="max-w-[40ch] text-[15px] leading-[1.7] text-[#525D6A]">
                     {feature.description}
                   </p>
                 </div>
@@ -261,11 +280,11 @@ export default function App() {
           </div>
         </section>
 
-        {/* Calm Privacy & Download Band */}
-        <section id="privacy" className="border-t border-[#EEF1F5] bg-[#F5F7FA]">
-          <div className="mx-auto max-w-[1080px] px-5 py-14 sm:px-8 lg:py-16">
-            <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12 lg:gap-12">
-              <div className="overflow-hidden rounded-[20px] bg-[#E8EDF3] lg:col-span-6">
+        {/* Full-Width Calm Privacy & Download Band */}
+        <section id="privacy" className="w-full border-t border-[#EEF1F5] bg-[#F5F7FA]">
+          <div className="w-full px-5 py-16 sm:px-10 lg:px-14 lg:py-20">
+            <div className="grid w-full grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-14">
+              <div className="overflow-hidden rounded-[22px] bg-[#E8EDF3] lg:col-span-7">
                 {lifestyleFailed ? (
                   <div className="flex aspect-[16/9] h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-[#EEF4FF] to-[#E6ECF5] p-6 text-center">
                     <Smartphone className="h-8 w-8 text-[#1D63ED]" aria-hidden="true" />
@@ -284,16 +303,16 @@ export default function App() {
                 )}
               </div>
 
-              <div className="flex flex-col justify-center lg:col-span-6">
-                <h2 className="text-balance text-[24px] font-bold leading-[1.3] tracking-[-0.015em] text-[#0D1117] sm:text-[28px]">
+              <div className="flex flex-col justify-center lg:col-span-5">
+                <h2 className="text-balance text-[26px] font-bold leading-[1.3] tracking-[-0.015em] text-[#0D1117] sm:text-[32px]">
                   محادثاتك لك وحدك، أينما كنت.
                 </h2>
-                <p className="mt-3 max-w-[44ch] text-[15px] leading-[1.7] text-[#525D6A]">
+                <p className="mt-4 max-w-[46ch] text-[15px] leading-[1.75] text-[#525D6A]">
                   لا إعلانات ولا تتبع. يمكنك التبديل بين هاتفك وحاسوبك بسلاسة تامة مع بقاء جميع
                   رسائلك محفوظة ومحمية.
                 </p>
 
-                <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-[#E4E8EE] pt-5">
+                <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-[#E4E8EE] pt-5">
                   {(['iOS', 'Android', 'سطح المكتب', 'الويب'] as const).map((platform) => (
                     <button
                       key={platform}
@@ -312,9 +331,9 @@ export default function App() {
         </section>
       </main>
 
-      {/* Quiet Minimal Footer */}
-      <footer className="border-t border-[#EEF1F5] bg-white">
-        <div className="mx-auto flex max-w-[1080px] flex-col items-start justify-between gap-4 px-5 py-7 sm:flex-row sm:items-center sm:px-8">
+      {/* Full-Width Quiet Minimal Footer */}
+      <footer className="w-full border-t border-[#EEF1F5] bg-white">
+        <div className="flex w-full flex-col items-start justify-between gap-4 px-5 py-7 sm:flex-row sm:items-center sm:px-10 lg:px-14">
           <div className="flex items-center gap-4">
             <NumioLogo size="sm" />
             <span className="text-[13px] text-[#687382] tabular-nums">© 2026 Numio</span>
