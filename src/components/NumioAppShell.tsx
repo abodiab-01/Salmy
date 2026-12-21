@@ -109,7 +109,77 @@ const RTC_CONFIG: RTCConfiguration = {
     { urls: 'stun:stun3.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
   ],
-  iceCandidatePoolSize: 6,
+  iceCandidatePoolSize: 10,
+  bundlePolicy: 'max-bundle',
+  rtcpMuxPolicy: 'require',
+};
+
+type CallQualityTier = 'excellent' | 'good' | 'fair' | 'poor';
+
+function applyTrackHints(stream: MediaStream): void {
+  for (const track of stream.getAudioTracks()) {
+    try {
+      if ('contentHint' in track) track.contentHint = 'speech';
+    } catch {
+      // ignore unsupported contentHint
+    }
+  }
+  for (const track of stream.getVideoTracks()) {
+    try {
+      if ('contentHint' in track) track.contentHint = 'motion';
+    } catch {
+      // ignore unsupported contentHint
+    }
+  }
+}
+
+/** Enable Opus FEC + DTX and wideband mono voice for crisp audio & lower loss/bandwidth. */
+function tuneOpusSdp(sdp?: string): string | undefined {
+  if (!sdp) return sdp;
+  const lines = sdp.split('\r\n');
+  let opusPayload: string | null = null;
+  for (const line of lines) {
+    const match = /^a=rtpmap:(\d+)\s+opus\/48000/i.exec(line);
+    if (match) {
+      opusPayload = match[1];
+      break;
+    }
+  }
+  if (!opusPayload) return sdp;
+
+  const fmtpPrefix = `a=fmtp:${opusPayload} `;
+  let updated = false;
+  const out = lines.map((line) => {
+    if (!line.startsWith(fmtpPrefix)) return line;
+    updated = true;
+    const params = line
+      .slice(fmtpPrefix.length)
+      .split(';')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const map = new Map<string, string>();
+    for (const p of params) {
+      const idx = p.indexOf('=');
+      if (idx > 0) map.set(p.slice(0, idx).toLowerCase(), p.slice(idx + 1));
+    }
+    map.set('useinbandfec', '1');
+    map.set('usedtx', '1');
+    map.set('stereo', '0');
+    map.set('maxaveragebitrate', '40000');
+    const serialized = Array.from(map.entries())
+      .map(([k, v]) => `${k}=${v}`)
+      .join(';');
+    return `${fmtpPrefix}${serialized}`;
+  });
+  return updated ? out.join('\r\n') : sdp;
+}
+
+const SMART_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+  channelCount: { ideal: 1 },
+  sampleRate: { ideal: 48000 },
 };
 
 async function acquireCallMedia(
@@ -120,26 +190,40 @@ async function acquireCallMedia(
     throw new Error('media_unsupported');
   }
   if (callType === 'audio') {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: SMART_AUDIO_CONSTRAINTS,
+      video: false,
+    });
+    applyTrackHints(stream);
     return { stream, videoAvailable: false };
   }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: true,
+      audio: SMART_AUDIO_CONSTRAINTS,
       video: {
         facingMode: { ideal: facingMode },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        width: { ideal: 1280, max: 1280 },
+        height: { ideal: 720, max: 720 },
+        frameRate: { ideal: 30, max: 30 },
       },
     });
+    applyTrackHints(stream);
     return { stream, videoAvailable: stream.getVideoTracks().length > 0 };
   } catch {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: SMART_AUDIO_CONSTRAINTS,
+        video: true,
+      });
+      applyTrackHints(stream);
       return { stream, videoAvailable: stream.getVideoTracks().length > 0 };
     } catch {
       // Fall back to audio-only when no camera is present or camera permission was denied
-      const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      const audioOnly = await navigator.mediaDevices.getUserMedia({
+        audio: SMART_AUDIO_CONSTRAINTS,
+        video: false,
+      });
+      applyTrackHints(audioOnly);
       return { stream: audioOnly, videoAvailable: false };
     }
   }
@@ -317,6 +401,9 @@ export function NumioAppShell({
   const disconnectGraceTimerRef = useRef<number | null>(null);
   const callConnectedRef = useRef(false);
   const iceRestartAttemptedRef = useRef(false);
+  const qualityTimerRef = useRef<number | null>(null);
+  const lastQualityTierRef = useRef<CallQualityTier | null>(null);
+  const prevStatsRef = useRef<{ packetsLost: number; packetsReceived: number } | null>(null);
   const rtcConfigRef = useRef<RTCConfiguration>(RTC_CONFIG);
 
   // Load server-provided STUN/TURN configuration (falls back to default STUN list)
@@ -327,7 +414,9 @@ export function NumioAppShell({
         if (!active || servers.length === 0) return;
         rtcConfigRef.current = {
           iceServers: servers,
-          iceCandidatePoolSize: 6,
+          iceCandidatePoolSize: 10,
+          bundlePolicy: 'max-bundle',
+          rtcpMuxPolicy: 'require',
         };
       })
       .catch(() => {
@@ -382,6 +471,12 @@ export function NumioAppShell({
     pendingCandidatesRef.current = [];
     callConnectedRef.current = false;
     iceRestartAttemptedRef.current = false;
+    lastQualityTierRef.current = null;
+    prevStatsRef.current = null;
+    if (qualityTimerRef.current !== null) {
+      window.clearInterval(qualityTimerRef.current);
+      qualityTimerRef.current = null;
+    }
     if (disconnectGraceTimerRef.current !== null) {
       window.clearTimeout(disconnectGraceTimerRef.current);
       disconnectGraceTimerRef.current = null;
@@ -698,6 +793,98 @@ export function NumioAppShell({
       });
     };
 
+    const applyAdaptiveBitrate = async (tier: CallQualityTier) => {
+      try {
+        for (const sender of pc.getSenders()) {
+          if (!sender.track) continue;
+          const params = sender.getParameters();
+          if (!params.encodings || params.encodings.length === 0) {
+            params.encodings = [{}];
+          }
+          if (sender.track.kind === 'video') {
+            params.degradationPreference = 'maintain-framerate';
+            if (tier === 'excellent' || tier === 'good') {
+              params.encodings[0].maxBitrate = 1_500_000;
+              params.encodings[0].maxFramerate = 30;
+              params.encodings[0].scaleResolutionDownBy = 1;
+            } else if (tier === 'fair') {
+              params.encodings[0].maxBitrate = 650_000;
+              params.encodings[0].maxFramerate = 24;
+              params.encodings[0].scaleResolutionDownBy = 1.5;
+            } else {
+              params.encodings[0].maxBitrate = 250_000;
+              params.encodings[0].maxFramerate = 15;
+              params.encodings[0].scaleResolutionDownBy = 2;
+            }
+          } else if (sender.track.kind === 'audio') {
+            params.encodings[0].maxBitrate = tier === 'poor' ? 24_000 : 48_000;
+          }
+          await sender.setParameters(params).catch(() => {});
+        }
+      } catch {
+        // Some browsers ignore dynamic parameter updates safely
+      }
+    };
+
+    const startQualityMonitor = () => {
+      if (qualityTimerRef.current !== null) {
+        window.clearInterval(qualityTimerRef.current);
+      }
+      void applyAdaptiveBitrate('good');
+      qualityTimerRef.current = window.setInterval(() => {
+        if (peerConnectionRef.current !== pc || pc.connectionState !== 'connected') return;
+        void pc
+          .getStats()
+          .then((stats) => {
+            let rttMs: number | null = null;
+            let packetsLost = 0;
+            let packetsReceived = 0;
+
+            stats.forEach((report) => {
+              if (
+                report.type === 'candidate-pair' &&
+                report.state === 'succeeded' &&
+                typeof report.currentRoundTripTime === 'number'
+              ) {
+                rttMs = report.currentRoundTripTime * 1000;
+              }
+              if (report.type === 'inbound-rtp' && (report.kind === 'audio' || report.kind === 'video')) {
+                packetsLost += typeof report.packetsLost === 'number' ? report.packetsLost : 0;
+                packetsReceived +=
+                  typeof report.packetsReceived === 'number' ? report.packetsReceived : 0;
+              }
+            });
+
+            let lossRate = 0;
+            const prev = prevStatsRef.current;
+            if (prev) {
+              const dLost = Math.max(0, packetsLost - prev.packetsLost);
+              const dRecv = Math.max(0, packetsReceived - prev.packetsReceived);
+              if (dLost + dRecv > 0) lossRate = dLost / (dLost + dRecv);
+            }
+            prevStatsRef.current = { packetsLost, packetsReceived };
+
+            let tier: CallQualityTier = 'good';
+            if ((rttMs !== null && rttMs > 350) || lossRate > 0.06) {
+              tier = 'poor';
+            } else if ((rttMs !== null && rttMs > 180) || lossRate > 0.025) {
+              tier = 'fair';
+            } else if (rttMs !== null && rttMs < 85 && lossRate < 0.008) {
+              tier = 'excellent';
+            }
+
+            if (lastQualityTierRef.current !== tier) {
+              lastQualityTierRef.current = tier;
+              void applyAdaptiveBitrate(tier);
+              setCallSession((curr) =>
+                curr && curr.callId === callId ? { ...curr, networkQuality: tier } : curr
+              );
+            }
+          })
+          .catch(() => {});
+      }, 3000);
+    };
+
     const markCallConnected = () => {
       if (disconnectGraceTimerRef.current !== null) {
         window.clearTimeout(disconnectGraceTimerRef.current);
@@ -708,6 +895,7 @@ export function NumioAppShell({
         stopCallTones();
         playCallConnected();
         startCallDurationTimer();
+        startQualityMonitor();
       }
       syncRemoteState(true);
     };
@@ -804,7 +992,7 @@ export function NumioAppShell({
                 if (!restarted) handleFatalDisconnect();
               });
             }
-          }, 10_000);
+          }, 6000);
         }
       }
     };
@@ -1000,11 +1188,15 @@ export function NumioAppShell({
             offerToReceiveVideo: current.callType === 'video',
           });
           if (callSessionRef.current?.callId !== event.callId) return;
-          await pc.setLocalDescription(offer);
+          const tunedOffer: RTCSessionDescriptionInit = {
+            type: offer.type,
+            sdp: tuneOpusSdp(offer.sdp),
+          };
+          await pc.setLocalDescription(tunedOffer);
           sendRealtimeEventRef.current({
             type: 'call:offer',
             callId: event.callId,
-            sdp: pc.localDescription ?? offer,
+            sdp: pc.localDescription ?? tunedOffer,
           });
           sendRealtimeEventRef.current({
             type: 'call:media_state',
@@ -1048,11 +1240,15 @@ export function NumioAppShell({
           await flushPendingCandidates(pc);
           const answer = await pc.createAnswer();
           if (callSessionRef.current?.callId !== event.callId) return;
-          await pc.setLocalDescription(answer);
+          const tunedAnswer: RTCSessionDescriptionInit = {
+            type: answer.type,
+            sdp: tuneOpusSdp(answer.sdp),
+          };
+          await pc.setLocalDescription(tunedAnswer);
           sendRealtimeEventRef.current({
             type: 'call:answer',
             callId: event.callId,
-            sdp: pc.localDescription ?? answer,
+            sdp: pc.localDescription ?? tunedAnswer,
           });
           sendRealtimeEventRef.current({
             type: 'call:media_state',

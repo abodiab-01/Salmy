@@ -43,6 +43,7 @@ export interface ActiveCallSession {
   muted: boolean;
   cameraOff: boolean;
   speakerOn?: boolean;
+  networkQuality?: 'excellent' | 'good' | 'fair' | 'poor';
   peerMuted?: boolean;
   peerCameraOff?: boolean;
   minimized: boolean;
@@ -70,6 +71,47 @@ function formatCallDuration(totalSec: number): string {
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function SignalQualityBars({
+  quality,
+}: {
+  quality: 'excellent' | 'good' | 'fair' | 'poor';
+}) {
+  const activeBars =
+    quality === 'excellent' ? 4 : quality === 'good' ? 3 : quality === 'fair' ? 2 : 1;
+  const colorClass =
+    quality === 'excellent' || quality === 'good'
+      ? 'bg-[#34D399]'
+      : quality === 'fair'
+        ? 'bg-[#FBBF24]'
+        : 'bg-[#F87171]';
+  const label =
+    quality === 'excellent'
+      ? 'جودة الاتصال ممتازة'
+      : quality === 'good'
+        ? 'جودة الاتصال جيدة'
+        : quality === 'fair'
+          ? 'جودة الاتصال متوسطة — تم التكييف تلقائياً'
+          : 'الشبكة ضعيفة — وضع توفير البيانات نشط';
+
+  return (
+    <span
+      className="inline-flex items-end gap-[2px] px-1"
+      title={label}
+      aria-label={label}
+    >
+      {[1, 2, 3, 4].map((bar) => (
+        <span
+          key={bar}
+          className={`w-[3px] rounded-full transition-colors duration-300 ${
+            bar === 1 ? 'h-[5px]' : bar === 2 ? 'h-[8px]' : bar === 3 ? 'h-[11px]' : 'h-[14px]'
+          } ${bar <= activeBars ? colorClass : 'bg-white/25'}`}
+          aria-hidden="true"
+        />
+      ))}
+    </span>
+  );
 }
 
 function CallAvatar({
@@ -510,6 +552,12 @@ export function CallOverlay({
               <span className="font-semibold text-white">{session.peerName}</span>
               <span className="text-white/40">·</span>
               <span className="font-medium text-[#34D399] tabular-nums">{statusLabel}</span>
+            </div>
+          )}
+
+          {session.phase === 'active' && session.networkQuality && (
+            <div className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/30 px-2.5 py-1 backdrop-blur-md">
+              <SignalQualityBars quality={session.networkQuality} />
             </div>
           )}
 
