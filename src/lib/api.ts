@@ -646,6 +646,13 @@ export async function unblockUser(token: string, numioNumber: string): Promise<v
   });
 }
 
+export async function fetchIceServers(token: string): Promise<RTCIceServer[]> {
+  const data = await requestJson<{ iceServers: RTCIceServer[] }>('/api/calls/ice-servers', {
+    headers: buildAuthHeaders(token),
+  });
+  return Array.isArray(data.iceServers) ? data.iceServers : [];
+}
+
 // Comprehensive Admin APIs
 export async function fetchAdminUsers(
   token: string,

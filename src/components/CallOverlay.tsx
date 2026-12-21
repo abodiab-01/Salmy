@@ -13,6 +13,8 @@ import {
   SwitchCamera,
   Video,
   VideoOff,
+  Volume1,
+  Volume2,
   X,
 } from 'lucide-react';
 import type { CallType } from '../lib/useRealtime';
@@ -40,6 +42,7 @@ export interface ActiveCallSession {
   durationSec: number;
   muted: boolean;
   cameraOff: boolean;
+  speakerOn?: boolean;
   peerMuted?: boolean;
   peerCameraOff?: boolean;
   minimized: boolean;
@@ -57,6 +60,7 @@ interface CallOverlayProps {
   onEnd: () => void;
   onToggleMute: () => void;
   onToggleCamera: () => void;
+  onToggleSpeaker?: () => void;
   onSwitchCamera?: () => void;
   onToggleMinimize: () => void;
   onDismissNotice: () => void;
@@ -121,6 +125,7 @@ export function CallOverlay({
   onEnd,
   onToggleMute,
   onToggleCamera,
+  onToggleSpeaker,
   onSwitchCamera,
   onToggleMinimize,
   onDismissNotice,
@@ -130,6 +135,7 @@ export function CallOverlay({
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
 
   const isVideo = session?.callType === 'video';
   const hasRemoteVideo = Boolean(
@@ -165,9 +171,60 @@ export function CallOverlay({
     }
     if (stream && stream.getAudioTracks().length > 0) {
       audioEl.muted = false;
-      void audioEl.play().catch(() => {});
+      audioEl.volume = session?.speakerOn === false ? 0.85 : 1.0;
+      void audioEl
+        .play()
+        .then(() => setAutoplayBlocked(false))
+        .catch(() => setAutoplayBlocked(true));
     }
-  }, [session?.remoteStream, session?.remoteStreamVersion, session?.minimized, session?.phase]);
+  }, [
+    session?.remoteStream,
+    session?.remoteStreamVersion,
+    session?.minimized,
+    session?.phase,
+    session?.speakerOn,
+  ]);
+
+  // Route remote audio output between speakerphone and earpiece/default when supported
+  useEffect(() => {
+    const audioEl = remoteAudioRef.current as (HTMLAudioElement & {
+      setSinkId?: (id: string) => Promise<void>;
+    }) | null;
+    if (!audioEl || !session || typeof audioEl.setSinkId !== 'function') return;
+    const wantSpeaker = Boolean(session.speakerOn ?? session.callType === 'video');
+    let cancelled = false;
+    void (async () => {
+      try {
+        if (!wantSpeaker) {
+          await audioEl.setSinkId?.('');
+          return;
+        }
+        const devices = await navigator.mediaDevices?.enumerateDevices?.();
+        if (cancelled || !devices) return;
+        const outputs = devices.filter((d) => d.kind === 'audiooutput');
+        const speakerDev = outputs.find((d) =>
+          /speaker|loudspeaker|مكبر|سماعة خارجية/i.test(d.label)
+        );
+        const targetId = speakerDev?.deviceId ?? 'default';
+        await audioEl.setSinkId?.(targetId);
+      } catch {
+        // Browsers may restrict output switching without user gesture or HTTPS
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.speakerOn, session?.callType, session?.callId]);
+
+  const handleResumeAudio = () => {
+    const audioEl = remoteAudioRef.current;
+    if (!audioEl) return;
+    audioEl.muted = false;
+    void audioEl
+      .play()
+      .then(() => setAutoplayBlocked(false))
+      .catch(() => {});
+  };
 
   // Attach & play remote video stream whenever video element mounts or tracks update
   useEffect(() => {
@@ -545,6 +602,17 @@ export function CallOverlay({
             {session.peerCameraOff && isVideo && session.phase === 'active' && (
               <p className="mt-2 text-[12.5px] text-white/60">أوقف الطرف الآخر الكاميرا مؤقتاً</p>
             )}
+
+            {autoplayBlocked && session.phase === 'active' && (
+              <button
+                type="button"
+                onClick={handleResumeAudio}
+                className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#1D63ED] px-4 py-2 text-[12.5px] font-semibold text-white shadow-lg hover:bg-[#1652C9]"
+              >
+                <Volume2 className="h-4 w-4" aria-hidden="true" />
+                <span>اضغط لتشغيل الصوت</span>
+              </button>
+            )}
           </>
         )}
 
@@ -603,6 +671,29 @@ export function CallOverlay({
                 <Mic className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
               )}
             </button>
+
+            {!isVideo && onToggleSpeaker && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleResumeAudio();
+                  onToggleSpeaker();
+                }}
+                aria-label={session.speakerOn ? 'إيقاف مكبر الصوت' : 'تشغيل مكبر الصوت'}
+                title={session.speakerOn ? 'مكبر الصوت مفعّل' : 'تشغيل مكبر الصوت'}
+                className={`inline-flex h-13 w-13 items-center justify-center rounded-full transition-all sm:h-14 sm:w-14 ${
+                  session.speakerOn
+                    ? 'bg-white text-[#0D1117] hover:bg-white/90'
+                    : 'bg-white/15 text-white hover:bg-white/25'
+                }`}
+              >
+                {session.speakerOn ? (
+                  <Volume2 className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
+                ) : (
+                  <Volume1 className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
+                )}
+              </button>
+            )}
 
             {isVideo && (
               <button

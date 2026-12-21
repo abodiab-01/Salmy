@@ -430,6 +430,66 @@ async function createApp() {
     }
   });
 
+  const parseConfiguredIceUrlList = (raw: string): string[] => {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    let candidates: string[] = [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          candidates = parsed.filter((item): item is string => typeof item === 'string');
+        }
+      } catch {
+        candidates = trimmed.replace(/^\s*\[|\]\s*$/g, '').split(/[\n,;\s]+/);
+      }
+    } else {
+      candidates = trimmed.split(/[\n,;\s]+/);
+    }
+    const seen = new Set<string>();
+    const valid: string[] = [];
+    for (const item of candidates) {
+      const cleaned = item.trim().replace(/^['"]+|['"]+$/g, '');
+      if (!cleaned || !/^(turns?|stuns?):[^\s]+$/i.test(cleaned)) continue;
+      if (seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      valid.push(cleaned);
+    }
+    return valid;
+  };
+
+  app.get('/api/calls/ice-servers', requireAuth, (_req: Request, res: Response) => {
+    const iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun2.l.google.com:19302' },
+      { urls: 'stun:stun3.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+    ];
+    const rawTurnUrl = process.env.TURN_URL?.trim() ?? '';
+    const turnUsername = process.env.TURN_USERNAME?.trim() ?? '';
+    const turnCredential = process.env.TURN_CREDENTIAL?.trim() ?? '';
+    if (rawTurnUrl) {
+      const parsedUrls = parseConfiguredIceUrlList(rawTurnUrl);
+      const stunUrls = parsedUrls.filter((u) => /^stuns?:/i.test(u));
+      const turnUrls = parsedUrls.filter((u) => /^turns?:/i.test(u));
+
+      if (stunUrls.length > 0) {
+        iceServers.push({
+          urls: stunUrls.length === 1 ? stunUrls[0] : stunUrls,
+        });
+      }
+      if (turnUrls.length > 0 && turnUsername && turnCredential) {
+        iceServers.push({
+          urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
+          username: turnUsername,
+          credential: turnCredential,
+        });
+      }
+    }
+    res.json({ iceServers });
+  });
+
   app.get('/api/preview/threads', async (_req: Request, res: Response) => {
     if (!isDatabaseConfigured()) {
       res.status(503).json({ error: MISSING_DB_MESSAGE });

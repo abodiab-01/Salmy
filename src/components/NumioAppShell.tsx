@@ -41,6 +41,7 @@ import {
   fetchAttachmentBlob,
   fetchBlockedUsers,
   fetchContacts,
+  fetchIceServers,
   fetchUserThreads,
   markAllThreadsRead,
   markThreadRead,
@@ -106,8 +107,9 @@ const RTC_CONFIG: RTCConfiguration = {
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun3.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
   ],
-  iceCandidatePoolSize: 4,
+  iceCandidatePoolSize: 6,
 };
 
 async function acquireCallMedia(
@@ -313,6 +315,28 @@ export function NumioAppShell({
   const callTimerRef = useRef<number | null>(null);
   const callDismissTimerRef = useRef<number | null>(null);
   const disconnectGraceTimerRef = useRef<number | null>(null);
+  const callConnectedRef = useRef(false);
+  const iceRestartAttemptedRef = useRef(false);
+  const rtcConfigRef = useRef<RTCConfiguration>(RTC_CONFIG);
+
+  // Load server-provided STUN/TURN configuration (falls back to default STUN list)
+  useEffect(() => {
+    let active = true;
+    void fetchIceServers(token)
+      .then((servers) => {
+        if (!active || servers.length === 0) return;
+        rtcConfigRef.current = {
+          iceServers: servers,
+          iceCandidatePoolSize: 6,
+        };
+      })
+      .catch(() => {
+        // Keep default STUN configuration if endpoint is unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, [token]);
 
   const activeThreadIdRef = useRef<string | null>(null);
   activeThreadIdRef.current = activeThreadId;
@@ -356,6 +380,8 @@ export function NumioAppShell({
     stopCallTones();
     stopCallDurationTimer();
     pendingCandidatesRef.current = [];
+    callConnectedRef.current = false;
+    iceRestartAttemptedRef.current = false;
     if (disconnectGraceTimerRef.current !== null) {
       window.clearTimeout(disconnectGraceTimerRef.current);
       disconnectGraceTimerRef.current = null;
@@ -643,7 +669,9 @@ export function NumioAppShell({
   const sendRealtimeEventRef = useRef<(payload: Record<string, unknown>) => boolean>(() => false);
 
   const buildPeerConnection = useCallback((callId: string, stream: MediaStream) => {
-    const pc = new RTCPeerConnection(RTC_CONFIG);
+    callConnectedRef.current = false;
+    iceRestartAttemptedRef.current = false;
+    const pc = new RTCPeerConnection(rtcConfigRef.current);
     peerConnectionRef.current = pc;
 
     const remoteStream = new MediaStream();
@@ -675,12 +703,44 @@ export function NumioAppShell({
         window.clearTimeout(disconnectGraceTimerRef.current);
         disconnectGraceTimerRef.current = null;
       }
-      const alreadyActive = callSessionRef.current?.phase === 'active';
-      if (!alreadyActive) {
+      if (!callConnectedRef.current) {
+        callConnectedRef.current = true;
+        stopCallTones();
         playCallConnected();
         startCallDurationTimer();
       }
       syncRemoteState(true);
+    };
+
+    const attemptIceRestart = async () => {
+      if (
+        iceRestartAttemptedRef.current ||
+        peerConnectionRef.current !== pc ||
+        callSessionRef.current?.callId !== callId ||
+        callSessionRef.current?.direction !== 'outgoing'
+      ) {
+        return false;
+      }
+      iceRestartAttemptedRef.current = true;
+      try {
+        const offer = await pc.createOffer({
+          iceRestart: true,
+          offerToReceiveAudio: true,
+          offerToReceiveVideo: callSessionRef.current?.callType === 'video',
+        });
+        if (peerConnectionRef.current !== pc || callSessionRef.current?.callId !== callId) {
+          return false;
+        }
+        await pc.setLocalDescription(offer);
+        sendRealtimeEventRef.current({
+          type: 'call:offer',
+          callId,
+          sdp: pc.localDescription ?? offer,
+        });
+        return true;
+      } catch {
+        return false;
+      }
     };
 
     const handleFatalDisconnect = () => {
@@ -688,10 +748,16 @@ export function NumioAppShell({
       playCallEnded();
       setCallSession((prev) =>
         prev && prev.callId === callId
-          ? { ...prev, phase: 'ended', statusMessage: 'انقطع الاتصال بالمكالمة' }
+          ? {
+              ...prev,
+              phase: 'ended',
+              statusMessage: callConnectedRef.current
+                ? 'انقطع الاتصال بالمكالمة'
+                : 'تعذر ربط الصوت بين الجهازين، تحقق من الشبكة أو إعداد TURN',
+            }
           : prev
       );
-      scheduleCallClose(2200);
+      scheduleCallClose(2800);
     };
 
     pc.onicecandidate = (ev) => {
@@ -709,10 +775,12 @@ export function NumioAppShell({
       if (!remoteStream.getTracks().some((t) => t.id === track.id)) {
         remoteStream.addTrack(track);
       }
-      track.onunmute = () => syncRemoteState(true);
+      // Track receiving real RTP packets (onunmute) reliably signals connected media
+      track.onunmute = () => markCallConnected();
       track.onmute = () => syncRemoteState(false);
       track.onended = () => syncRemoteState(false);
-      syncRemoteState(true);
+      // Do NOT prematurely mark call active before ICE/media packets actually flow
+      syncRemoteState(false);
     };
 
     pc.onconnectionstatechange = () => {
@@ -720,9 +788,11 @@ export function NumioAppShell({
       if (state === 'connected') {
         markCallConnected();
       } else if (state === 'failed') {
-        handleFatalDisconnect();
+        void attemptIceRestart().then((restarted) => {
+          if (!restarted) handleFatalDisconnect();
+        });
       } else if (state === 'disconnected') {
-        // Allow transient Wi-Fi/mobile handoffs up to 8s to recover before ending
+        // Allow transient Wi-Fi/mobile handoffs up to 10s (attempting ICE restart) before ending
         if (disconnectGraceTimerRef.current === null) {
           disconnectGraceTimerRef.current = window.setTimeout(() => {
             disconnectGraceTimerRef.current = null;
@@ -730,9 +800,11 @@ export function NumioAppShell({
               peerConnectionRef.current === pc &&
               (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')
             ) {
-              handleFatalDisconnect();
+              void attemptIceRestart().then((restarted) => {
+                if (!restarted) handleFatalDisconnect();
+              });
             }
-          }, 8000);
+          }, 10_000);
         }
       }
     };
@@ -742,7 +814,9 @@ export function NumioAppShell({
       if (iceState === 'connected' || iceState === 'completed') {
         markCallConnected();
       } else if (iceState === 'failed') {
-        handleFatalDisconnect();
+        void attemptIceRestart().then((restarted) => {
+          if (!restarted) handleFatalDisconnect();
+        });
       }
     };
 
@@ -776,7 +850,7 @@ export function NumioAppShell({
         }
         const peerName = event.fromName || event.fromNumioNumber || 'مستخدم Numio';
         startIncomingRingtone();
-        setCallSession({
+        const incomingSession: ActiveCallSession = {
           callId: event.callId,
           phase: 'incoming',
           callType: event.callType === 'video' ? 'video' : 'audio',
@@ -790,10 +864,13 @@ export function NumioAppShell({
           durationSec: 0,
           muted: false,
           cameraOff: false,
+          speakerOn: event.callType === 'video',
           minimized: false,
           localStream: null,
           remoteStream: null,
-        });
+        };
+        callSessionRef.current = incomingSession;
+        setCallSession(incomingSession);
         return;
       }
 
@@ -1083,7 +1160,7 @@ export function NumioAppShell({
         return;
       }
 
-      setCallSession({
+      const outgoingSession: ActiveCallSession = {
         callId,
         phase: 'calling',
         callType,
@@ -1095,11 +1172,15 @@ export function NumioAppShell({
         durationSec: 0,
         muted: false,
         cameraOff: false,
+        speakerOn: callType === 'video',
         minimized: false,
         localStream: null,
         remoteStream: null,
         facingMode: 'user',
-      });
+      };
+      // Update ref synchronously so async checks after await acquireCallMedia never see a stale null!
+      callSessionRef.current = outgoingSession;
+      setCallSession(outgoingSession);
 
       // Request mic/camera inside the user click gesture so preview shows immediately
       // and browsers don't block getUserMedia when the peer answers
@@ -1170,11 +1251,13 @@ export function NumioAppShell({
     unlockAudio();
     stopCallTones();
 
-    setCallSession((prev) =>
-      prev && prev.callId === current.callId
-        ? { ...prev, phase: 'connecting', statusMessage: 'جاري فتح الميكروفون...' }
-        : prev
-    );
+    const connectingSession: ActiveCallSession = {
+      ...current,
+      phase: 'connecting',
+      statusMessage: 'جاري فتح الميكروفون...',
+    };
+    callSessionRef.current = connectingSession;
+    setCallSession(connectingSession);
 
     try {
       const acquired = await acquireCallMedia(current.callType, current.facingMode ?? 'user');
@@ -1276,6 +1359,10 @@ export function NumioAppShell({
       return { ...prev, cameraOff: nextOff };
     });
   }, [sendEvent]);
+
+  const handleToggleSpeaker = useCallback(() => {
+    setCallSession((prev) => (prev ? { ...prev, speakerOn: !prev.speakerOn } : prev));
+  }, []);
 
   const handleSwitchCamera = useCallback(async () => {
     const current = callSessionRef.current;
@@ -3344,6 +3431,7 @@ export function NumioAppShell({
         onEnd={handleEndCall}
         onToggleMute={handleToggleMute}
         onToggleCamera={handleToggleCamera}
+        onToggleSpeaker={handleToggleSpeaker}
         onSwitchCamera={() => void handleSwitchCamera()}
         onToggleMinimize={() =>
           setCallSession((prev) => (prev ? { ...prev, minimized: !prev.minimized } : prev))
