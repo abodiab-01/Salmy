@@ -70,7 +70,7 @@ import {
   RealtimeReadReceipt,
   useRealtime,
 } from '../lib/useRealtime';
-import { BlockedUsersSection } from './BlockedUsersSection';
+import { ContactsView } from './ContactsView';
 import { ActiveCallSession, CallOverlay } from './CallOverlay';
 import { ChatComposer, type OutgoingAttachmentPayload } from './ChatComposer';
 import {
@@ -314,7 +314,6 @@ export function NumioAppShell({
   const [contacts, setContacts] = useState<ApiContact[]>([]);
   const [loadingContacts, setLoadingContacts] = useState(false);
   const [contactsError, setContactsError] = useState('');
-  const [contactSearch, setContactSearch] = useState('');
   const [newContactNumber, setNewContactNumber] = useState('');
   const [newContactName, setNewContactName] = useState('');
   const [addingContact, setAddingContact] = useState(false);
@@ -1645,19 +1644,6 @@ export function NumioAppShell({
       return aPinned - bPinned;
     });
   }, [threads, searchQuery, chatFilter, pinnedSet]);
-
-  const filteredContacts = useMemo(() => {
-    const q = contactSearch.trim().toLowerCase();
-    if (!q) return contacts;
-    return contacts.filter(
-      (c) => c.nickname.toLowerCase().includes(q) || c.numioNumber.includes(q)
-    );
-  }, [contacts, contactSearch]);
-
-  const registeredContactsCount = useMemo(
-    () => contacts.filter((c) => c.registered).length,
-    [contacts]
-  );
 
   const activeThread = useMemo(
     () => threads.find((t) => t.id === activeThreadId) ?? null,
@@ -3111,235 +3097,26 @@ export function NumioAppShell({
           </div>
         )}
 
-        {/* CONTACTS TAB — Compact High-Density List */}
+        {/* CONTACTS TAB — Modern Smart Directory & Separate Blocked List */}
         {activeTab === 'contacts' && (
-          <div className="relative h-full w-full overflow-y-auto bg-white pb-20">
-            <div className="flex flex-col gap-2.5 border-b border-[#E5E9F0] px-4 py-3 sm:px-6 md:flex-row md:items-center md:justify-between lg:px-8">
-              <div className="relative flex-1 md:max-w-[380px]">
-                <Search
-                  className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
-                  aria-hidden="true"
-                />
-                <input
-                  type="text"
-                  value={contactSearch}
-                  onChange={(e) => setContactSearch(e.target.value)}
-                  placeholder="ابحث بالاسم أو الرقم..."
-                  aria-label="ابحث في جهات إتصالك"
-                  className="h-9 w-full rounded-lg bg-[#F3F5F8] pl-3 pr-8 text-[12.5px] text-[#0D1117] placeholder:text-[#7A8699] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 text-[12px] text-[#64748B] tabular-nums">
-                <span>
-                  الكل: <strong className="font-semibold text-[#0D1117]">{contacts.length}</strong>
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  مسجلون:{' '}
-                  <strong className="font-semibold text-[#1D63ED]">
-                    {registeredContactsCount}
-                  </strong>
-                </span>
-              </div>
-            </div>
-
-            {contactsError && (
-              <p
-                className="border-b border-[#F3D3CF] bg-[#FFF6F5] px-4 py-2 text-[12px] font-medium text-[#DC2626] sm:px-6 lg:px-8"
-                role="alert"
-              >
-                {contactsError}
-              </p>
-            )}
-
-            {loadingContacts ? (
-              <div className="px-4 py-16 text-center text-[13px] text-[#64748B]">
-                جاري تحميل جهات الاتصال...
-              </div>
-            ) : filteredContacts.length === 0 ? (
-              <div className="px-5 py-20 text-center">
-                <Users className="mx-auto h-8 w-8 text-[#94A3B8]" aria-hidden="true" />
-                <p className="mt-2.5 text-[14px] font-semibold text-[#0D1117]">
-                  {contacts.length === 0 ? 'لا توجد جهات اتصال بعد' : 'لا توجد نتائج مطابقة'}
-                </p>
-                <p className="mx-auto mt-1 max-w-[38ch] text-[12.5px] text-[#64748B]">
-                  {contacts.length === 0
-                    ? 'اضغط زر + لإضافة رقم Numio أو مسح رمز QR الخاص بأصدقائك.'
-                    : 'جرّب البحث باسم أو رقم آخر.'}
-                </p>
-                {contacts.length === 0 && (
-                  <button
-                    type="button"
-                    onClick={openAddContactModal}
-                    className="mt-4 inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#1D63ED] px-4 text-[12.5px] font-medium text-white transition-colors hover:bg-[#1652C9]"
-                  >
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>إضافة جهة اتصال</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="divide-y divide-[#EEF1F5] border-b border-[#EEF1F5]">
-                {filteredContacts.map((contact) => {
-                  const isOnline = Boolean(
-                    contact.peerUserId && onlineUserIds.has(contact.peerUserId)
-                  );
-                  return (
-                    <div
-                      key={contact.id}
-                      className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-[#F8FAFC] sm:px-6 lg:px-8"
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <Avatar
-                          initials={
-                            contact.nickname === contact.numioNumber
-                              ? 'N'
-                              : contact.nickname.slice(0, 1) || 'N'
-                          }
-                          alt={contact.nickname}
-                          sizeClass="h-9 w-9"
-                          online={isOnline}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                            <p
-                              className={`truncate text-[13.5px] font-semibold text-[#0D1117] ${
-                                contact.nickname === contact.numioNumber ? 'tabular-nums' : ''
-                              }`}
-                              dir={contact.nickname === contact.numioNumber ? 'ltr' : undefined}
-                            >
-                              {contact.nickname}
-                            </p>
-                            <span
-                              className={`text-[11px] ${
-                                isOnline ? 'font-medium text-[#059669]' : 'text-[#64748B]'
-                              }`}
-                            >
-                              {isOnline
-                                ? 'متصل الآن'
-                                : contact.registered
-                                  ? 'مسجل'
-                                  : 'غير مسجل بعد'}
-                            </span>
-                          </div>
-                          {contact.nickname !== contact.numioNumber && (
-                            <p
-                              className="mt-0.5 text-[11.5px] text-[#64748B] tabular-nums"
-                              dir="ltr"
-                            >
-                              {contact.numioNumber}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {contact.registered && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                startCall('audio', {
-                                  peerUserId: contact.peerUserId,
-                                  name: contact.nickname,
-                                  number: contact.numioNumber,
-                                  initials:
-                                    contact.nickname === contact.numioNumber
-                                      ? 'N'
-                                      : contact.nickname.slice(0, 1) || 'N',
-                                })
-                              }
-                              aria-label={`اتصال صوتي مع ${contact.nickname}`}
-                              title="مكالمة صوتية"
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#EFF4FF] text-[#1D63ED] transition-colors hover:bg-[#DCE9FF]"
-                            >
-                              <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                startCall('video', {
-                                  peerUserId: contact.peerUserId,
-                                  name: contact.nickname,
-                                  number: contact.numioNumber,
-                                  initials:
-                                    contact.nickname === contact.numioNumber
-                                      ? 'N'
-                                      : contact.nickname.slice(0, 1) || 'N',
-                                })
-                              }
-                              aria-label={`مكالمة فيديو مع ${contact.nickname}`}
-                              title="مكالمة فيديو"
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#EFF4FF] text-[#1D63ED] transition-colors hover:bg-[#DCE9FF]"
-                            >
-                              <Video className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                          </>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => void handleMessageContact(contact.id)}
-                          disabled={openingChatId === contact.id}
-                          className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-[#F3F5F8] px-2.5 text-[12px] font-medium text-[#0D1117] transition-colors hover:bg-[#EFF4FF] hover:text-[#1D63ED] disabled:opacity-60"
-                        >
-                          <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>مراسلة</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (blockedNumbersSet.has(contact.numioNumber)) {
-                              void handleUnblockNumber(contact.numioNumber);
-                            } else {
-                              setBlockConfirmTarget({
-                                numioNumber: contact.numioNumber,
-                                label: contact.nickname,
-                              });
-                            }
-                          }}
-                          aria-label={
-                            blockedNumbersSet.has(contact.numioNumber)
-                              ? `إلغاء حظر ${contact.nickname}`
-                              : `حظر ${contact.nickname}`
-                          }
-                          title={
-                            blockedNumbersSet.has(contact.numioNumber) ? 'إلغاء الحظر' : 'حظر'
-                          }
-                          className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
-                            blockedNumbersSet.has(contact.numioNumber)
-                              ? 'bg-[#FFF1F2] text-[#DC2626] hover:bg-[#FFE4E6]'
-                              : 'text-[#64748B] hover:bg-[#FFF5F4] hover:text-[#DC2626]'
-                          }`}
-                        >
-                          <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteContactTarget(contact)}
-                          aria-label={`حذف ${contact.nickname}`}
-                          title="حذف جهة الاتصال"
-                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-[#FFF5F4] hover:text-[#DC2626]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Compact Floating + Button */}
-            <button
-              type="button"
-              onClick={openAddContactModal}
-              aria-label="إضافة جهة اتصال"
-              className="fixed bottom-[68px] left-4 z-30 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#1D63ED] text-white shadow-[0_10px_24px_-6px_rgba(29,99,237,0.5)] transition-transform duration-150 hover:scale-[1.04] hover:bg-[#1652C9] active:scale-95 sm:left-6"
-            >
-              <Plus className="h-5 w-5" strokeWidth={2.2} aria-hidden="true" />
-            </button>
-          </div>
+          <ContactsView
+            contacts={contacts}
+            blockedUsers={blockedUsers}
+            onlineUserIds={onlineUserIds}
+            loadingContacts={loadingContacts}
+            loadingBlocks={loadingBlocks}
+            contactsError={contactsError}
+            openingChatId={openingChatId}
+            onOpenAddContact={openAddContactModal}
+            onOpenQrScanner={() => setQrScannerOpen(true)}
+            onMessageContact={(contactId) => void handleMessageContact(contactId)}
+            onStartCall={startCall}
+            onRequestBlock={setBlockConfirmTarget}
+            onBlockNumber={handleBlockNumber}
+            onUnblockNumber={handleUnblockNumber}
+            onRequestDeleteContact={setDeleteContactTarget}
+            onNotify={showActionToast}
+          />
         )}
 
         {/* ACCOUNT TAB — Compact 2-Column Open Canvas */}
@@ -3413,17 +3190,11 @@ export function NumioAppShell({
                 </div>
               </div>
 
-              {/* Security, Sound & Blocked Users Settings */}
+              {/* Security & Sound Settings */}
               <div className="px-4 py-5 sm:px-6 lg:px-10 lg:py-7">
                 <div className="max-w-[680px]">
                   <SecuritySection token={token} user={user} onUserUpdated={onUserUpdated} />
                   <SoundSettingsSection />
-                  <BlockedUsersSection
-                    blocks={blockedUsers}
-                    loading={loadingBlocks}
-                    onBlock={handleBlockNumber}
-                    onUnblock={handleUnblockNumber}
-                  />
                 </div>
               </div>
             </div>
@@ -3778,7 +3549,8 @@ export function NumioAppShell({
             <h2 className="text-[15px] font-semibold text-[#0D1117]">حظر المستخدم</h2>
             <p className="mt-1.5 text-[12.5px] leading-[1.6] text-[#525D6A]">
               هل تريد حظر <strong className="text-[#0D1117]">{blockConfirmTarget.label}</strong>؟ لن
-              يتمكن من مراسلتك أو الاتصال بك حتى تقوم بإلغاء الحظر من تبويب «حسابي».
+              يتمكن من مراسلتك أو الاتصال بك حتى تقوم بإلغاء الحظر من قائمة «المحظورون» في جهات
+              إتصالي.
             </p>
             <div className="mt-4 flex items-center gap-2">
               <button
@@ -3786,9 +3558,11 @@ export function NumioAppShell({
                 onClick={() => {
                   const target = blockConfirmTarget;
                   setBlockConfirmTarget(null);
-                  void handleBlockNumber(target.numioNumber, target.label).catch((err) => {
-                    setSendError(err instanceof ApiError ? err.message : 'تعذر حظر المستخدم.');
-                  });
+                  void handleBlockNumber(target.numioNumber, target.label)
+                    .then(() => showActionToast('تم حظر المستخدم ونقله لقائمة المحظورين'))
+                    .catch((err) => {
+                      setSendError(err instanceof ApiError ? err.message : 'تعذر حظر المستخدم.');
+                    });
                 }}
                 className="inline-flex h-9.5 flex-1 items-center justify-center rounded-xl bg-[#DC2626] px-4 text-[13px] font-medium text-white hover:bg-[#B91C1C]"
               >
