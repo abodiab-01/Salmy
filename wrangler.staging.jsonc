@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Isolated staging Worker configuration — completely separate from production wrangler.jsonc
+  // Upload staging-only secrets with: npx wrangler secret put <KEY> --config wrangler.staging.jsonc
+  // Point staging DATABASE_URL to a SEPARATE Neon branch/database (never production!)
+  "name": "numio-staging",
+  "main": "server/worker.ts",
+  "workers_dev": true,
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    "nodejs_compat",
+    "nodejs_compat_populate_process_env"
+  ],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/ws"]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "REALTIME_HUB",
+        "class_name": "RealtimeHubDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["RealtimeHubDO"]
+    }
+  ],
+  "vars": {
+    "NODE_ENV": "production"
+  },
+  "observability": {
+    "enabled": true
+  }
+}

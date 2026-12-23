@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "types": ["@cloudflare/workers-types", "node"],
+    "lib": ["ES2022"],
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "include": [
+    "server/worker.ts",
+    "server/realtimeDO.ts",
+    "server/workerEnv.ts",
+    "server/realtimeTypes.ts",
+    "server/app.ts",
+    "server/auth.ts",
+    "server/admin.ts",
+    "server/attachments.ts",
+    "server/db.ts",
+    "server/sessionVault.ts",
+    "server/totp.ts"
+  ]
+}

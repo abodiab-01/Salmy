@@ -1,0 +1,1185 @@
+import { DurableObject } from 'cloudflare:workers';
+import crypto from 'node:crypto';
+import { authenticateSessionToken, type AuthenticatedUser } from './auth.ts';
+import { ensureSchema, getSiteConfig, getSql, isDatabaseConfigured } from './db.ts';
+import type { CallMeta, CallStatus, CallType, RealtimeMessagePayload } from './realtimeTypes.ts';
+import { syncWorkerEnv, type WorkerEnv } from './workerEnv.ts';
+
+interface SocketAttachment {
+  userId?: string;
+  numioNumber?: string;
+  authDeadline?: number;
+  closed?: boolean;
+}
+
+interface StoredCall {
+  callId: string;
+  callerId: string;
+  calleeId: string;
+  callerNumioNumber: string;
+  calleeNumioNumber: string;
+  callType: CallType;
+  status: 'ringing' | 'active';
+  createdAt: number;
+  answeredAt?: number;
+  ringDeadline?: number;
+}
+
+export type InternalRealtimeEvent =
+  | {
+      action: 'sendToUser';
+      userId: string;
+      event: Record<string, unknown>;
+    }
+  | {
+      action: 'notifyNewMessage';
+      userId: string;
+      threadId: string;
+      message: RealtimeMessagePayload;
+      senderUserId: string;
+      senderNumioNumber: string;
+    }
+  | {
+      action: 'broadcastReadReceipt';
+      senderUserId: string;
+      senderThreadId: string;
+      messageIds: string[];
+    }
+  | {
+      action: 'broadcastUnreadChanged';
+      userId: string;
+      threadId: string;
+      unreadCount: number;
+    }
+  | {
+      action: 'broadcastMessageDeleted';
+      userId: string;
+      threadId: string;
+      messageId: string;
+      mode: 'me' | 'everyone';
+    }
+  | {
+      action: 'broadcastPinChanged';
+      userId: string;
+      threadId: string;
+      pinnedMessageId: string | null;
+    }
+  | {
+      action: 'broadcastThreadDeleted';
+      userId: string;
+      threadId: string;
+    }
+  | {
+      action: 'broadcastBlockChanged';
+      userId: string;
+      blockedNumioNumber: string;
+      blocked: boolean;
+    }
+  | {
+      action: 'disconnectUser';
+      userId: string;
+    };
+
+const CALL_PREFIX = 'call:';
+const CALL_RING_TIMEOUT_MS = 45_000;
+const AUTH_TIMEOUT_MS = 15_000;
+const MAX_WS_PAYLOAD_BYTES = 256 * 1024;
+const WS_OPEN_STATE = 1;
+
+function parseCookies(header: string | null): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!header) return result;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    if (!key) continue;
+    try {
+      result[key] = decodeURIComponent(val);
+    } catch {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+function extractTokenFromRequest(request: Request): string | null {
+  const authHeader = request.headers.get('authorization');
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice('Bearer '.length).trim();
+    if (bearer.length >= 32) return bearer;
+  }
+  const cookies = parseCookies(request.headers.get('cookie'));
+  const cookieToken = cookies.numio_session;
+  if (cookieToken && cookieToken.length >= 32) return cookieToken;
+  return null;
+}
+
+function isOriginAllowed(request: Request): boolean {
+  const origin = request.headers.get('origin');
+  if (!origin) return true;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const forwardedHost = request.headers.get('x-forwarded-host');
+    const hostHeader = forwardedHost
+      ? forwardedHost.split(',')[0]
+      : request.headers.get('host');
+    if (!hostHeader) return true;
+    return originHost === hostHeader.trim().toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+function readAttachment(ws: WebSocket): SocketAttachment {
+  try {
+    const raw = ws.deserializeAttachment() as SocketAttachment | null;
+    if (raw && typeof raw === 'object') return { ...raw };
+  } catch {
+    // Fallback to empty attachment if corrupted/missing
+  }
+  return {};
+}
+
+function writeAttachment(ws: WebSocket, att: SocketAttachment): void {
+  try {
+    ws.serializeAttachment(att);
+  } catch {
+    // Socket may already be closed
+  }
+}
+
+function safeSend(ws: WebSocket, payload: Record<string, unknown>): void {
+  if (ws.readyState === WS_OPEN_STATE) {
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch {
+      // Ignore closed socket send errors
+    }
+  }
+}
+
+function safeClose(ws: WebSocket, code: number, reason: string): void {
+  try {
+    ws.close(code, reason);
+  } catch {
+    // Socket may already be closed
+  }
+}
+
+function formatDurationShort(sec: number): string {
+  const safe = Math.max(0, Math.round(sec));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function formatCallTime(date: Date): string {
+  try {
+    return date.toLocaleTimeString('ar-EG', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      numberingSystem: 'latn',
+    });
+  } catch {
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  }
+}
+
+function buildCallMessageText(callType: CallType, status: CallStatus, durationSec: number): string {
+  const kindLabel = callType === 'video' ? 'مكالمة فيديو' : 'مكالمة صوتية';
+  if (status === 'completed') {
+    return durationSec > 0 ? `${kindLabel} · ${formatDurationShort(durationSec)}` : kindLabel;
+  }
+  if (status === 'missed') return `${kindLabel} فائتة`;
+  if (status === 'declined') return `${kindLabel} مرفوضة`;
+  if (status === 'busy') return `${kindLabel} · الخط مشغول`;
+  return `${kindLabel} ملغاة`;
+}
+
+export class RealtimeHubDO extends DurableObject<WorkerEnv> {
+  private lastSeenCache = new Map<string, string>();
+  private typingCheckCache = new Map<string, { allowed: boolean; expiresAt: number }>();
+
+  constructor(ctx: DurableObjectState, env: WorkerEnv) {
+    super(ctx, env);
+    syncWorkerEnv(env);
+    // Hibernation-safe automatic ping/pong handling without waking the DO isolate
+    this.ctx.setWebSocketAutoResponse(
+      new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}')
+    );
+  }
+
+  /**
+   * Authoritative socket lookup by attachment.userId so sockets authenticated
+   * either during upgrade OR via post-connect "auth" message are always found.
+   */
+  private getUserSockets(userId: string, excludeWs?: WebSocket): WebSocket[] {
+    const matches: WebSocket[] = [];
+    for (const sock of this.ctx.getWebSockets()) {
+      if (excludeWs && sock === excludeWs) continue;
+      if (sock.readyState !== WS_OPEN_STATE) continue;
+      const att = readAttachment(sock);
+      if (att.closed) continue;
+      if (att.userId === userId) {
+        matches.push(sock);
+      }
+    }
+    return matches;
+  }
+
+  private getAllOnlineUserIds(): string[] {
+    const online = new Set<string>();
+    for (const sock of this.ctx.getWebSockets()) {
+      if (sock.readyState !== WS_OPEN_STATE) continue;
+      const att = readAttachment(sock);
+      if (!att.closed && att.userId) {
+        online.add(att.userId);
+      }
+    }
+    return Array.from(online);
+  }
+
+  private isUserOnline(userId: string, excludeWs?: WebSocket): boolean {
+    return this.getUserSockets(userId, excludeWs).length > 0;
+  }
+
+  private getOnlineUsers(userIds: string[]): string[] {
+    const onlineSet = new Set(this.getAllOnlineUserIds());
+    const result: string[] = [];
+    for (const id of userIds) {
+      if (id && onlineSet.has(id)) result.push(id);
+    }
+    return result;
+  }
+
+  private sendToUser(
+    userId: string,
+    event: Record<string, unknown>,
+    excludeWs?: WebSocket
+  ): boolean {
+    const sockets = this.getUserSockets(userId, excludeWs);
+    if (sockets.length === 0) return false;
+    for (const sock of sockets) {
+      safeSend(sock, event);
+    }
+    return true;
+  }
+
+  private async getCall(callId: string): Promise<StoredCall | undefined> {
+    if (!callId) return undefined;
+    return await this.ctx.storage.get<StoredCall>(`${CALL_PREFIX}${callId}`);
+  }
+
+  private async saveCall(call: StoredCall): Promise<void> {
+    await this.ctx.storage.put(`${CALL_PREFIX}${call.callId}`, call);
+  }
+
+  private async clearCallRecord(callId: string): Promise<StoredCall | undefined> {
+    const key = `${CALL_PREFIX}${callId}`;
+    const call = await this.ctx.storage.get<StoredCall>(key);
+    if (!call) return undefined;
+    await this.ctx.storage.delete(key);
+    return call;
+  }
+
+  private async listActiveCalls(): Promise<StoredCall[]> {
+    const entries = await this.ctx.storage.list<StoredCall>({ prefix: CALL_PREFIX });
+    return Array.from(entries.values());
+  }
+
+  private async findBusyCallForUser(userId: string): Promise<StoredCall | undefined> {
+    const calls = await this.listActiveCalls();
+    for (const call of calls) {
+      if (call.callerId === userId || call.calleeId === userId) {
+        return call;
+      }
+    }
+    return undefined;
+  }
+
+  private async scheduleNextAlarm(): Promise<void> {
+    let earliest: number | null = null;
+
+    const calls = await this.listActiveCalls();
+    for (const call of calls) {
+      if (typeof call.ringDeadline === 'number') {
+        earliest = earliest === null ? call.ringDeadline : Math.min(earliest, call.ringDeadline);
+      }
+    }
+
+    for (const sock of this.ctx.getWebSockets()) {
+      const att = readAttachment(sock);
+      if (!att.closed && !att.userId && typeof att.authDeadline === 'number') {
+        earliest = earliest === null ? att.authDeadline : Math.min(earliest, att.authDeadline);
+      }
+    }
+
+    if (earliest !== null) {
+      await this.ctx.storage.setAlarm(Math.max(earliest, Date.now() + 500));
+    } else {
+      await this.ctx.storage.deleteAlarm();
+    }
+  }
+
+  private async recordCallLog(call: StoredCall, rawStatus: string): Promise<void> {
+    if (!isDatabaseConfigured()) return;
+    const status: CallStatus =
+      rawStatus === 'completed' ||
+      rawStatus === 'missed' ||
+      rawStatus === 'declined' ||
+      rawStatus === 'cancelled' ||
+      rawStatus === 'busy'
+        ? rawStatus
+        : call.answeredAt
+          ? 'completed'
+          : 'missed';
+    const durationSec = call.answeredAt
+      ? Math.max(0, Math.round((Date.now() - call.answeredAt) / 1000))
+      : 0;
+    const logId = crypto.randomUUID();
+    const now = new Date();
+    const createdAtIso = now.toISOString();
+    const timeStr = formatCallTime(now);
+    const bodyText = buildCallMessageText(call.callType, status, durationSec);
+
+    try {
+      await ensureSchema();
+      const sql = getSql();
+      await sql`
+        INSERT INTO call_logs (id, caller_user_id, callee_user_id, call_type, status, duration_sec, created_at)
+        VALUES (${logId}, ${call.callerId}, ${call.calleeId}, ${call.callType}, ${status}, ${durationSec}, ${createdAtIso}::timestamptz)
+      `;
+
+      const nicknameRows = await sql`
+        SELECT owner_user_id, contact_numio_number, nickname
+        FROM contacts
+        WHERE (owner_user_id = ${call.callerId} AND contact_numio_number = ${call.calleeNumioNumber})
+           OR (owner_user_id = ${call.calleeId} AND contact_numio_number = ${call.callerNumioNumber})
+      `;
+      let calleeLabelForCaller = call.calleeNumioNumber;
+      let callerLabelForCallee = call.callerNumioNumber;
+      for (const r of nicknameRows) {
+        const nick = String(r.nickname ?? '').trim();
+        if (!nick) continue;
+        if (String(r.owner_user_id) === call.callerId && String(r.contact_numio_number) === call.calleeNumioNumber) {
+          calleeLabelForCaller = nick;
+        } else if (String(r.owner_user_id) === call.calleeId && String(r.contact_numio_number) === call.callerNumioNumber) {
+          callerLabelForCallee = nick;
+        }
+      }
+
+      const callerThreadId = `${call.callerId}-num-${call.calleeNumioNumber}`;
+      const calleeThreadId = `${call.calleeId}-num-${call.callerNumioNumber}`;
+      const callerMsgId = crypto.randomUUID();
+      const calleeMsgId = crypto.randomUUID();
+
+      const callerMeta: CallMeta = {
+        callType: call.callType,
+        status,
+        direction: 'outgoing',
+        durationSec,
+      };
+      const calleeMeta: CallMeta = {
+        callType: call.callType,
+        status,
+        direction: 'incoming',
+        durationSec,
+      };
+
+      const callerInitials = calleeLabelForCaller === call.calleeNumioNumber ? 'N' : calleeLabelForCaller.slice(0, 1) || 'N';
+      const calleeInitials = callerLabelForCallee === call.callerNumioNumber ? 'N' : callerLabelForCallee.slice(0, 1) || 'N';
+
+      await sql`
+        INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
+        VALUES (${callerThreadId}, ${call.callerId}, ${call.calleeId}, ${call.calleeNumioNumber}, ${calleeLabelForCaller}, ${callerInitials}, '', ${call.calleeNumioNumber}, 0)
+        ON CONFLICT (id) DO NOTHING
+      `;
+      await sql`
+        INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
+        VALUES (${calleeThreadId}, ${call.calleeId}, ${call.callerId}, ${call.callerNumioNumber}, ${callerLabelForCallee}, ${calleeInitials}, '', ${call.callerNumioNumber}, 0)
+        ON CONFLICT (id) DO NOTHING
+      `;
+
+      await sql`
+        INSERT INTO messages (id, thread_id, user_id, sender, body, is_read, call_meta, created_at)
+        VALUES (${callerMsgId}, ${callerThreadId}, ${call.callerId}, 'me', ${bodyText}, TRUE, ${JSON.stringify(callerMeta)}::jsonb, ${createdAtIso}::timestamptz)
+      `;
+      await sql`
+        INSERT INTO messages (id, thread_id, user_id, sender, body, is_read, source_message_id, call_meta, created_at)
+        VALUES (${calleeMsgId}, ${calleeThreadId}, ${call.calleeId}, 'them', ${bodyText}, ${status === 'completed'}, ${callerMsgId}, ${JSON.stringify(calleeMeta)}::jsonb, ${createdAtIso}::timestamptz)
+      `;
+
+      this.sendToUser(call.callerId, {
+        type: 'message:new',
+        threadId: callerThreadId,
+        senderUserId: call.callerId,
+        senderNumioNumber: call.callerNumioNumber,
+        message: {
+          id: callerMsgId,
+          sender: 'me',
+          text: bodyText,
+          time: timeStr,
+          read: true,
+          createdAt: createdAtIso,
+          attachment: null,
+          callMeta: callerMeta,
+        },
+      });
+      this.sendToUser(call.calleeId, {
+        type: 'message:new',
+        threadId: calleeThreadId,
+        senderUserId: call.callerId,
+        senderNumioNumber: call.callerNumioNumber,
+        message: {
+          id: calleeMsgId,
+          sender: 'them',
+          text: bodyText,
+          time: timeStr,
+          read: status === 'completed',
+          createdAt: createdAtIso,
+          attachment: null,
+          callMeta: calleeMeta,
+        },
+      });
+
+      this.sendToUser(call.callerId, {
+        type: 'call:log_updated',
+        entry: {
+          id: logId,
+          callType: call.callType,
+          status,
+          direction: 'outgoing',
+          durationSec,
+          createdAt: createdAtIso,
+          peerUserId: call.calleeId,
+          peerNumioNumber: call.calleeNumioNumber,
+          peerName: calleeLabelForCaller,
+          threadId: callerThreadId,
+        },
+      });
+      this.sendToUser(call.calleeId, {
+        type: 'call:log_updated',
+        entry: {
+          id: logId,
+          callType: call.callType,
+          status,
+          direction: 'incoming',
+          durationSec,
+          createdAt: createdAtIso,
+          peerUserId: call.callerId,
+          peerNumioNumber: call.callerNumioNumber,
+          peerName: callerLabelForCallee,
+          threadId: calleeThreadId,
+        },
+      });
+    } catch {
+      // non-fatal
+    }
+  }
+
+  private async writeLastSeen(userId: string, isoTime: string): Promise<void> {
+    this.lastSeenCache.set(userId, isoTime);
+    if (!isDatabaseConfigured()) return;
+    try {
+      await ensureSchema();
+      const sql = getSql();
+      await sql`
+        UPDATE users SET last_seen_at = ${isoTime}::timestamptz WHERE id = ${userId}
+      `;
+    } catch {
+      // non-fatal presence write
+    }
+  }
+
+  private async getPeerLastSeenMap(peerIds: string[]): Promise<Record<string, string>> {
+    const result: Record<string, string> = {};
+    if (peerIds.length === 0) return result;
+    for (const id of peerIds) {
+      const cached = this.lastSeenCache.get(id);
+      if (cached) result[id] = cached;
+    }
+    if (!isDatabaseConfigured()) return result;
+    try {
+      await ensureSchema();
+      const sql = getSql();
+      const rows = await sql`
+        SELECT id, last_seen_at
+        FROM users
+        WHERE id::text = ANY(${peerIds}::text[])
+          AND last_seen_at IS NOT NULL
+      `;
+      for (const row of rows) {
+        if (row.id && row.last_seen_at) {
+          const uid = String(row.id);
+          const d = new Date(String(row.last_seen_at));
+          if (!Number.isNaN(d.getTime())) {
+            const dbIso = d.toISOString();
+            const existing = result[uid];
+            if (!existing || new Date(dbIso).getTime() >= new Date(existing).getTime()) {
+              result[uid] = dbIso;
+              this.lastSeenCache.set(uid, dbIso);
+            }
+          }
+        }
+      }
+    } catch {
+      // keep in-memory values
+    }
+    return result;
+  }
+
+  private async isTypingAllowed(
+    senderId: string,
+    senderNumioNumber: string,
+    peerUserId: string
+  ): Promise<boolean> {
+    const cacheKey = `${senderId}:${peerUserId}`;
+    const cached = this.typingCheckCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.allowed;
+    }
+    if (!isDatabaseConfigured()) return true;
+    try {
+      await ensureSchema();
+      const sql = getSql();
+      const peerRows = await sql`
+        SELECT numio_number FROM users WHERE id = ${peerUserId} LIMIT 1
+      `;
+      if (peerRows.length === 0) {
+        this.typingCheckCache.set(cacheKey, { allowed: false, expiresAt: Date.now() + 30_000 });
+        return false;
+      }
+      const peerNumioNumber = String(peerRows[0].numio_number ?? '');
+      const blockRows = await sql`
+        SELECT 1 FROM blocked_users
+        WHERE (blocker_user_id = ${senderId} AND blocked_numio_number = ${peerNumioNumber})
+           OR (blocker_user_id = ${peerUserId} AND blocked_numio_number = ${senderNumioNumber})
+        LIMIT 1
+      `;
+      const allowed = blockRows.length === 0;
+      this.typingCheckCache.set(cacheKey, { allowed, expiresAt: Date.now() + 20_000 });
+      return allowed;
+    } catch {
+      return false;
+    }
+  }
+
+  private async getRelatedPeerIds(userId: string): Promise<string[]> {
+    if (!isDatabaseConfigured()) return [];
+    try {
+      await ensureSchema();
+      const sql = getSql();
+      const rows = await sql`
+        SELECT DISTINCT peer_id FROM (
+          SELECT peer_user_id AS peer_id FROM threads WHERE owner_user_id = ${userId} AND peer_user_id IS NOT NULL
+          UNION
+          SELECT owner_user_id AS peer_id FROM threads WHERE peer_user_id = ${userId} AND owner_user_id IS NOT NULL
+          UNION
+          SELECT contact_user_id AS peer_id FROM contacts WHERE owner_user_id = ${userId} AND contact_user_id IS NOT NULL
+          UNION
+          SELECT owner_user_id AS peer_id FROM contacts WHERE contact_user_id = ${userId} AND owner_user_id IS NOT NULL
+        ) rel
+        WHERE peer_id <> ${userId}
+      `;
+      return rows.map((r) => String(r.peer_id));
+    } catch {
+      return [];
+    }
+  }
+
+  private async registerAuthenticatedSocket(ws: WebSocket, user: AuthenticatedUser): Promise<void> {
+    if (ws.readyState !== WS_OPEN_STATE) return;
+    const current = readAttachment(ws);
+    if (current.closed) return;
+
+    const wasOnline = this.isUserOnline(user.id, ws);
+    writeAttachment(ws, {
+      userId: user.id,
+      numioNumber: user.numioNumber,
+    });
+
+    const nowIso = new Date().toISOString();
+    this.ctx.waitUntil(this.writeLastSeen(user.id, nowIso));
+
+    const peerIds = await this.getRelatedPeerIds(user.id);
+    const lastSeenByPeerId = await this.getPeerLastSeenMap(peerIds);
+    safeSend(ws, {
+      type: 'auth:ok',
+      userId: user.id,
+      onlinePeerIds: this.getOnlineUsers(peerIds),
+      lastSeenByPeerId,
+    });
+
+    if (!wasOnline) {
+      for (const peerId of peerIds) {
+        this.sendToUser(peerId, {
+          type: 'presence:update',
+          userId: user.id,
+          online: true,
+          lastSeenAt: nowIso,
+        });
+      }
+    }
+
+    await this.scheduleNextAlarm();
+  }
+
+  private async handleCallInvite(
+    ws: WebSocket,
+    caller: { id: string; numioNumber: string },
+    msg: Record<string, unknown>
+  ): Promise<void> {
+    if (!isDatabaseConfigured()) return;
+
+    const rawCallId = typeof msg.callId === 'string' && msg.callId.trim() ? msg.callId.trim() : crypto.randomUUID();
+    const callId = rawCallId.slice(0, 80);
+    const callType: CallType = msg.callType === 'video' ? 'video' : 'audio';
+    const threadId = typeof msg.threadId === 'string' ? msg.threadId.trim() : '';
+    const directPeerUserId = typeof msg.peerUserId === 'string' ? msg.peerUserId.trim() : '';
+
+    if (await this.findBusyCallForUser(caller.id)) {
+      safeSend(ws, { type: 'call:unavailable', callId, reason: 'busy' });
+      return;
+    }
+
+    try {
+      const siteConfig = await getSiteConfig();
+      if (!siteConfig.callsEnabled) {
+        safeSend(ws, { type: 'call:unavailable', callId, reason: 'disabled' });
+        return;
+      }
+      await ensureSchema();
+      const sql = getSql();
+
+      let peerUserId: string | null = null;
+      let peerNumioNumber = '';
+      let callerLabelForPeer = caller.numioNumber;
+
+      if (threadId) {
+        const rows = await sql`
+          SELECT t.peer_user_id, t.peer_numio_number, u.id AS resolved_user_id
+          FROM threads t
+          LEFT JOIN users u ON u.numio_number = t.peer_numio_number
+          WHERE t.id = ${threadId} AND t.owner_user_id = ${caller.id}
+          LIMIT 1
+        `;
+        if (rows.length === 0) {
+          safeSend(ws, { type: 'call:unavailable', callId, reason: 'not_registered' });
+          return;
+        }
+        const row = rows[0];
+        peerUserId = row.peer_user_id
+          ? String(row.peer_user_id)
+          : row.resolved_user_id
+            ? String(row.resolved_user_id)
+            : null;
+        peerNumioNumber = row.peer_numio_number ? String(row.peer_numio_number) : '';
+      } else if (directPeerUserId) {
+        const rows = await sql`
+          SELECT u.id, u.numio_number
+          FROM contacts c
+          INNER JOIN users u ON u.id = ${directPeerUserId} AND u.numio_number = c.contact_numio_number
+          WHERE c.owner_user_id = ${caller.id}
+          LIMIT 1
+        `;
+        if (rows.length > 0) {
+          peerUserId = String(rows[0].id);
+          peerNumioNumber = String(rows[0].numio_number);
+        }
+      }
+
+      if (!peerUserId) {
+        safeSend(ws, { type: 'call:unavailable', callId, reason: 'not_registered' });
+        return;
+      }
+
+      if (peerUserId === caller.id) {
+        safeSend(ws, { type: 'call:unavailable', callId, reason: 'self' });
+        return;
+      }
+
+      const blockCheck = await sql`
+        SELECT 1 FROM blocked_users
+        WHERE (blocker_user_id = ${caller.id} AND blocked_numio_number = ${peerNumioNumber})
+           OR (blocker_user_id = ${peerUserId} AND blocked_numio_number = ${caller.numioNumber})
+        LIMIT 1
+      `;
+      if (blockCheck.length > 0) {
+        safeSend(ws, { type: 'call:unavailable', callId, reason: 'blocked' });
+        return;
+      }
+
+      if (!this.isUserOnline(peerUserId)) {
+        safeSend(ws, { type: 'call:unavailable', callId, reason: 'offline', peerNumioNumber });
+        return;
+      }
+
+      if (await this.findBusyCallForUser(peerUserId)) {
+        safeSend(ws, { type: 'call:unavailable', callId, reason: 'busy' });
+        return;
+      }
+
+      const nicknameRows = await sql`
+        SELECT nickname FROM contacts
+        WHERE owner_user_id = ${peerUserId} AND contact_numio_number = ${caller.numioNumber}
+        LIMIT 1
+      `;
+      if (nicknameRows.length > 0 && String(nicknameRows[0].nickname).trim()) {
+        callerLabelForPeer = String(nicknameRows[0].nickname).trim();
+      }
+
+      const now = Date.now();
+      const record: StoredCall = {
+        callId,
+        callerId: caller.id,
+        calleeId: peerUserId,
+        callerNumioNumber: caller.numioNumber,
+        calleeNumioNumber: peerNumioNumber,
+        callType,
+        status: 'ringing',
+        createdAt: now,
+        ringDeadline: now + CALL_RING_TIMEOUT_MS,
+      };
+      await this.saveCall(record);
+      await this.scheduleNextAlarm();
+
+      const callerThreadId = `${peerUserId}-num-${caller.numioNumber}`;
+      this.sendToUser(peerUserId, {
+        type: 'call:incoming',
+        callId,
+        fromUserId: caller.id,
+        fromNumioNumber: caller.numioNumber,
+        fromName: callerLabelForPeer,
+        threadId: callerThreadId,
+        callType,
+      });
+
+      safeSend(ws, {
+        type: 'call:ringing',
+        callId,
+        peerUserId,
+        peerOnline: true,
+      });
+    } catch {
+      safeSend(ws, { type: 'call:unavailable', callId, reason: 'error' });
+    }
+  }
+
+  private async handleCallSignal(
+    ws: WebSocket,
+    userId: string,
+    type: string,
+    msg: Record<string, unknown>
+  ): Promise<void> {
+    const callId = typeof msg.callId === 'string' ? msg.callId.trim() : '';
+    const call = await this.getCall(callId);
+    if (!call) {
+      if (type === 'call:accept' || type === 'call:offer') {
+        safeSend(ws, { type: 'call:ended', callId, reason: 'not_found' });
+      }
+      return;
+    }
+
+    if (call.callerId !== userId && call.calleeId !== userId) {
+      return;
+    }
+
+    const otherId = call.callerId === userId ? call.calleeId : call.callerId;
+
+    if (type === 'call:accept') {
+      if (call.calleeId !== userId) return;
+      call.ringDeadline = undefined;
+      call.status = 'active';
+      call.answeredAt = Date.now();
+      await this.saveCall(call);
+      await this.scheduleNextAlarm();
+      this.sendToUser(otherId, { type: 'call:accepted', callId, fromUserId: userId });
+      // Dismiss incoming modal ONLY on the callee's other browser tabs, never the answering socket
+      this.sendToUser(userId, { type: 'call:accepted_elsewhere', callId }, ws);
+      return;
+    }
+
+    if (type === 'call:reject') {
+      const reason = msg.reason === 'busy' ? 'busy' : 'declined';
+      const cleared = await this.clearCallRecord(callId);
+      if (cleared) {
+        this.ctx.waitUntil(this.recordCallLog(cleared, reason));
+        await this.scheduleNextAlarm();
+      }
+      this.sendToUser(otherId, { type: 'call:rejected', callId, reason });
+      this.sendToUser(userId, { type: 'call:ended', callId, reason });
+      return;
+    }
+
+    if (type === 'call:end') {
+      const cleared = await this.clearCallRecord(callId);
+      if (cleared) {
+        this.ctx.waitUntil(this.recordCallLog(cleared, cleared.answeredAt ? 'completed' : 'cancelled'));
+        await this.scheduleNextAlarm();
+      }
+      this.sendToUser(otherId, { type: 'call:ended', callId, reason: 'hangup' });
+      return;
+    }
+
+    if (type === 'call:offer' && msg.sdp && typeof msg.sdp === 'object') {
+      this.sendToUser(otherId, { type: 'call:offer', callId, fromUserId: userId, sdp: msg.sdp });
+      return;
+    }
+
+    if (type === 'call:answer' && msg.sdp && typeof msg.sdp === 'object') {
+      this.sendToUser(otherId, { type: 'call:answer', callId, fromUserId: userId, sdp: msg.sdp });
+      return;
+    }
+
+    if (type === 'call:ice' && msg.candidate && typeof msg.candidate === 'object') {
+      this.sendToUser(otherId, {
+        type: 'call:ice',
+        callId,
+        fromUserId: userId,
+        candidate: msg.candidate,
+      });
+      return;
+    }
+
+    if (type === 'call:media_state') {
+      this.sendToUser(otherId, {
+        type: 'call:media_state',
+        callId,
+        fromUserId: userId,
+        muted: Boolean(msg.muted),
+        cameraOff: Boolean(msg.cameraOff),
+      });
+    }
+  }
+
+  private async handleInternalEvent(payload: InternalRealtimeEvent): Promise<boolean> {
+    switch (payload.action) {
+      case 'sendToUser':
+        return this.sendToUser(payload.userId, payload.event);
+      case 'notifyNewMessage':
+        this.sendToUser(payload.userId, {
+          type: 'typing:update',
+          fromUserId: payload.senderUserId,
+          fromNumioNumber: payload.senderNumioNumber,
+          typing: false,
+        });
+        return this.sendToUser(payload.userId, {
+          type: 'message:new',
+          threadId: payload.threadId,
+          message: payload.message,
+          senderUserId: payload.senderUserId,
+          senderNumioNumber: payload.senderNumioNumber,
+        });
+      case 'broadcastReadReceipt':
+        if (payload.messageIds.length === 0) return false;
+        return this.sendToUser(payload.senderUserId, {
+          type: 'messages:read',
+          threadId: payload.senderThreadId,
+          messageIds: payload.messageIds,
+          readAt: new Date().toISOString(),
+        });
+      case 'broadcastUnreadChanged':
+        return this.sendToUser(payload.userId, {
+          type: 'thread:unread_changed',
+          threadId: payload.threadId,
+          unreadCount: payload.unreadCount,
+        });
+      case 'broadcastMessageDeleted':
+        return this.sendToUser(payload.userId, {
+          type: 'message:deleted',
+          threadId: payload.threadId,
+          messageId: payload.messageId,
+          mode: payload.mode,
+        });
+      case 'broadcastPinChanged':
+        return this.sendToUser(payload.userId, {
+          type: 'thread:pin_changed',
+          threadId: payload.threadId,
+          pinnedMessageId: payload.pinnedMessageId,
+        });
+      case 'broadcastThreadDeleted':
+        return this.sendToUser(payload.userId, {
+          type: 'thread:deleted',
+          threadId: payload.threadId,
+        });
+      case 'broadcastBlockChanged':
+        return this.sendToUser(payload.userId, {
+          type: 'block:changed',
+          blockedNumioNumber: payload.blockedNumioNumber,
+          blocked: payload.blocked,
+        });
+      case 'disconnectUser': {
+        const sockets = this.getUserSockets(payload.userId);
+        for (const sock of sockets) {
+          await this.handleSocketClose(sock);
+          safeClose(sock, 4003, 'Session revoked');
+        }
+        return sockets.length > 0;
+      }
+      default:
+        return false;
+    }
+  }
+
+  private async handleSocketClose(ws: WebSocket): Promise<void> {
+    const att = readAttachment(ws);
+    // Guard against duplicate webSocketError + webSocketClose callbacks on the same socket
+    if (att.closed) return;
+    writeAttachment(ws, { ...att, closed: true, authDeadline: undefined });
+
+    const userId = att.userId;
+    if (!userId) return;
+
+    // Only mark offline if the user has NO other active non-closed socket
+    if (this.isUserOnline(userId, ws)) {
+      return;
+    }
+
+    const lastSeenAt = new Date().toISOString();
+    this.ctx.waitUntil(this.writeLastSeen(userId, lastSeenAt));
+
+    const calls = await this.listActiveCalls();
+    let callsChanged = false;
+    for (const call of calls) {
+      if (call.callerId === userId || call.calleeId === userId) {
+        const otherId = call.callerId === userId ? call.calleeId : call.callerId;
+        const cleared = await this.clearCallRecord(call.callId);
+        if (cleared) {
+          callsChanged = true;
+          this.ctx.waitUntil(
+            this.recordCallLog(
+              cleared,
+              cleared.answeredAt ? 'completed' : cleared.callerId === userId ? 'cancelled' : 'missed'
+            )
+          );
+        }
+        this.sendToUser(otherId, { type: 'call:ended', callId: call.callId, reason: 'disconnect' });
+      }
+    }
+
+    if (callsChanged) {
+      await this.scheduleNextAlarm();
+    }
+
+    const peerIds = await this.getRelatedPeerIds(userId);
+    for (const peerId of peerIds) {
+      this.sendToUser(peerId, {
+        type: 'typing:update',
+        fromUserId: userId,
+        typing: false,
+      });
+      this.sendToUser(peerId, {
+        type: 'presence:update',
+        userId,
+        online: false,
+        lastSeenAt,
+      });
+    }
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    syncWorkerEnv(this.env);
+    const url = new URL(request.url);
+
+    if (url.pathname === '/internal/online-users' && request.method === 'GET') {
+      return Response.json({ onlineUserIds: this.getAllOnlineUserIds() });
+    }
+
+    if (url.pathname === '/internal/event' && request.method === 'POST') {
+      try {
+        const payload = (await request.json()) as InternalRealtimeEvent;
+        const delivered = await this.handleInternalEvent(payload);
+        return Response.json({ ok: true, delivered });
+      } catch {
+        return Response.json({ ok: false }, { status: 400 });
+      }
+    }
+
+    if (url.pathname === '/ws') {
+      const upgradeHeader = request.headers.get('upgrade');
+      if (!upgradeHeader || upgradeHeader.toLowerCase() !== 'websocket') {
+        return new Response('Expected Upgrade: websocket', { status: 426 });
+      }
+      if (!isOriginAllowed(request)) {
+        return new Response('Forbidden', { status: 403 });
+      }
+
+      const pair = new WebSocketPair();
+      const client = pair[0];
+      const server = pair[1];
+
+      // Authenticate upgrade cookie/bearer before accepting when available
+      const initialToken = extractTokenFromRequest(request);
+      let initialUser: AuthenticatedUser | null = null;
+      if (initialToken && isDatabaseConfigured()) {
+        try {
+          const session = await authenticateSessionToken(initialToken);
+          if (session) {
+            initialUser = session.user;
+          }
+        } catch {
+          // Allow post-connect auth message fallback before authDeadline
+        }
+      }
+
+      this.ctx.acceptWebSocket(server);
+
+      if (initialUser) {
+        writeAttachment(server, {
+          userId: initialUser.id,
+          numioNumber: initialUser.numioNumber,
+        });
+        this.ctx.waitUntil(this.registerAuthenticatedSocket(server, initialUser));
+      } else {
+        writeAttachment(server, {
+          authDeadline: Date.now() + AUTH_TIMEOUT_MS,
+        });
+        this.ctx.waitUntil(this.scheduleNextAlarm());
+      }
+
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    return new Response('Not found', { status: 404 });
+  }
+
+  async webSocketMessage(ws: WebSocket, rawMessage: string | ArrayBuffer): Promise<void> {
+    syncWorkerEnv(this.env);
+    const size = typeof rawMessage === 'string' ? rawMessage.length : rawMessage.byteLength;
+    if (size > MAX_WS_PAYLOAD_BYTES) {
+      safeClose(ws, 1009, 'Message too big');
+      return;
+    }
+
+    let text: string;
+    if (typeof rawMessage === 'string') {
+      text = rawMessage;
+    } else {
+      text = new TextDecoder().decode(rawMessage);
+    }
+
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    const type = typeof msg.type === 'string' ? msg.type : '';
+    if (type === 'ping') {
+      safeSend(ws, { type: 'pong' });
+      return;
+    }
+
+    const att = readAttachment(ws);
+    if (att.closed) return;
+
+    if (type === 'auth') {
+      if (att.userId) return;
+      const token = typeof msg.token === 'string' ? msg.token.trim() : '';
+      if (!token || !isDatabaseConfigured()) {
+        safeClose(ws, 4001, 'Unauthorized');
+        return;
+      }
+      try {
+        const session = await authenticateSessionToken(token);
+        if (!session) {
+          safeClose(ws, 4001, 'Unauthorized');
+          return;
+        }
+        await this.registerAuthenticatedSocket(ws, session.user);
+      } catch {
+        safeClose(ws, 4001, 'Unauthorized');
+      }
+      return;
+    }
+
+    if (!att.userId || !att.numioNumber) return;
+
+    if (type === 'presence:sync') {
+      const peerIds = await this.getRelatedPeerIds(att.userId);
+      const lastSeenByPeerId = await this.getPeerLastSeenMap(peerIds);
+      safeSend(ws, {
+        type: 'presence:sync_ok',
+        onlinePeerIds: this.getOnlineUsers(peerIds),
+        lastSeenByPeerId,
+      });
+      return;
+    }
+
+    if (type === 'typing:start' || type === 'typing:stop') {
+      const peerUserId = typeof msg.peerUserId === 'string' ? msg.peerUserId.trim() : '';
+      if (!peerUserId || peerUserId === att.userId || !this.isUserOnline(peerUserId)) {
+        return;
+      }
+      const isTyping = type === 'typing:start';
+      const allowed = await this.isTypingAllowed(att.userId, att.numioNumber, peerUserId);
+      if (!allowed) return;
+      this.sendToUser(peerUserId, {
+        type: 'typing:update',
+        fromUserId: att.userId,
+        fromNumioNumber: att.numioNumber,
+        typing: isTyping,
+      });
+      return;
+    }
+
+    if (type === 'call:invite') {
+      await this.handleCallInvite(ws, { id: att.userId, numioNumber: att.numioNumber }, msg);
+      return;
+    }
+
+    if (
+      type === 'call:accept' ||
+      type === 'call:reject' ||
+      type === 'call:end' ||
+      type === 'call:offer' ||
+      type === 'call:answer' ||
+      type === 'call:ice' ||
+      type === 'call:media_state'
+    ) {
+      await this.handleCallSignal(ws, att.userId, type, msg);
+    }
+  }
+
+  async webSocketClose(ws: WebSocket, _code: number, _reason: string, _wasClean: boolean): Promise<void> {
+    syncWorkerEnv(this.env);
+    await this.handleSocketClose(ws);
+  }
+
+  async webSocketError(ws: WebSocket, _error: unknown): Promise<void> {
+    syncWorkerEnv(this.env);
+    await this.handleSocketClose(ws);
+  }
+
+  async alarm(): Promise<void> {
+    syncWorkerEnv(this.env);
+    const now = Date.now();
+
+    // 1. Close sockets that never authenticated within 15s
+    for (const sock of this.ctx.getWebSockets()) {
+      const att = readAttachment(sock);
+      if (!att.closed && !att.userId && typeof att.authDeadline === 'number' && att.authDeadline <= now) {
+        writeAttachment(sock, { ...att, closed: true, authDeadline: undefined });
+        safeClose(sock, 4001, 'Unauthorized');
+      }
+    }
+
+    // 2. Expire ringing calls past 45s
+    const calls = await this.listActiveCalls();
+    for (const call of calls) {
+      if (call.status === 'ringing' && typeof call.ringDeadline === 'number' && call.ringDeadline <= now) {
+        const expired = await this.clearCallRecord(call.callId);
+        if (!expired) continue;
+        this.ctx.waitUntil(this.recordCallLog(expired, 'missed'));
+        this.sendToUser(expired.callerId, { type: 'call:rejected', callId: expired.callId, reason: 'timeout' });
+        this.sendToUser(expired.calleeId, { type: 'call:ended', callId: expired.callId, reason: 'timeout' });
+      }
+    }
+
+    await this.scheduleNextAlarm();
+  }
+}
