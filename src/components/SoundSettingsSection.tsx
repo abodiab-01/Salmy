@@ -37,8 +37,10 @@ export function SoundSettingsSection({ onPrefsChanged }: SoundSettingsSectionPro
       <div className="mt-4 divide-y divide-[#EEF1F5] border-y border-[#EEF1F5]">
         {/* Notification chime */}
         <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <Bell className="h-4 w-4 shrink-0 text-[#525D6A]" aria-hidden="true" />
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EFF4FF] text-[#1D63ED]">
+              <Bell className="h-4 w-4" aria-hidden="true" />
+            </span>
             <div className="min-w-0">
               <p className="text-[13.5px] font-semibold text-[#0D1117]">نغمة إشعارات الرسائل</p>
               <p className="text-[12px] text-[#687382]">صوت هادئ عند وصول رسالة جديدة.</p>
@@ -75,8 +77,10 @@ export function SoundSettingsSection({ onPrefsChanged }: SoundSettingsSectionPro
 
         {/* Call ringtone */}
         <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <PhoneCall className="h-4 w-4 shrink-0 text-[#525D6A]" aria-hidden="true" />
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#ECFDF5] text-[#059669]">
+              <PhoneCall className="h-4 w-4" aria-hidden="true" />
+            </span>
             <div className="min-w-0">
               <p className="text-[13.5px] font-semibold text-[#0D1117]">رنة المكالمات</p>
               <p className="text-[12px] text-[#687382]">نغمة رنين لطيفة للمكالمات الصوتية والفيديو.</p>
@@ -113,8 +117,10 @@ export function SoundSettingsSection({ onPrefsChanged }: SoundSettingsSectionPro
 
         {/* Send sound */}
         <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <Send className="h-4 w-4 shrink-0 text-[#525D6A]" aria-hidden="true" />
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F1F5F9] text-[#334155]">
+              <Send className="h-4 w-4" aria-hidden="true" />
+            </span>
             <div className="min-w-0">
               <p className="text-[13.5px] font-semibold text-[#0D1117]">صوت إرسال الرسائل</p>
               <p className="text-[12px] text-[#687382]">نقرة صوتية خفيفة عند إرسال رسالة.</p>

@@ -11,6 +11,10 @@ import {
   Megaphone,
   MessageSquare,
   Phone,
+  PhoneIncoming,
+  PhoneMissed,
+  PhoneOff,
+  PhoneOutgoing,
   Pin,
   PinOff,
   Plus,
@@ -27,6 +31,7 @@ import {
 } from 'lucide-react';
 import {
   ApiBlockedUser,
+  ApiCallLogItem,
   ApiContact,
   ApiError,
   ApiMessage,
@@ -40,6 +45,7 @@ import {
   deleteThread,
   fetchAttachmentBlob,
   fetchBlockedUsers,
+  fetchCallHistory,
   fetchContacts,
   fetchIceServers,
   fetchUserThreads,
@@ -71,6 +77,7 @@ import {
   useRealtime,
 } from '../lib/useRealtime';
 import { AccountView } from './AccountView';
+import { CallsView } from './CallsView';
 import { ContactsView } from './ContactsView';
 import { ActiveCallSession, CallOverlay } from './CallOverlay';
 import { ChatComposer, type OutgoingAttachmentPayload } from './ChatComposer';
@@ -87,8 +94,15 @@ import { QrCodeModal } from './QrCodeModal';
 import { QrScannerModal } from './QrScannerModal';
 import { formatLastSeen } from '../lib/presence';
 
-type AppTab = 'chats' | 'contacts' | 'account';
+type AppTab = 'chats' | 'calls' | 'contacts' | 'account';
 type ChatFilter = 'all' | 'unread';
+
+function formatInlineCallDuration(sec: number): string {
+  const safe = Math.max(0, Math.round(sec));
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
 
 interface NumioAppShellProps {
   token: string;
@@ -343,11 +357,18 @@ export function NumioAppShell({
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
 
-  // Presence clock tick (refreshes relative "آخر ظهور" display every 60s)
+  // Presence clock tick (refreshes relative "آخر ظهور" display every 15s when tab visible)
   const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
+  const requestPresenceSyncRef = useRef<() => boolean>(() => false);
   const typingStopTimerRef = useRef<number | null>(null);
   const typingSentForPeerRef = useRef<string | null>(null);
   const lastTypingSentAtRef = useRef<number>(0);
+
+  // Call history state
+  const [callHistory, setCallHistory] = useState<ApiCallLogItem[]>([]);
+  const [loadingCalls, setLoadingCalls] = useState(false);
+  const [callsError, setCallsError] = useState('');
+  const [unseenMissedCalls, setUnseenMissedCalls] = useState(0);
 
   // Blocks state
   const [blockedUsers, setBlockedUsers] = useState<ApiBlockedUser[]>([]);
@@ -577,6 +598,7 @@ export function NumioAppShell({
           }
           return normalized[0]?.id ?? null;
         });
+        requestPresenceSyncRef.current();
       } catch (err) {
         setThreadsError(err instanceof ApiError ? err.message : 'تعذر تحميل الدردشات.');
       } finally {
@@ -592,6 +614,7 @@ export function NumioAppShell({
     try {
       const list = await fetchContacts(token);
       setContacts(list);
+      requestPresenceSyncRef.current();
     } catch (err) {
       setContactsError(err instanceof ApiError ? err.message : 'تعذر تحميل جهات الاتصال.');
     } finally {
@@ -611,11 +634,25 @@ export function NumioAppShell({
     }
   }, [token]);
 
+  const loadCallHistory = useCallback(async () => {
+    setLoadingCalls(true);
+    setCallsError('');
+    try {
+      const list = await fetchCallHistory(token);
+      setCallHistory(list);
+    } catch (err) {
+      setCallsError(err instanceof ApiError ? err.message : 'تعذر تحميل سجل المكالمات.');
+    } finally {
+      setLoadingCalls(false);
+    }
+  }, [token]);
+
   useEffect(() => {
     void loadThreads();
     void loadContacts();
     void loadBlocks();
-  }, [loadThreads, loadContacts, loadBlocks]);
+    void loadCallHistory();
+  }, [loadThreads, loadContacts, loadBlocks, loadCallHistory]);
 
   const sendReadForThread = useCallback(
     (threadId: string) => {
@@ -678,9 +715,13 @@ export function NumioAppShell({
       });
 
       if (!threadFound) {
-        // Unknown brand-new thread initiated by another user — reload silently & chime unless muted!
+        // Unknown brand-new thread initiated by another user — reload silently & chime unless muted or call card!
         void loadThreads(undefined, true);
-        if (event.message.sender === 'them' && !mutedThreadIdsRef.current.has(event.threadId)) {
+        if (
+          event.message.sender === 'them' &&
+          !event.message.callMeta &&
+          !mutedThreadIdsRef.current.has(event.threadId)
+        ) {
           playMessageNotification();
         }
         return;
@@ -689,7 +730,10 @@ export function NumioAppShell({
       if (wasAdded && event.message.sender === 'them') {
         if (isViewingThisThread) {
           void markThreadRead(token, event.threadId).catch(() => {});
-        } else if (!mutedThreadIdsRef.current.has(event.threadId)) {
+        } else if (
+          !event.message.callMeta &&
+          !mutedThreadIdsRef.current.has(event.threadId)
+        ) {
           playMessageNotification();
         }
       }
@@ -1312,7 +1356,27 @@ export function NumioAppShell({
     [buildPeerConnection, cleanupMediaAndRtc, flushPendingCandidates, scheduleCallClose]
   );
 
-  const { connected, onlineUserIds, lastSeenMap, typingUserIds, sendEvent } = useRealtime({
+  const handleCallLogUpdated = useCallback((entry: ApiCallLogItem) => {
+    setCallHistory((prev) => {
+      const deduped = prev.filter((item) => item.id !== entry.id);
+      return [entry, ...deduped];
+    });
+    const isIncomingMissed =
+      entry.direction === 'incoming' &&
+      (entry.status === 'missed' || entry.status === 'busy' || entry.status === 'cancelled');
+    if (isIncomingMissed && activeTabRef.current !== 'calls') {
+      setUnseenMissedCalls((c) => c + 1);
+    }
+  }, []);
+
+  const {
+    connected,
+    onlineUserIds,
+    lastSeenMap,
+    typingUserIds,
+    sendEvent,
+    requestPresenceSync,
+  } = useRealtime({
     token,
     enabled: Boolean(user?.id),
     onNewMessage: handleRealtimeMessage,
@@ -1322,15 +1386,21 @@ export function NumioAppShell({
     onPinChanged: handleRealtimePinChanged,
     onThreadDeleted: handleRealtimeThreadDeleted,
     onBlockChanged: handleRealtimeBlockChanged,
+    onCallLogUpdated: handleCallLogUpdated,
     onCallEvent: (ev) => {
       void handleCallEvent(ev);
     },
   });
 
   sendRealtimeEventRef.current = sendEvent;
+  requestPresenceSyncRef.current = requestPresenceSync;
 
   useEffect(() => {
-    const id = window.setInterval(() => setPresenceNowMs(Date.now()), 60_000);
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setPresenceNowMs(Date.now());
+      }
+    }, 15_000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -2255,12 +2325,41 @@ export function NumioAppShell({
     }
   };
 
+  const handleOpenChatFromCall = useCallback(
+    async (entry: ApiCallLogItem) => {
+      const targetThread = threads.find(
+        (t) =>
+          (entry.threadId && t.id === entry.threadId) ||
+          (entry.peerNumioNumber && t.peerNumioNumber === entry.peerNumioNumber) ||
+          (entry.peerUserId && t.peerUserId === entry.peerUserId)
+      );
+      if (targetThread) {
+        setActiveTab('chats');
+        setActiveThreadId(targetThread.id);
+        setMobileThreadOpen(true);
+        sendReadForThread(targetThread.id);
+        return;
+      }
+      if (entry.threadId) {
+        await loadThreads(entry.threadId, true);
+        setActiveTab('chats');
+        setMobileThreadOpen(true);
+        sendReadForThread(entry.threadId);
+        return;
+      }
+      setActiveTab('chats');
+    },
+    [loadThreads, sendReadForThread, threads]
+  );
+
   const tabTitle =
     activeTab === 'chats'
       ? 'الدردشات'
-      : activeTab === 'contacts'
-        ? 'جهات إتصالي'
-        : 'حسابي';
+      : activeTab === 'calls'
+        ? 'المكالمات'
+        : activeTab === 'contacts'
+          ? 'جهات إتصالي'
+          : 'حسابي';
 
   const hideBottomBarOnMobileThread = activeTab === 'chats' && mobileThreadOpen;
   const activePeerOnline = Boolean(
@@ -2848,6 +2947,140 @@ export function NumioAppShell({
                           const isHighlighted = highlightedMsgId === msg.id;
                           const showActions = selectedMsgActionsId === msg.id;
                           const isDeleted = Boolean(msg.deletedForAll);
+                          const callMeta = !isDeleted ? msg.callMeta ?? null : null;
+
+                          if (callMeta) {
+                            const isMissedCall =
+                              callMeta.direction === 'incoming' &&
+                              (callMeta.status === 'missed' ||
+                                callMeta.status === 'busy' ||
+                                callMeta.status === 'cancelled');
+                            const isDeclinedCall = callMeta.status === 'declined';
+                            const isVideoCall = callMeta.callType === 'video';
+                            const CallDirIcon = isMissedCall
+                              ? PhoneMissed
+                              : isDeclinedCall
+                                ? PhoneOff
+                                : callMeta.direction === 'outgoing'
+                                  ? PhoneOutgoing
+                                  : PhoneIncoming;
+                            const callStatusTitle =
+                              callMeta.status === 'completed'
+                                ? isVideoCall
+                                  ? 'مكالمة فيديو'
+                                  : 'مكالمة صوتية'
+                                : callMeta.status === 'missed'
+                                  ? callMeta.direction === 'incoming'
+                                    ? isVideoCall
+                                      ? 'مكالمة فيديو فائتة'
+                                      : 'مكالمة صوتية فائتة'
+                                    : 'لم يتم الرد'
+                                  : callMeta.status === 'declined'
+                                    ? callMeta.direction === 'incoming'
+                                      ? 'مكالمة مرفوضة'
+                                      : 'تم رفض المكالمة'
+                                    : callMeta.status === 'busy'
+                                      ? 'الخط مشغول'
+                                      : callMeta.direction === 'outgoing'
+                                        ? 'مكالمة ملغاة'
+                                        : isVideoCall
+                                          ? 'مكالمة فيديو فائتة'
+                                          : 'مكالمة صوتية فائتة';
+                            const callSubtext =
+                              callMeta.status === 'completed'
+                                ? `${formatInlineCallDuration(callMeta.durationSec)} · ${msg.time}`
+                                : msg.time;
+                            const callAccentClass = isMissedCall || isDeclinedCall
+                              ? 'border-[#FECACA] bg-[#FEF2F2]/90'
+                              : isMe
+                                ? 'border-[#DCE6FA] bg-[#F5F8FF]'
+                                : 'border-[#E5E9F0] bg-white';
+                            const callIconBoxClass = isMissedCall || isDeclinedCall
+                              ? 'bg-[#FEE2E2] text-[#DC2626]'
+                              : callMeta.status === 'completed'
+                                ? 'bg-[#ECFDF5] text-[#059669]'
+                                : 'bg-[#EFF4FF] text-[#1D63ED]';
+
+                            return (
+                              <div
+                                key={msg.id}
+                                id={`msg-${msg.id}`}
+                                className={`flex w-full flex-col rounded-xl transition-colors duration-300 ${
+                                  isHighlighted ? 'bg-[#1D63ED]/10 px-2 py-1' : ''
+                                }`}
+                              >
+                                {showUnreadBar && (
+                                  <div className="my-2.5 flex items-center gap-3 text-[11px] font-medium text-[#1D63ED]">
+                                    <span className="h-px flex-1 bg-[#DCE6FA]" aria-hidden="true" />
+                                    <span>رسائل غير مقروءة</span>
+                                    <span className="h-px flex-1 bg-[#DCE6FA]" aria-hidden="true" />
+                                  </div>
+                                )}
+                                <div className="my-1 flex justify-center">
+                                  <div
+                                    className={`flex w-full max-w-[300px] items-center gap-2.5 rounded-2xl border px-3 py-2 shadow-[0_1px_2px_rgba(13,17,23,0.03)] ${callAccentClass}`}
+                                  >
+                                    <span
+                                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${callIconBoxClass}`}
+                                    >
+                                      <CallDirIcon className="h-[18px] w-[18px]" aria-hidden="true" />
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                      <p
+                                        className={`truncate text-[12.5px] font-semibold ${
+                                          isMissedCall || isDeclinedCall
+                                            ? 'text-[#DC2626]'
+                                            : 'text-[#0D1117]'
+                                        }`}
+                                      >
+                                        {callStatusTitle}
+                                      </p>
+                                      <p className="mt-0.5 text-[11px] text-[#64748B] tabular-nums">
+                                        {callSubtext}
+                                      </p>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      disabled={activePeerBlocked || !activeThread.peerUserId}
+                                      onClick={() =>
+                                        void startCall(callMeta.callType, {
+                                          threadId: activeThread.id,
+                                          peerUserId: activeThread.peerUserId,
+                                          name: activeThread.name,
+                                          number: activeThread.peerNumioNumber ?? null,
+                                          avatar: activeThread.avatar,
+                                          initials: activeThread.initials,
+                                        })
+                                      }
+                                      aria-label={
+                                        isVideoCall ? 'معاودة مكالمة فيديو' : 'معاودة مكالمة صوتية'
+                                      }
+                                      title={
+                                        activePeerBlocked
+                                          ? 'هذا الرقم محظور'
+                                          : isVideoCall
+                                            ? 'معاودة مكالمة فيديو'
+                                            : 'معاودة مكالمة صوتية'
+                                      }
+                                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition ${
+                                        activePeerBlocked || !activeThread.peerUserId
+                                          ? 'cursor-not-allowed text-[#CBD5E1]'
+                                          : isMissedCall || isDeclinedCall
+                                            ? 'bg-white text-[#DC2626] ring-1 ring-[#FECACA] hover:bg-[#FEE2E2]'
+                                            : 'bg-white text-[#1D63ED] ring-1 ring-[#DCE6FA] hover:bg-[#EFF4FF]'
+                                      }`}
+                                    >
+                                      {isVideoCall ? (
+                                        <Video className="h-4 w-4" aria-hidden="true" />
+                                      ) : (
+                                        <Phone className="h-4 w-4" aria-hidden="true" />
+                                      )}
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          }
 
                           return (
                             <div
@@ -3242,6 +3475,20 @@ export function NumioAppShell({
           </div>
         )}
 
+        {/* CALLS TAB — Call History Log */}
+        {activeTab === 'calls' && (
+          <CallsView
+            calls={callHistory}
+            onlineUserIds={onlineUserIds}
+            blockedNumbers={blockedNumbersSet}
+            loading={loadingCalls}
+            error={callsError}
+            onStartCall={startCall}
+            onOpenChat={(entry) => void handleOpenChatFromCall(entry)}
+            onRetry={() => void loadCallHistory()}
+          />
+        )}
+
         {/* CONTACTS TAB — Modern Smart Directory & Separate Blocked List */}
         {activeTab === 'contacts' && (
           <ContactsView
@@ -3273,15 +3520,8 @@ export function NumioAppShell({
             token={token}
             user={user}
             connected={connected}
-            threadsCount={threads.length}
-            contactsCount={contacts.length}
-            blockedCount={blockedUsers.length}
             onUserUpdated={onUserUpdated}
             onOpenQrModal={() => setQrModalOpen(true)}
-            onOpenTab={(tab) => {
-              setActiveTab(tab);
-              if (tab === 'chats') setMobileThreadOpen(false);
-            }}
             onOpenAdmin={onOpenAdmin}
             onLogout={onLogout}
             onNotify={showActionToast}
@@ -3296,7 +3536,7 @@ export function NumioAppShell({
         }`}
         aria-label="التنقل السفلي"
       >
-        <div className="mx-auto grid h-14 w-full max-w-[780px] grid-cols-3 items-center gap-1.5 px-3">
+        <div className="mx-auto grid h-14 w-full max-w-[780px] grid-cols-4 items-center gap-1 px-2 sm:gap-1.5 sm:px-3">
           <button
             type="button"
             onClick={() => {
@@ -3304,7 +3544,7 @@ export function NumioAppShell({
               setMobileThreadOpen(false);
             }}
             aria-current={activeTab === 'chats' ? 'page' : undefined}
-            className={`relative flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition-all duration-150 sm:flex-row sm:gap-2 ${
+            className={`relative flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 transition-all duration-150 sm:flex-row sm:gap-2 sm:px-2 ${
               activeTab === 'chats'
                 ? 'bg-[#EFF4FF] text-[#1D63ED]'
                 : 'text-[#64748B] hover:bg-[#F5F7FA] hover:text-[#0D1117]'
@@ -3329,9 +3569,39 @@ export function NumioAppShell({
 
           <button
             type="button"
+            onClick={() => {
+              setActiveTab('calls');
+              setUnseenMissedCalls(0);
+            }}
+            aria-current={activeTab === 'calls' ? 'page' : undefined}
+            className={`relative flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 transition-all duration-150 sm:flex-row sm:gap-2 sm:px-2 ${
+              activeTab === 'calls'
+                ? 'bg-[#EFF4FF] text-[#1D63ED]'
+                : 'text-[#64748B] hover:bg-[#F5F7FA] hover:text-[#0D1117]'
+            }`}
+          >
+            <span className="relative inline-flex">
+              <Phone
+                className="h-[18px] w-[18px]"
+                strokeWidth={activeTab === 'calls' ? 2.25 : 1.8}
+                aria-hidden="true"
+              />
+              {unseenMissedCalls > 0 && (
+                <span className="absolute -left-2 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#DC2626] px-1 text-[9.5px] font-bold text-white tabular-nums">
+                  {unseenMissedCalls > 99 ? '99+' : unseenMissedCalls}
+                </span>
+              )}
+            </span>
+            <span className={`whitespace-nowrap text-[10.5px] sm:text-[12.5px] ${activeTab === 'calls' ? 'font-semibold' : 'font-medium'}`}>
+              المكالمات
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('contacts')}
             aria-current={activeTab === 'contacts' ? 'page' : undefined}
-            className={`flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition-all duration-150 sm:flex-row sm:gap-2 ${
+            className={`flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 transition-all duration-150 sm:flex-row sm:gap-2 sm:px-2 ${
               activeTab === 'contacts'
                 ? 'bg-[#EFF4FF] text-[#1D63ED]'
                 : 'text-[#64748B] hover:bg-[#F5F7FA] hover:text-[#0D1117]'
@@ -3351,7 +3621,7 @@ export function NumioAppShell({
             type="button"
             onClick={() => setActiveTab('account')}
             aria-current={activeTab === 'account' ? 'page' : undefined}
-            className={`flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition-all duration-150 sm:flex-row sm:gap-2 ${
+            className={`flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 transition-all duration-150 sm:flex-row sm:gap-2 sm:px-2 ${
               activeTab === 'account'
                 ? 'bg-[#EFF4FF] text-[#1D63ED]'
                 : 'text-[#64748B] hover:bg-[#F5F7FA] hover:text-[#0D1117]'

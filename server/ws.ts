@@ -6,6 +6,15 @@ import { ensureSchema, getSiteConfig, getSql, isDatabaseConfigured } from './db.
 
 export type CallType = 'audio' | 'video';
 
+export type CallStatus = 'completed' | 'missed' | 'declined' | 'cancelled' | 'busy';
+
+export interface CallMeta {
+  callType: CallType;
+  status: CallStatus;
+  direction: 'outgoing' | 'incoming';
+  durationSec: number;
+}
+
 export interface RealtimeMessagePayload {
   id: string;
   sender: 'me' | 'them';
@@ -23,6 +32,7 @@ export interface RealtimeMessagePayload {
     durationSec: number | null;
     url: string;
   } | null;
+  callMeta?: CallMeta | null;
 }
 
 interface AuthedSocket extends WebSocket {
@@ -36,6 +46,8 @@ interface ActiveCall {
   callId: string;
   callerId: string;
   calleeId: string;
+  callerNumioNumber: string;
+  calleeNumioNumber: string;
   callType: CallType;
   status: 'ringing' | 'active';
   createdAt: number;
@@ -164,6 +176,7 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
 
   const userSockets = new Map<string, Set<AuthedSocket>>();
   const activeCalls = new Map<string, ActiveCall>();
+  const lastSeenCache = new Map<string, string>();
 
   const isUserOnline = (userId: string): boolean => {
     const set = userSockets.get(userId);
@@ -211,19 +224,193 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     return call;
   };
 
-  const recordCallLog = (call: ActiveCall, status: string) => {
+  const formatDurationShort = (sec: number): string => {
+    const safe = Math.max(0, Math.round(sec));
+    const m = Math.floor(safe / 60);
+    const s = safe % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const formatCallTime = (date: Date): string => {
+    try {
+      return date.toLocaleTimeString('ar-EG', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+        numberingSystem: 'latn',
+      });
+    } catch {
+      return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+    }
+  };
+
+  const buildCallMessageText = (callType: CallType, status: CallStatus, durationSec: number): string => {
+    const kindLabel = callType === 'video' ? 'مكالمة فيديو' : 'مكالمة صوتية';
+    if (status === 'completed') {
+      return durationSec > 0 ? `${kindLabel} · ${formatDurationShort(durationSec)}` : kindLabel;
+    }
+    if (status === 'missed') return `${kindLabel} فائتة`;
+    if (status === 'declined') return `${kindLabel} مرفوضة`;
+    if (status === 'busy') return `${kindLabel} · الخط مشغول`;
+    return `${kindLabel} ملغاة`;
+  };
+
+  const recordCallLog = (call: ActiveCall, rawStatus: string) => {
     if (!isDatabaseConfigured()) return;
+    const status: CallStatus =
+      rawStatus === 'completed' ||
+      rawStatus === 'missed' ||
+      rawStatus === 'declined' ||
+      rawStatus === 'cancelled' ||
+      rawStatus === 'busy'
+        ? rawStatus
+        : call.answeredAt
+          ? 'completed'
+          : 'missed';
     const durationSec = call.answeredAt
       ? Math.max(0, Math.round((Date.now() - call.answeredAt) / 1000))
       : 0;
+    const logId = crypto.randomUUID();
+    const now = new Date();
+    const createdAtIso = now.toISOString();
+    const timeStr = formatCallTime(now);
+    const bodyText = buildCallMessageText(call.callType, status, durationSec);
+
     void (async () => {
       try {
         await ensureSchema();
         const sql = getSql();
         await sql`
-          INSERT INTO call_logs (id, caller_user_id, callee_user_id, call_type, status, duration_sec)
-          VALUES (${crypto.randomUUID()}, ${call.callerId}, ${call.calleeId}, ${call.callType}, ${status}, ${durationSec})
+          INSERT INTO call_logs (id, caller_user_id, callee_user_id, call_type, status, duration_sec, created_at)
+          VALUES (${logId}, ${call.callerId}, ${call.calleeId}, ${call.callType}, ${status}, ${durationSec}, ${createdAtIso}::timestamptz)
         `;
+
+        // Resolve contact nicknames for both participants
+        const nicknameRows = await sql`
+          SELECT owner_user_id, contact_numio_number, nickname
+          FROM contacts
+          WHERE (owner_user_id = ${call.callerId} AND contact_numio_number = ${call.calleeNumioNumber})
+             OR (owner_user_id = ${call.calleeId} AND contact_numio_number = ${call.callerNumioNumber})
+        `;
+        let calleeLabelForCaller = call.calleeNumioNumber;
+        let callerLabelForCallee = call.callerNumioNumber;
+        for (const r of nicknameRows) {
+          const nick = String(r.nickname ?? '').trim();
+          if (!nick) continue;
+          if (String(r.owner_user_id) === call.callerId && String(r.contact_numio_number) === call.calleeNumioNumber) {
+            calleeLabelForCaller = nick;
+          } else if (String(r.owner_user_id) === call.calleeId && String(r.contact_numio_number) === call.callerNumioNumber) {
+            callerLabelForCallee = nick;
+          }
+        }
+
+        const callerThreadId = `${call.callerId}-num-${call.calleeNumioNumber}`;
+        const calleeThreadId = `${call.calleeId}-num-${call.callerNumioNumber}`;
+        const callerMsgId = crypto.randomUUID();
+        const calleeMsgId = crypto.randomUUID();
+
+        const callerMeta: CallMeta = {
+          callType: call.callType,
+          status,
+          direction: 'outgoing',
+          durationSec,
+        };
+        const calleeMeta: CallMeta = {
+          callType: call.callType,
+          status,
+          direction: 'incoming',
+          durationSec,
+        };
+
+        // Ensure threads exist for both sides and insert real call event messages
+        const callerInitials = calleeLabelForCaller === call.calleeNumioNumber ? 'N' : calleeLabelForCaller.slice(0, 1) || 'N';
+        const calleeInitials = callerLabelForCallee === call.callerNumioNumber ? 'N' : callerLabelForCallee.slice(0, 1) || 'N';
+
+        await sql`
+          INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
+          VALUES (${callerThreadId}, ${call.callerId}, ${call.calleeId}, ${call.calleeNumioNumber}, ${calleeLabelForCaller}, ${callerInitials}, '', ${call.calleeNumioNumber}, 0)
+          ON CONFLICT (id) DO NOTHING
+        `;
+        await sql`
+          INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
+          VALUES (${calleeThreadId}, ${call.calleeId}, ${call.callerId}, ${call.callerNumioNumber}, ${callerLabelForCallee}, ${calleeInitials}, '', ${call.callerNumioNumber}, 0)
+          ON CONFLICT (id) DO NOTHING
+        `;
+
+        await sql`
+          INSERT INTO messages (id, thread_id, user_id, sender, body, is_read, call_meta, created_at)
+          VALUES (${callerMsgId}, ${callerThreadId}, ${call.callerId}, 'me', ${bodyText}, TRUE, ${JSON.stringify(callerMeta)}::jsonb, ${createdAtIso}::timestamptz)
+        `;
+        await sql`
+          INSERT INTO messages (id, thread_id, user_id, sender, body, is_read, source_message_id, call_meta, created_at)
+          VALUES (${calleeMsgId}, ${calleeThreadId}, ${call.calleeId}, 'them', ${bodyText}, ${status === 'completed'}, ${callerMsgId}, ${JSON.stringify(calleeMeta)}::jsonb, ${createdAtIso}::timestamptz)
+        `;
+
+        // Push live chat call cards to BOTH participants immediately
+        sendToUser(call.callerId, {
+          type: 'message:new',
+          threadId: callerThreadId,
+          senderUserId: call.callerId,
+          senderNumioNumber: call.callerNumioNumber,
+          message: {
+            id: callerMsgId,
+            sender: 'me',
+            text: bodyText,
+            time: timeStr,
+            read: true,
+            createdAt: createdAtIso,
+            attachment: null,
+            callMeta: callerMeta,
+          },
+        });
+        sendToUser(call.calleeId, {
+          type: 'message:new',
+          threadId: calleeThreadId,
+          senderUserId: call.callerId,
+          senderNumioNumber: call.callerNumioNumber,
+          message: {
+            id: calleeMsgId,
+            sender: 'them',
+            text: bodyText,
+            time: timeStr,
+            read: status === 'completed',
+            createdAt: createdAtIso,
+            attachment: null,
+            callMeta: calleeMeta,
+          },
+        });
+
+        // Push live call history updates to BOTH participants immediately
+        sendToUser(call.callerId, {
+          type: 'call:log_updated',
+          entry: {
+            id: logId,
+            callType: call.callType,
+            status,
+            direction: 'outgoing',
+            durationSec,
+            createdAt: createdAtIso,
+            peerUserId: call.calleeId,
+            peerNumioNumber: call.calleeNumioNumber,
+            peerName: calleeLabelForCaller,
+            threadId: callerThreadId,
+          },
+        });
+        sendToUser(call.calleeId, {
+          type: 'call:log_updated',
+          entry: {
+            id: logId,
+            callType: call.callType,
+            status,
+            direction: 'incoming',
+            durationSec,
+            createdAt: createdAtIso,
+            peerUserId: call.callerId,
+            peerNumioNumber: call.callerNumioNumber,
+            peerName: callerLabelForCallee,
+            threadId: calleeThreadId,
+          },
+        });
       } catch {
         // non-fatal
       }
@@ -240,6 +427,7 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
   };
 
   const updateLastSeen = (userId: string, isoTime: string) => {
+    lastSeenCache.set(userId, isoTime);
     if (!isDatabaseConfigured()) return;
     void (async () => {
       try {
@@ -255,29 +443,40 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
   };
 
   const getPeerLastSeenMap = async (peerIds: string[]): Promise<Record<string, string>> => {
-    if (!isDatabaseConfigured() || peerIds.length === 0) return {};
+    const result: Record<string, string> = {};
+    if (peerIds.length === 0) return result;
+    for (const id of peerIds) {
+      const cached = lastSeenCache.get(id);
+      if (cached) result[id] = cached;
+    }
+    if (!isDatabaseConfigured()) return result;
     try {
       await ensureSchema();
       const sql = getSql();
       const rows = await sql`
         SELECT id, last_seen_at
         FROM users
-        WHERE id = ANY(${peerIds}::uuid[])
+        WHERE id::text = ANY(${peerIds}::text[])
           AND last_seen_at IS NOT NULL
       `;
-      const result: Record<string, string> = {};
       for (const row of rows) {
         if (row.id && row.last_seen_at) {
+          const uid = String(row.id);
           const d = new Date(String(row.last_seen_at));
           if (!Number.isNaN(d.getTime())) {
-            result[String(row.id)] = d.toISOString();
+            const dbIso = d.toISOString();
+            const existing = result[uid];
+            if (!existing || new Date(dbIso).getTime() >= new Date(existing).getTime()) {
+              result[uid] = dbIso;
+              lastSeenCache.set(uid, dbIso);
+            }
           }
         }
       }
-      return result;
     } catch {
-      return {};
+      // keep in-memory values
     }
+    return result;
   };
 
   const typingCheckCache = new Map<string, { allowed: boolean; expiresAt: number }>();
@@ -326,6 +525,8 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
           SELECT owner_user_id AS peer_id FROM threads WHERE peer_user_id = ${userId} AND owner_user_id IS NOT NULL
           UNION
           SELECT contact_user_id AS peer_id FROM contacts WHERE owner_user_id = ${userId} AND contact_user_id IS NOT NULL
+          UNION
+          SELECT owner_user_id AS peer_id FROM contacts WHERE contact_user_id = ${userId} AND owner_user_id IS NOT NULL
         ) rel
         WHERE peer_id <> ${userId}
       `;
@@ -493,6 +694,8 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         callId,
         callerId: caller.id,
         calleeId: peerUserId,
+        callerNumioNumber: caller.numioNumber,
+        calleeNumioNumber: peerNumioNumber,
         callType,
         status: 'ringing',
         createdAt: Date.now(),
@@ -664,6 +867,20 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
 
       if (!ws.userId) return;
 
+      if (type === 'presence:sync') {
+        const uid = ws.userId;
+        void (async () => {
+          const peerIds = await getRelatedPeerIds(uid);
+          const lastSeenByPeerId = await getPeerLastSeenMap(peerIds);
+          safeSend(ws, {
+            type: 'presence:sync_ok',
+            onlinePeerIds: getOnlineUsers(peerIds),
+            lastSeenByPeerId,
+          });
+        })();
+        return;
+      }
+
       if (type === 'typing:start' || type === 'typing:stop') {
         const sender = ws.user;
         const peerUserId = typeof msg.peerUserId === 'string' ? msg.peerUserId.trim() : '';
@@ -716,11 +933,17 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
           userSockets.delete(userId);
           const lastSeenAt = new Date().toISOString();
           updateLastSeen(userId, lastSeenAt);
-          // End any active calls if the user fully disconnected
+          // End & record any active calls if the user fully disconnected
           for (const [callId, call] of activeCalls.entries()) {
             if (call.callerId === userId || call.calleeId === userId) {
               const otherId = call.callerId === userId ? call.calleeId : call.callerId;
-              clearCallRecord(callId);
+              const cleared = clearCallRecord(callId);
+              if (cleared) {
+                recordCallLog(
+                  cleared,
+                  cleared.answeredAt ? 'completed' : cleared.callerId === userId ? 'cancelled' : 'missed'
+                );
+              }
               sendToUser(otherId, { type: 'call:ended', callId, reason: 'disconnect' });
             }
           }
@@ -758,7 +981,7 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         ws.terminate();
       }
     }
-  }, 25_000);
+  }, 15_000);
 
   wss.on('close', () => {
     clearInterval(heartbeat);

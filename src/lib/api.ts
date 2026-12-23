@@ -10,6 +10,13 @@ export interface ApiAttachment {
   url: string;
 }
 
+export interface CallMeta {
+  callType: 'audio' | 'video';
+  status: 'completed' | 'missed' | 'declined' | 'cancelled' | 'busy';
+  direction: 'outgoing' | 'incoming';
+  durationSec: number;
+}
+
 export interface ApiMessage {
   id: string;
   sender: 'me' | 'them';
@@ -19,6 +26,7 @@ export interface ApiMessage {
   deletedForAll?: boolean;
   createdAt?: string;
   attachment?: ApiAttachment | null;
+  callMeta?: CallMeta | null;
 }
 
 export interface ApiThread {
@@ -644,6 +652,26 @@ export async function unblockUser(token: string, numioNumber: string): Promise<v
     method: 'DELETE',
     headers: buildAuthHeaders(token),
   });
+}
+
+export interface ApiCallLogItem {
+  id: string;
+  callType: 'audio' | 'video';
+  status: 'completed' | 'missed' | 'declined' | 'cancelled' | 'busy';
+  direction: 'outgoing' | 'incoming';
+  durationSec: number;
+  createdAt: string;
+  peerUserId: string | null;
+  peerNumioNumber: string;
+  peerName: string;
+  threadId: string | null;
+}
+
+export async function fetchCallHistory(token: string): Promise<ApiCallLogItem[]> {
+  const data = await requestJson<{ calls: ApiCallLogItem[] }>('/api/calls/history', {
+    headers: buildAuthHeaders(token),
+  });
+  return Array.isArray(data.calls) ? data.calls : [];
 }
 
 export async function fetchIceServers(token: string): Promise<RTCIceServer[]> {

@@ -6,7 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { attachRealtimeServer, type RealtimeHub } from './server/ws.ts';
+import { attachRealtimeServer, type CallMeta, type RealtimeHub } from './server/ws.ts';
 import {
   createSession,
   hashPassword,
@@ -245,6 +245,29 @@ interface MessageRow {
   att_mime: string | null;
   att_size: number | null;
   att_duration: number | null;
+  call_meta: unknown;
+}
+
+function parseCallMeta(raw: unknown): CallMeta | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const callType = obj.callType === 'video' ? 'video' : obj.callType === 'audio' ? 'audio' : null;
+  const status =
+    obj.status === 'completed' ||
+    obj.status === 'missed' ||
+    obj.status === 'declined' ||
+    obj.status === 'cancelled' ||
+    obj.status === 'busy'
+      ? obj.status
+      : null;
+  const direction =
+    obj.direction === 'outgoing' || obj.direction === 'incoming' ? obj.direction : null;
+  const durationSec =
+    typeof obj.durationSec === 'number' && Number.isFinite(obj.durationSec)
+      ? Math.max(0, Math.round(obj.durationSec))
+      : 0;
+  if (!callType || !status || !direction) return null;
+  return { callType, status, direction, durationSec };
 }
 
 async function fetchThreadsWithMessages(ownerUserId: string | null) {
@@ -292,6 +315,7 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
   const messageRows = (await sql`
     SELECT m.id, m.thread_id, m.sender, m.body, m.is_read, m.deleted_for_all, m.created_at,
            m.attachment_id,
+           m.call_meta,
            a.kind AS att_kind,
            a.original_name AS att_name,
            a.mime_type AS att_mime,
@@ -314,6 +338,7 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
       deletedForAll: boolean;
       createdAt: string;
       attachment: MessageAttachmentMeta | null;
+      callMeta: CallMeta | null;
     }>
   >();
 
@@ -336,6 +361,7 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
             url: `/api/attachments/${String(row.attachment_id)}`,
           }
         : null;
+    const callMeta = !deletedForAll ? parseCallMeta(row.call_meta) : null;
     list.push({
       id: String(row.id),
       sender: row.sender === 'me' ? 'me' : 'them',
@@ -347,6 +373,7 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
         ? new Date().toISOString()
         : createdAtDate.toISOString(),
       attachment,
+      callMeta,
     });
     messagesByThread.set(tid, list);
   }
@@ -488,6 +515,81 @@ async function createApp() {
       }
     }
     res.json({ iceServers });
+  });
+
+  app.get('/api/calls/history', requireAuth, async (req: Request, res: Response) => {
+    if (!isDatabaseConfigured()) {
+      res.status(503).json({ error: MISSING_DB_MESSAGE });
+      return;
+    }
+    const userId = req.user!.id;
+    try {
+      await ensureSchema();
+      const sql = getSql();
+      const rows = (await sql`
+        SELECT cl.id,
+               cl.caller_user_id,
+               cl.callee_user_id,
+               cl.call_type,
+               cl.status,
+               cl.duration_sec,
+               cl.created_at,
+               u.numio_number AS peer_numio_number,
+               c.nickname AS peer_nickname
+        FROM call_logs cl
+        LEFT JOIN users u
+          ON u.id = CASE
+            WHEN cl.caller_user_id = ${userId} THEN cl.callee_user_id
+            ELSE cl.caller_user_id
+          END
+        LEFT JOIN contacts c
+          ON c.owner_user_id = ${userId}
+         AND u.numio_number IS NOT NULL
+         AND c.contact_numio_number = u.numio_number
+        WHERE cl.caller_user_id = ${userId} OR cl.callee_user_id = ${userId}
+        ORDER BY cl.created_at DESC
+        LIMIT 100
+      `) as Array<Record<string, unknown>>;
+
+      const calls = rows.map((row) => {
+        const callerId = row.caller_user_id ? String(row.caller_user_id) : '';
+        const calleeId = row.callee_user_id ? String(row.callee_user_id) : '';
+        const isOutgoing = callerId === userId;
+        const peerUserId = isOutgoing ? calleeId || null : callerId || null;
+        const peerNumioNumber = row.peer_numio_number ? String(row.peer_numio_number) : '';
+        const nickname = row.peer_nickname ? String(row.peer_nickname).trim() : '';
+        const peerName = nickname || peerNumioNumber || 'مستخدم Numio';
+        const rawStatus = String(row.status ?? 'missed');
+        const status =
+          rawStatus === 'completed' ||
+          rawStatus === 'missed' ||
+          rawStatus === 'declined' ||
+          rawStatus === 'cancelled' ||
+          rawStatus === 'busy'
+            ? rawStatus
+            : 'missed';
+        const createdAtDate =
+          row.created_at instanceof Date ? row.created_at : new Date(String(row.created_at));
+        return {
+          id: String(row.id),
+          callType: String(row.call_type) === 'video' ? 'video' : 'audio',
+          status,
+          direction: isOutgoing ? 'outgoing' : 'incoming',
+          durationSec: Number(row.duration_sec ?? 0),
+          createdAt: Number.isNaN(createdAtDate.getTime())
+            ? new Date().toISOString()
+            : createdAtDate.toISOString(),
+          peerUserId,
+          peerNumioNumber,
+          peerName,
+          threadId: peerNumioNumber ? `${userId}-num-${peerNumioNumber}` : null,
+        };
+      });
+
+      res.json({ calls });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تحميل سجل المكالمات.');
+    }
   });
 
   app.get('/api/preview/threads', async (_req: Request, res: Response) => {

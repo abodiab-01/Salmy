@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ApiMessage } from './api';
+import type { ApiCallLogItem, ApiMessage } from './api';
 
 export type CallType = 'audio' | 'video';
 
@@ -58,6 +58,7 @@ interface UseRealtimeOptions {
   onPinChanged?: (event: { threadId: string; pinnedMessageId: string | null }) => void;
   onThreadDeleted?: (event: { threadId: string }) => void;
   onBlockChanged?: (event: { blockedNumioNumber: string; blocked: boolean }) => void;
+  onCallLogUpdated?: (entry: ApiCallLogItem) => void;
   onCallEvent?: (event: RealtimeCallEvent) => void;
 }
 
@@ -71,6 +72,7 @@ export function useRealtime({
   onPinChanged,
   onThreadDeleted,
   onBlockChanged,
+  onCallLogUpdated,
   onCallEvent,
 }: UseRealtimeOptions) {
   const wsRef = useRef<WebSocket | null>(null);
@@ -88,6 +90,7 @@ export function useRealtime({
     onPinChanged,
     onThreadDeleted,
     onBlockChanged,
+    onCallLogUpdated,
     onCallEvent,
   });
   callbacksRef.current = {
@@ -98,6 +101,7 @@ export function useRealtime({
     onPinChanged,
     onThreadDeleted,
     onBlockChanged,
+    onCallLogUpdated,
     onCallEvent,
   };
 
@@ -113,6 +117,10 @@ export function useRealtime({
     }
     return false;
   }, []);
+
+  const requestPresenceSync = useCallback((): boolean => {
+    return sendEvent({ type: 'presence:sync' });
+  }, [sendEvent]);
 
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return;
@@ -147,7 +155,7 @@ export function useRealtime({
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'ping' }));
           }
-        }, 25_000);
+        }, 18_000);
       };
 
       ws.onmessage = (event) => {
@@ -159,8 +167,10 @@ export function useRealtime({
         }
 
         const type = typeof data.type === 'string' ? data.type : '';
-        if (type === 'auth:ok') {
-          setConnected(true);
+        if (type === 'auth:ok' || type === 'presence:sync_ok') {
+          if (type === 'auth:ok') {
+            setConnected(true);
+          }
           if (Array.isArray(data.onlinePeerIds)) {
             setOnlineUserIds(
               new Set(data.onlinePeerIds.filter((id): id is string => typeof id === 'string'))
@@ -171,7 +181,7 @@ export function useRealtime({
             for (const [k, v] of Object.entries(data.lastSeenByPeerId as Record<string, unknown>)) {
               if (typeof v === 'string' && v) incoming[k] = v;
             }
-            setLastSeenMap(incoming);
+            setLastSeenMap((prev) => ({ ...prev, ...incoming }));
           }
           return;
         }
@@ -313,6 +323,13 @@ export function useRealtime({
           return;
         }
 
+        if (type === 'call:log_updated') {
+          if (data.entry && typeof data.entry === 'object') {
+            callbacksRef.current.onCallLogUpdated?.(data.entry as ApiCallLogItem);
+          }
+          return;
+        }
+
         if (type.startsWith('call:')) {
           callbacksRef.current.onCallEvent?.(data as unknown as RealtimeCallEvent);
         }
@@ -344,10 +361,43 @@ export function useRealtime({
       reconnectTimer = window.setTimeout(connect, delay);
     };
 
+    const handleSyncTrigger = () => {
+      if (document.visibilityState === 'visible') {
+        const ws = wsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: 'presence:sync' }));
+          } catch {
+            // ignore
+          }
+        } else if (!closed && !ws) {
+          connect();
+        }
+      }
+    };
+
+    const handleOnline = () => {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: 'presence:sync' }));
+        } catch {
+          // ignore
+        }
+      } else if (!closed && !ws) {
+        connect();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleSyncTrigger);
+    window.addEventListener('online', handleOnline);
+
     connect();
 
     return () => {
       closed = true;
+      document.removeEventListener('visibilitychange', handleSyncTrigger);
+      window.removeEventListener('online', handleOnline);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (pingTimer !== null) window.clearInterval(pingTimer);
       if (wsRef.current) {
@@ -367,5 +417,12 @@ export function useRealtime({
     };
   }, [enabled, token]);
 
-  return { connected, onlineUserIds, lastSeenMap, typingUserIds, sendEvent };
+  return {
+    connected,
+    onlineUserIds,
+    lastSeenMap,
+    typingUserIds,
+    sendEvent,
+    requestPresenceSync,
+  };
 }

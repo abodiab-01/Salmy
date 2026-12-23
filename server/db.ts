@@ -552,6 +552,11 @@ export async function ensureSchema(): Promise<void> {
     `;
 
     await sql`
+      ALTER TABLE messages
+      ADD COLUMN IF NOT EXISTS call_meta JSONB
+    `;
+
+    await sql`
       CREATE INDEX IF NOT EXISTS messages_thread_id_created_idx ON messages(thread_id, created_at)
     `;
 
@@ -595,6 +600,14 @@ export async function ensureSchema(): Promise<void> {
 
     await sql`
       CREATE INDEX IF NOT EXISTS call_logs_created_idx ON call_logs(created_at DESC)
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS call_logs_caller_idx ON call_logs(caller_user_id, created_at DESC)
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS call_logs_callee_idx ON call_logs(callee_user_id, created_at DESC)
     `;
 
     await sql`
