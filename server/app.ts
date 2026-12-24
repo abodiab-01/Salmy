@@ -530,7 +530,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           ON c.owner_user_id = ${userId}
          AND u.numio_number IS NOT NULL
          AND c.contact_numio_number = u.numio_number
-        WHERE cl.caller_user_id = ${userId} OR cl.callee_user_id = ${userId}
+        WHERE (cl.caller_user_id = ${userId} AND cl.caller_deleted = FALSE)
+           OR (cl.callee_user_id = ${userId} AND cl.callee_deleted = FALSE)
         ORDER BY cl.created_at DESC
         LIMIT 100
       `) as Array<Record<string, unknown>>;
@@ -573,6 +574,38 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       res.json({ calls });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحميل سجل المكالمات.');
+    }
+  });
+
+  app.delete('/api/calls/history', requireAuth, async (req: Request, res: Response) => {
+    if (!isDatabaseConfigured()) {
+      res.status(503).json({ error: MISSING_DB_MESSAGE });
+      return;
+    }
+    const userId = req.user!.id;
+    try {
+      await ensureSchema();
+      const sql = getSql();
+      await sql.transaction([
+        sql`
+          UPDATE call_logs
+          SET caller_deleted = TRUE
+          WHERE caller_user_id = ${userId} AND caller_deleted = FALSE
+        `,
+        sql`
+          UPDATE call_logs
+          SET callee_deleted = TRUE
+          WHERE callee_user_id = ${userId} AND callee_deleted = FALSE
+        `,
+        sql`
+          DELETE FROM call_logs
+          WHERE (caller_deleted = TRUE OR caller_user_id IS NULL)
+            AND (callee_deleted = TRUE OR callee_user_id IS NULL)
+        `,
+      ]);
+      res.json({ ok: true });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر مسح سجل المكالمات.');
     }
   });
 

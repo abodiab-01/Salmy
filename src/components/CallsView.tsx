@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   MessageSquare,
   Phone,
@@ -7,10 +7,11 @@ import {
   PhoneOff,
   PhoneOutgoing,
   Search,
+  Trash2,
   Video,
   X,
 } from 'lucide-react';
-import { ApiCallLogItem } from '../lib/api';
+import { ApiCallLogItem, ApiError } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
 import { CallType } from '../lib/useRealtime';
 
@@ -33,6 +34,7 @@ interface CallsViewProps {
   onStartCall: (type: CallType, peer: CallPeerTarget) => void;
   onOpenChat: (entry: ApiCallLogItem) => void;
   onRetry: () => void;
+  onClearAll: () => Promise<void>;
 }
 
 const AVATAR_TONES = [
@@ -130,9 +132,41 @@ export function CallsView({
   onStartCall,
   onOpenChat,
   onRetry,
+  onClearAll,
 }: CallsViewProps) {
   const [filter, setFilter] = useState<CallFilter>('all');
   const [search, setSearch] = useState('');
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState('');
+
+  useEffect(() => {
+    if (!confirmClearOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !clearing) {
+        setConfirmClearOpen(false);
+        setClearError('');
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [confirmClearOpen, clearing]);
+
+  const handleConfirmClearAll = async () => {
+    if (clearing) return;
+    setClearing(true);
+    setClearError('');
+    try {
+      await onClearAll();
+      setConfirmClearOpen(false);
+    } catch (err) {
+      setClearError(
+        err instanceof ApiError ? err.message : 'تعذر مسح سجل المكالمات، حاول مجدداً.'
+      );
+    } finally {
+      setClearing(false);
+    }
+  };
 
   const counts = useMemo(() => {
     let missed = 0;
@@ -182,30 +216,48 @@ export function CallsView({
   ];
 
   return (
-    <div className="flex h-full w-full flex-col overflow-y-auto bg-[#F4F5F7]">
-      {/* Sticky Architectural Search & Underline Tabs */}
-      <div className="sticky top-0 z-20 border-b border-[#DCE0E7] bg-white">
+    <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#F4F5F7]">
+      {/* Fixed Architectural Search, Clear Action & Underline Tabs */}
+      <div className="z-20 shrink-0 border-b border-[#DCE0E7] bg-white">
         <div className="mx-auto w-full max-w-[820px] px-4 pt-3 sm:px-6">
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="ابحث بالاسم أو رقم Numio..."
-              className="h-10 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pl-9 pr-10 text-[13.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
-            />
-            {search && (
+          <div className="flex items-center gap-2">
+            <div className="relative min-w-0 flex-1">
+              <Search
+                className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="ابحث بالاسم أو رقم Numio..."
+                className="h-10 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pl-9 pr-10 text-[13.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="مسح البحث"
+                  className="absolute left-2.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] transition hover:bg-[#E2E6EC] hover:text-[#080B12]"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            {calls.length > 0 && (
               <button
                 type="button"
-                onClick={() => setSearch('')}
-                aria-label="مسح البحث"
-                className="absolute left-2.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] transition hover:bg-[#E2E6EC] hover:text-[#080B12]"
+                onClick={() => {
+                  setClearError('');
+                  setConfirmClearOpen(true);
+                }}
+                aria-label="مسح سجل المكالمات بالكامل"
+                title="مسح سجل المكالمات بالكامل"
+                className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#DCE0E7] bg-white px-3 text-[12.5px] font-medium text-[#525D6A] transition-colors hover:border-[#F3D3CF] hover:bg-[#FFF5F4] hover:text-[#DC2626] active:bg-[#FEE2E2]"
               >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>مسح الكل</span>
               </button>
             )}
           </div>
@@ -252,8 +304,9 @@ export function CallsView({
         </div>
       </div>
 
-      {/* Content */}
-      <div className="mx-auto flex w-full max-w-[820px] flex-1 flex-col px-4 pb-8 pt-4 sm:px-6">
+      {/* Dedicated Scrollable Call Log Pane */}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch]">
+        <div className="mx-auto flex min-h-full w-full max-w-[820px] flex-col px-4 pb-10 pt-4 sm:px-6">
         {error && (
           <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[12.5px] text-[#B91C1C]">
             <span>{error}</span>
@@ -461,7 +514,107 @@ export function CallsView({
             ))}
           </div>
         )}
+        </div>
       </div>
+
+      {/* Obsidian & Paper Clear Call History Confirmation Dialog */}
+      {confirmClearOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#080B12]/65 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="clear-calls-dialog-title"
+          onClick={() => {
+            if (!clearing) {
+              setConfirmClearOpen(false);
+              setClearError('');
+            }
+          }}
+        >
+          <div
+            className="animate-modal-enter w-full max-w-[400px] overflow-hidden rounded-xl border border-[#DCE0E7] bg-white shadow-[0_28px_60px_-20px_rgba(8,11,18,0.45)]"
+            role="alertdialog"
+            aria-describedby="clear-calls-dialog-desc"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Obsidian Header Strip */}
+            <div className="numio-obsidian-grid flex items-center justify-between border-b border-white/10 bg-[#080B12] px-5 py-4 text-white">
+              <div className="flex items-center gap-3">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#DC2626]/40 bg-[#DC2626]/15 text-[#FCA5A5]">
+                  <Trash2 className="h-[18px] w-[18px]" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2
+                    id="clear-calls-dialog-title"
+                    className="text-[15px] font-semibold text-white"
+                  >
+                    مسح سجل المكالمات بالكامل
+                  </h2>
+                  <p className="font-id text-[11px] text-white/60">
+                    {calls.length} سجل
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={clearing}
+                onClick={() => {
+                  setConfirmClearOpen(false);
+                  setClearError('');
+                }}
+                aria-label="إغلاق"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/65 transition hover:bg-white/10 hover:text-white disabled:opacity-50"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="px-5 py-4">
+              <p
+                id="clear-calls-dialog-desc"
+                className="text-[13.5px] leading-relaxed text-[#334155]"
+              >
+                هل تريد حذف جميع المكالمات الصادرة والواردة والفائتة من سجلك؟ لن يؤثر ذلك على
+                سجل الطرف الآخر ولا يمكن التراجع عن هذا الإجراء.
+              </p>
+
+              {clearError && (
+                <p
+                  className="mt-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[12.5px] font-medium text-[#B91C1C]"
+                  role="alert"
+                >
+                  {clearError}
+                </p>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="flex items-center justify-end gap-2 border-t border-[#E6EAF0] bg-[#F4F5F7] px-5 py-3">
+              <button
+                type="button"
+                disabled={clearing}
+                onClick={() => {
+                  setConfirmClearOpen(false);
+                  setClearError('');
+                }}
+                className="inline-flex h-9.5 items-center justify-center rounded-lg border border-[#CFD6E0] bg-white px-4 text-[13px] font-medium text-[#080B12] transition hover:bg-[#F8FAFC] disabled:opacity-50"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={clearing}
+                onClick={() => void handleConfirmClearAll()}
+                className="inline-flex h-9.5 items-center justify-center gap-1.5 rounded-lg bg-[#DC2626] px-4 text-[13px] font-semibold text-white transition hover:bg-[#B91C1C] disabled:opacity-60"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{clearing ? 'جاري المسح...' : 'مسح السجل بالكامل'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

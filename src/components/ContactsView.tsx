@@ -527,9 +527,9 @@ export function ContactsView({
   };
 
   return (
-    <div className="relative h-full w-full overflow-y-auto bg-white pb-24">
-      {/* Sticky Editorial Toolbar: Search + Underline Filter Tabs */}
-      <div className="sticky top-0 z-20 border-b border-[#DCE0E7] bg-white">
+    <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-white">
+      {/* Fixed Editorial Toolbar: Search + Underline Filter Tabs */}
+      <div className="z-20 shrink-0 border-b border-[#DCE0E7] bg-white">
         <div className="mx-auto w-full max-w-[1040px] px-4 pt-3 sm:px-6 lg:px-8">
           <div className="relative min-w-0 flex-1">
             <Search
@@ -610,6 +610,8 @@ export function ContactsView({
         </div>
       </div>
 
+      {/* Dedicated Scrollable Directory Pane */}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-24 [-webkit-overflow-scrolling:touch]">
       {contactsError && filter !== 'blocked' && (
         <div
           className="border-b border-[#F3D3CF] bg-[#FFF6F5] px-4 py-2.5 text-[12.5px] font-medium text-[#DC2626]"
@@ -865,6 +867,7 @@ export function ContactsView({
           </>
         )}
       </div>
+      </div>
 
       {/* Floating Add Button (Dialpad Launcher) */}
       {filter !== 'blocked' && (
@@ -873,7 +876,7 @@ export function ContactsView({
           onClick={onOpenAddContact}
           aria-label="إضافة جهة اتصال"
           title="لوحة الأرقام وإضافة جهة اتصال"
-          className="fixed bottom-[70px] left-4 z-30 inline-flex h-14 w-14 items-center justify-center rounded-xl bg-[#080B12] text-white shadow-[0_14px_30px_-8px_rgba(8,11,18,0.48)] transition-all duration-150 hover:scale-[1.04] hover:bg-[#1D63ED] active:scale-95 sm:bottom-[80px] sm:left-8"
+          className="absolute bottom-4 left-4 z-30 inline-flex h-14 w-14 items-center justify-center rounded-xl bg-[#080B12] text-white shadow-[0_14px_30px_-8px_rgba(8,11,18,0.48)] transition-all duration-150 hover:scale-[1.04] hover:bg-[#1D63ED] active:scale-95 sm:bottom-6 sm:left-8"
         >
           <Plus className="h-6 w-6" strokeWidth={2.25} aria-hidden="true" />
         </button>

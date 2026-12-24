@@ -45,6 +45,7 @@ import {
   deleteThread,
   fetchAttachmentBlob,
   fetchBlockedUsers,
+  clearCallHistory,
   fetchCallHistory,
   fetchContacts,
   fetchIceServers,
@@ -2042,6 +2043,13 @@ export function NumioAppShell({
     }, 2200);
   }, []);
 
+  const handleClearCallHistory = useCallback(async () => {
+    await clearCallHistory(token);
+    setCallHistory([]);
+    setCallsError('');
+    showActionToast('تم مسح سجل المكالمات بالكامل');
+  }, [token, showActionToast]);
+
   const cancelLongPress = useCallback(() => {
     if (longPressTimerRef.current !== null) {
       window.clearTimeout(longPressTimerRef.current);
@@ -2482,7 +2490,7 @@ export function NumioAppShell({
   }, [activeThread]);
 
   return (
-    <div className="flex h-[100dvh] w-full flex-col bg-[#F6F8FB] text-[#0D1117]">
+    <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#F6F8FB] text-[#0D1117]">
       {/* Unified Obsidian Top Command Bar */}
       <header
         className={`shrink-0 border-b border-white/10 bg-[#080B12] text-white ${
@@ -2530,7 +2538,7 @@ export function NumioAppShell({
 
       {/* Main Workspace */}
       <main
-        className={`w-full flex-1 overflow-hidden ${hideBottomBarOnMobileThread ? 'pb-0' : 'pb-14'}`}
+        className={`w-full min-h-0 flex-1 overflow-hidden ${hideBottomBarOnMobileThread ? 'pb-0' : 'pb-14'}`}
       >
         {/* CHATS TAB — Compact 2/3-Column Split */}
         {activeTab === 'chats' && (
@@ -3571,6 +3579,7 @@ export function NumioAppShell({
             onStartCall={startCall}
             onOpenChat={(entry) => void handleOpenChatFromCall(entry)}
             onRetry={() => void loadCallHistory()}
+            onClearAll={handleClearCallHistory}
           />
         )}
 

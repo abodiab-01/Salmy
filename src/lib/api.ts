@@ -691,6 +691,13 @@ export async function fetchCallHistory(token: string): Promise<ApiCallLogItem[]>
   return Array.isArray(data.calls) ? data.calls : [];
 }
 
+export async function clearCallHistory(token: string): Promise<void> {
+  await requestJson<{ ok: boolean }>('/api/calls/history', {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
+  });
+}
+
 export async function fetchIceServers(token: string): Promise<RTCIceServer[]> {
   const data = await requestJson<{ iceServers: RTCIceServer[] }>('/api/calls/ice-servers', {
     headers: buildAuthHeaders(token),

@@ -309,7 +309,7 @@ export async function generateUniqueNumioNumber(): Promise<{
 }
 
 const EXPECTED_SCHEMA_TABLES = 13;
-const EXPECTED_MIGRATED_COLUMNS = 25;
+const EXPECTED_MIGRATED_COLUMNS = 27;
 
 export async function ensureSchema(): Promise<void> {
   const sql = getSql();
@@ -338,6 +338,7 @@ export async function ensureSchema(): Promise<void> {
              OR (table_name = 'admin_sessions' AND column_name IN ('encrypted_payload','key_version','last_active_at','revoked_at'))
              OR (table_name = 'threads' AND column_name IN ('peer_user_id','peer_numio_number','pinned_message_id'))
              OR (table_name = 'messages' AND column_name IN ('attachment_id','source_message_id','deleted_for_all','deleted_at','call_meta'))
+             OR (table_name = 'call_logs' AND column_name IN ('caller_deleted','callee_deleted'))
            )) AS migrated_col_count,
         (SELECT EXISTS(
            SELECT 1 FROM information_schema.columns
@@ -572,9 +573,13 @@ export async function ensureSchema(): Promise<void> {
           call_type TEXT NOT NULL CHECK (call_type IN ('audio', 'video')),
           status TEXT NOT NULL,
           duration_sec INT NOT NULL DEFAULT 0,
+          caller_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+          callee_deleted BOOLEAN NOT NULL DEFAULT FALSE,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `,
+      sql`ALTER TABLE call_logs ADD COLUMN IF NOT EXISTS caller_deleted BOOLEAN NOT NULL DEFAULT FALSE`,
+      sql`ALTER TABLE call_logs ADD COLUMN IF NOT EXISTS callee_deleted BOOLEAN NOT NULL DEFAULT FALSE`,
       sql`CREATE INDEX IF NOT EXISTS call_logs_created_idx ON call_logs(created_at DESC)`,
       sql`CREATE INDEX IF NOT EXISTS call_logs_caller_idx ON call_logs(caller_user_id, created_at DESC)`,
       sql`CREATE INDEX IF NOT EXISTS call_logs_callee_idx ON call_logs(callee_user_id, created_at DESC)`,

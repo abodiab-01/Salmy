@@ -10,6 +10,7 @@ const EXPECTED_API_ROUTES = [
   'GET /api/site/config',
   'GET /api/calls/ice-servers',
   'GET /api/calls/history',
+  'DELETE /api/calls/history',
   'GET /api/preview/threads',
   'GET /api/auth/generate-number',
   'POST /api/auth/signup',
@@ -126,7 +127,7 @@ function verifyStaticChecks() {
     'RealtimeHubDO must iterate getWebSockets() and check attachment.userId instead of tags'
   );
 
-  console.log('[PASS] Static route parity: 62/62 API routes in server/app.ts + GET * in server.ts (63 total)');
+  console.log('[PASS] Static route parity: 63/63 API routes in server/app.ts + GET * in server.ts (64 total)');
   console.log('[PASS] Static isolation: zero forbidden imports in Worker files; zero Cloudflare imports in Render files');
   console.log('[PASS] Static DO safety: uses attachment.userId lookup instead of post-accept tags');
 }
