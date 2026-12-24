@@ -47,7 +47,6 @@ import {
   isDatabaseConfigured,
   saveAllowedPrefixes,
   saveSiteConfig,
-  seedStarterThreadsForUser,
   writeAdminAuditLog,
 } from './db.ts';
 
@@ -247,17 +246,12 @@ function parseCallMeta(raw: unknown): CallMeta | null {
 }
 
 async function fetchThreadsWithMessages(ownerUserId: string | null) {
+  if (ownerUserId === null) {
+    return [];
+  }
   const sql = getSql();
 
-  const threadRows = (
-    ownerUserId === null
-      ? await sql`
-          SELECT id, name, initials, avatar, subtitle, NULL::uuid AS peer_user_id, peer_numio_number, pinned_message_id, sort_order
-          FROM threads
-          WHERE owner_user_id IS NULL
-          ORDER BY sort_order ASC, created_at ASC
-        `
-      : await sql`
+  const threadRows = (await sql`
           SELECT t.id,
                  CASE
                    WHEN t.peer_numio_number IS NOT NULL THEN COALESCE(NULLIF(BTRIM(c.nickname), ''), t.peer_numio_number)
@@ -280,8 +274,7 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
            AND u.numio_number = t.peer_numio_number
           WHERE t.owner_user_id = ${ownerUserId}
           ORDER BY t.sort_order ASC, t.created_at DESC
-        `
-  ) as ThreadRow[];
+        `) as ThreadRow[];
 
   if (threadRows.length === 0) {
     return [];
@@ -560,18 +553,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
   });
 
-  app.get('/api/preview/threads', async (_req: Request, res: Response) => {
-    if (!isDatabaseConfigured()) {
-      res.status(503).json({ error: MISSING_DB_MESSAGE });
-      return;
-    }
-    try {
-      await ensureSchema();
-      const threads = await fetchThreadsWithMessages(null);
-      res.json({ threads });
-    } catch (err) {
-      handleDbError(res, err, 'تعذر تحميل محادثات المعاينة.');
-    }
+  app.get('/api/preview/threads', (_req: Request, res: Response) => {
+    res.json({ threads: [] });
   });
 
   // Generate a unique 11-digit Numio number randomly from configured 2-digit prefixes
@@ -654,7 +637,6 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         VALUES (${userId}, ${numioNumber}, ${displayName}, ${normalizedEmail}, ${passwordHash})
       `;
 
-      await seedStarterThreadsForUser(userId);
       const token = await createSession(userId, req, res);
 
       res.status(201).json({

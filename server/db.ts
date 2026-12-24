@@ -77,16 +77,6 @@ export function formatDatabaseError(err: unknown): FormattedDatabaseError {
   };
 }
 
-export interface ThreadSeedItem {
-  slug: string;
-  name: string;
-  initials: string;
-  avatar: string;
-  subtitle: string;
-  sortOrder: number;
-  messages: Array<{ sender: 'them' | 'me'; body: string; isRead?: boolean }>;
-}
-
 export const DEFAULT_ALLOWED_PREFIXES = [
   '01',
   '02',
@@ -155,48 +145,6 @@ export function sanitizeSiteConfig(input: unknown): SiteConfig {
       typeof src.siteNotice === 'string' ? src.siteNotice.trim().slice(0, 280) : '',
   };
 }
-
-export const STARTER_THREADS: ThreadSeedItem[] = [
-  {
-    slug: 'sara',
-    name: 'سارة',
-    initials: 'س',
-    avatar: '/src/assets/images/hero_avatar_sara_1797821576823.jpg',
-    subtitle: 'محادثة خاصة',
-    sortOrder: 1,
-    messages: [
-      { sender: 'them', body: 'صباح الخير، هل التصميم النهائي جاهز للمراجعة؟' },
-      { sender: 'me', body: 'صباح النور، نعم أرسلته الآن بنسخته الخفيفة.', isRead: true },
-      { sender: 'them', body: 'واضح وسريع جداً، أحببت بساطة الواجهة.' },
-    ],
-  },
-  {
-    slug: 'omar',
-    name: 'عمر',
-    initials: 'ع',
-    avatar: '/src/assets/images/hero_avatar_omar_1797821575033.jpg',
-    subtitle: 'فريق المنتج',
-    sortOrder: 2,
-    messages: [
-      { sender: 'me', body: 'أضفت ملاحظات الاجتماع القادم هنا حتى يراها الجميع.', isRead: true },
-      { sender: 'them', body: 'ممتاز، سأراجعها قبل الساعة الثانية عشرة.' },
-      { sender: 'them', body: 'هل نبدأ بمكالمة سريعة اليوم؟' },
-    ],
-  },
-  {
-    slug: 'nadia',
-    name: 'نادية',
-    initials: 'ن',
-    avatar: '/src/assets/images/hero_avatar_nadia_1797821574896.jpg',
-    subtitle: 'محادثة خاصة',
-    sortOrder: 3,
-    messages: [
-      { sender: 'them', body: 'جربت التطبيق على الكمبيوتر والهاتف معاً.' },
-      { sender: 'me', body: 'كيف كانت المزامنة بين الجهازين؟', isRead: true },
-      { sender: 'them', body: 'لحظية تماماً بدون أي إعادة تحميل.' },
-    ],
-  },
-];
 
 let cachedSql: NeonQueryFunction<false, false> | null = null;
 let cachedUrl: string | null = null;
@@ -669,36 +617,6 @@ export async function ensureSchema(): Promise<void> {
       await sql.transaction(migrationOps);
     }
 
-    const existingPreview = await sql`
-      SELECT COUNT(*)::int AS count FROM threads WHERE owner_user_id IS NULL
-    `;
-    const previewCount = Number(existingPreview[0]?.count ?? 0);
-
-    if (previewCount === 0) {
-      const baseTime = Date.now() - 1000 * 60 * 60;
-      const previewQueries = [];
-      for (const item of STARTER_THREADS) {
-        const threadId = `preview-${item.slug}`;
-        previewQueries.push(sql`
-          INSERT INTO threads (id, owner_user_id, name, initials, avatar, subtitle, sort_order)
-          VALUES (${threadId}, NULL, ${item.name}, ${item.initials}, ${item.avatar}, ${item.subtitle}, ${item.sortOrder})
-          ON CONFLICT (id) DO NOTHING
-        `);
-
-        for (let i = 0; i < item.messages.length; i += 1) {
-          const msg = item.messages[i];
-          const createdAt = new Date(baseTime + item.sortOrder * 600000 + i * 60000).toISOString();
-          previewQueries.push(sql`
-            INSERT INTO messages (id, thread_id, user_id, sender, body, is_read, created_at)
-            VALUES (${crypto.randomUUID()}, ${threadId}, NULL, ${msg.sender}, ${msg.body}, ${Boolean(msg.isRead)}, ${createdAt})
-          `);
-        }
-      }
-      if (previewQueries.length > 0) {
-        await sql.transaction(previewQueries);
-      }
-    }
-
     // Seed default ADMIN_NUMBER account idempotently outside the DDL transaction.
     // Avoid ON CONFLICT (numio_number) because older schemas may only have a partial unique index.
     const rawAdminNumber = (process.env.ADMIN_NUMBER?.trim() || '00100200300').replace(/\D/g, '');
@@ -763,28 +681,5 @@ export async function ensureSchema(): Promise<void> {
     const info = formatDatabaseError(err);
     console.error('Database schema initialization failed:', JSON.stringify(info));
     throw new DatabaseQueryError('Failed to initialize database schema', { cause: err });
-  }
-}
-
-export async function seedStarterThreadsForUser(userId: string): Promise<void> {
-  const sql = getSql();
-  const baseTime = Date.now() - 1000 * 60 * 45;
-
-  for (const item of STARTER_THREADS) {
-    const threadId = `${userId}-${item.slug}`;
-    await sql`
-      INSERT INTO threads (id, owner_user_id, name, initials, avatar, subtitle, sort_order)
-      VALUES (${threadId}, ${userId}, ${item.name}, ${item.initials}, ${item.avatar}, ${item.subtitle}, ${item.sortOrder})
-      ON CONFLICT (id) DO NOTHING
-    `;
-
-    for (let i = 0; i < item.messages.length; i += 1) {
-      const msg = item.messages[i];
-      const createdAt = new Date(baseTime + item.sortOrder * 300000 + i * 60000).toISOString();
-      await sql`
-        INSERT INTO messages (id, thread_id, user_id, sender, body, is_read, created_at)
-        VALUES (${crypto.randomUUID()}, ${threadId}, ${userId}, ${msg.sender}, ${msg.body}, ${Boolean(msg.isRead)}, ${createdAt})
-      `;
-    }
   }
 }

@@ -158,6 +158,18 @@ export default function App() {
     );
   }
 
+  // Dedicated full-screen Signup / Login view (also usable during maintenance for Admin login)
+  if (authOpen && (!activeUser || (siteConfig?.maintenanceMode && !activeUser.isAdmin))) {
+    return (
+      <AuthModal
+        isOpen={authOpen}
+        initialMode={authMode}
+        onClose={() => setAuthOpen(false)}
+        onSuccess={handleAuthSuccess}
+      />
+    );
+  }
+
   // Maintenance mode blocks non-admin visitors while still allowing Admin sign-in
   if (siteConfig?.maintenanceMode && !activeUser?.isAdmin) {
     return (
@@ -194,13 +206,6 @@ export default function App() {
             )}
           </div>
         </div>
-
-        <AuthModal
-          isOpen={authOpen}
-          initialMode={authMode}
-          onClose={() => setAuthOpen(false)}
-          onSuccess={handleAuthSuccess}
-        />
       </div>
     );
   }
@@ -387,7 +392,10 @@ export default function App() {
           </div>
 
           <div className="flex min-h-[420px] border-t border-[#E4E8EE] lg:col-span-6 lg:border-r lg:border-t-0">
-            <ChatPreview authToken={null} />
+            <ChatPreview
+              onStartSignup={() => openAuth('signup')}
+              onStartLogin={() => openAuth('login')}
+            />
           </div>
         </section>
 
@@ -511,12 +519,6 @@ export default function App() {
         </div>
       </footer>
 
-      <AuthModal
-        isOpen={authOpen}
-        initialMode={authMode}
-        onClose={() => setAuthOpen(false)}
-        onSuccess={handleAuthSuccess}
-      />
       <InfoModal type={infoModal} onClose={() => setInfoModal(null)} />
     </div>
   );

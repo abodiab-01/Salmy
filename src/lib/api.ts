@@ -293,11 +293,6 @@ async function requestJson<T>(url: string, options: RequestInit = {}): Promise<T
   return payload;
 }
 
-export async function fetchPreviewThreads(): Promise<ApiThread[]> {
-  const data = await requestJson<{ threads: ApiThread[] }>('/api/preview/threads');
-  return data.threads;
-}
-
 export async function generateNumioNumber(): Promise<GenerateNumberResponse> {
   return requestJson<GenerateNumberResponse>('/api/auth/generate-number');
 }
