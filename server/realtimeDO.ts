@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import crypto from 'node:crypto';
 import { authenticateSessionToken, type AuthenticatedUser } from './auth.ts';
-import { ensureSchema, getSiteConfig, getSql, isDatabaseConfigured } from './db.ts';
+import { ensureSchema, formatDatabaseError, getSiteConfig, getSql, isDatabaseConfigured } from './db.ts';
 import type { CallMeta, CallStatus, CallType, RealtimeMessagePayload } from './realtimeTypes.ts';
 import { syncWorkerEnv, type WorkerEnv } from './workerEnv.ts';
 
@@ -116,11 +116,18 @@ function extractTokenFromRequest(request: Request): string | null {
   return null;
 }
 
+function isSocketOpen(ws: WebSocket): boolean {
+  return ws.readyState !== 2 && ws.readyState !== 3;
+}
+
 function isOriginAllowed(request: Request): boolean {
   const origin = request.headers.get('origin');
   if (!origin) return true;
   try {
     const originHost = new URL(origin).host.toLowerCase();
+    const requestUrlHost = new URL(request.url).host.toLowerCase();
+    if (originHost === requestUrlHost) return true;
+
     const forwardedHost = request.headers.get('x-forwarded-host');
     const hostHeader = forwardedHost
       ? forwardedHost.split(',')[0]
@@ -151,7 +158,7 @@ function writeAttachment(ws: WebSocket, att: SocketAttachment): void {
 }
 
 function safeSend(ws: WebSocket, payload: Record<string, unknown>): void {
-  if (ws.readyState === WS_OPEN_STATE) {
+  if (isSocketOpen(ws)) {
     try {
       ws.send(JSON.stringify(payload));
     } catch {
@@ -220,7 +227,7 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
     const matches: WebSocket[] = [];
     for (const sock of this.ctx.getWebSockets()) {
       if (excludeWs && sock === excludeWs) continue;
-      if (sock.readyState !== WS_OPEN_STATE) continue;
+      if (!isSocketOpen(sock)) continue;
       const att = readAttachment(sock);
       if (att.closed) continue;
       if (att.userId === userId) {
@@ -233,7 +240,7 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
   private getAllOnlineUserIds(): string[] {
     const online = new Set<string>();
     for (const sock of this.ctx.getWebSockets()) {
-      if (sock.readyState !== WS_OPEN_STATE) continue;
+      if (!isSocketOpen(sock)) continue;
       const att = readAttachment(sock);
       if (!att.closed && att.userId) {
         online.add(att.userId);
@@ -591,7 +598,7 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
   }
 
   private async registerAuthenticatedSocket(ws: WebSocket, user: AuthenticatedUser): Promise<void> {
-    if (ws.readyState !== WS_OPEN_STATE) return;
+    if (!isSocketOpen(ws)) return;
     const current = readAttachment(ws);
     if (current.closed) return;
 
@@ -632,10 +639,13 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
     caller: { id: string; numioNumber: string },
     msg: Record<string, unknown>
   ): Promise<void> {
-    if (!isDatabaseConfigured()) return;
-
     const rawCallId = typeof msg.callId === 'string' && msg.callId.trim() ? msg.callId.trim() : crypto.randomUUID();
     const callId = rawCallId.slice(0, 80);
+    if (!isDatabaseConfigured()) {
+      safeSend(ws, { type: 'call:unavailable', callId, reason: 'error' });
+      return;
+    }
+
     const callType: CallType = msg.callType === 'video' ? 'video' : 'audio';
     const threadId = typeof msg.threadId === 'string' ? msg.threadId.trim() : '';
     const directPeerUserId = typeof msg.peerUserId === 'string' ? msg.peerUserId.trim() : '';
@@ -666,23 +676,22 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
           WHERE t.id = ${threadId} AND t.owner_user_id = ${caller.id}
           LIMIT 1
         `;
-        if (rows.length === 0) {
-          safeSend(ws, { type: 'call:unavailable', callId, reason: 'not_registered' });
-          return;
+        if (rows.length > 0) {
+          const row = rows[0];
+          peerUserId = row.peer_user_id
+            ? String(row.peer_user_id)
+            : row.resolved_user_id
+              ? String(row.resolved_user_id)
+              : null;
+          peerNumioNumber = row.peer_numio_number ? String(row.peer_numio_number) : '';
         }
-        const row = rows[0];
-        peerUserId = row.peer_user_id
-          ? String(row.peer_user_id)
-          : row.resolved_user_id
-            ? String(row.resolved_user_id)
-            : null;
-        peerNumioNumber = row.peer_numio_number ? String(row.peer_numio_number) : '';
-      } else if (directPeerUserId) {
+      }
+
+      if (!peerUserId && directPeerUserId) {
         const rows = await sql`
-          SELECT u.id, u.numio_number
-          FROM contacts c
-          INNER JOIN users u ON u.id = ${directPeerUserId} AND u.numio_number = c.contact_numio_number
-          WHERE c.owner_user_id = ${caller.id}
+          SELECT id, numio_number
+          FROM users
+          WHERE id = ${directPeerUserId}
           LIMIT 1
         `;
         if (rows.length > 0) {
@@ -763,7 +772,8 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
         peerUserId,
         peerOnline: true,
       });
-    } catch {
+    } catch (err) {
+      console.error('RealtimeHubDO call:invite error:', JSON.stringify(formatDatabaseError(err)));
       safeSend(ws, { type: 'call:unavailable', callId, reason: 'error' });
     }
   }
@@ -998,7 +1008,7 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
       }
     }
 
-    if (url.pathname === '/ws') {
+    if (url.pathname === '/ws' || url.pathname === '/ws/') {
       const upgradeHeader = request.headers.get('upgrade');
       if (!upgradeHeader || upgradeHeader.toLowerCase() !== 'websocket') {
         return new Response('Expected Upgrade: websocket', { status: 426 });

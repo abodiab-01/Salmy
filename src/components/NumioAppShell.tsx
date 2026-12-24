@@ -353,6 +353,7 @@ export function NumioAppShell({
   const [openingChatId, setOpeningChatId] = useState<string | null>(null);
   const [addContactOpen, setAddContactOpen] = useState(false);
   const [addContactError, setAddContactError] = useState('');
+  const [lockContactNumber, setLockContactNumber] = useState(false);
   const [qrScannedNote, setQrScannedNote] = useState(false);
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
@@ -447,27 +448,44 @@ export function NumioAppShell({
   const lastQualityTierRef = useRef<CallQualityTier | null>(null);
   const prevStatsRef = useRef<{ packetsLost: number; packetsReceived: number } | null>(null);
   const rtcConfigRef = useRef<RTCConfiguration>(RTC_CONFIG);
+  const iceServersLoadedRef = useRef(false);
+  const iceServersPromiseRef = useRef<Promise<void> | null>(null);
 
-  // Load server-provided STUN/TURN configuration (falls back to default STUN list)
-  useEffect(() => {
-    let active = true;
-    void fetchIceServers(token)
-      .then((servers) => {
-        if (!active || servers.length === 0) return;
-        rtcConfigRef.current = {
-          iceServers: servers,
-          iceCandidatePoolSize: 10,
-          bundlePolicy: 'max-bundle',
-          rtcpMuxPolicy: 'require',
-        };
-      })
-      .catch(() => {
-        // Keep default STUN configuration if endpoint is unreachable
-      });
-    return () => {
-      active = false;
-    };
+  const ensureIceServersLoaded = useCallback(async (timeoutMs = 2500): Promise<void> => {
+    if (iceServersLoadedRef.current) return;
+    if (!iceServersPromiseRef.current) {
+      iceServersPromiseRef.current = fetchIceServers(token)
+        .then((servers) => {
+          if (servers.length > 0) {
+            rtcConfigRef.current = {
+              iceServers: servers,
+              iceCandidatePoolSize: 10,
+              bundlePolicy: 'max-bundle',
+              rtcpMuxPolicy: 'require',
+            };
+            iceServersLoadedRef.current = true;
+          }
+        })
+        .catch(() => {
+          // Keep current config; allow retrying on next call attempt
+        })
+        .finally(() => {
+          iceServersPromiseRef.current = null;
+        });
+    }
+    const task = iceServersPromiseRef.current;
+    if (!task) return;
+    await Promise.race([
+      task,
+      new Promise<void>((resolve) => window.setTimeout(resolve, timeoutMs)),
+    ]);
   }, [token]);
+
+  // Preload server-provided STUN/TURN configuration on session mount
+  useEffect(() => {
+    iceServersLoadedRef.current = false;
+    void ensureIceServersLoaded(8000);
+  }, [ensureIceServersLoaded]);
 
   const activeThreadIdRef = useRef<string | null>(null);
   activeThreadIdRef.current = activeThreadId;
@@ -1247,6 +1265,8 @@ export function NumioAppShell({
 
           if (callSessionRef.current?.callId !== event.callId) return;
 
+          await ensureIceServersLoaded();
+          if (callSessionRef.current?.callId !== event.callId) return;
           const pc = peerConnectionRef.current ?? buildPeerConnection(event.callId, stream);
           const offer = await pc.createOffer({
             offerToReceiveAudio: true,
@@ -1584,6 +1604,8 @@ export function NumioAppShell({
             }
           : prev
       );
+      await ensureIceServersLoaded();
+      if (callSessionRef.current?.callId !== current.callId) return;
       buildPeerConnection(current.callId, acquired.stream);
       sendEvent({ type: 'call:accept', callId: current.callId });
     } catch {
@@ -1604,7 +1626,7 @@ export function NumioAppShell({
       );
       scheduleCallClose(3200);
     }
-  }, [buildPeerConnection, cleanupMediaAndRtc, scheduleCallClose, sendEvent]);
+  }, [buildPeerConnection, cleanupMediaAndRtc, ensureIceServersLoaded, scheduleCallClose, sendEvent]);
 
   const handleRejectCall = useCallback(() => {
     const current = callSessionRef.current;
@@ -1799,6 +1821,7 @@ export function NumioAppShell({
     setNewContactName(cleanSuggested);
     setAddContactError('');
     setQrScannedNote(false);
+    setLockContactNumber(true);
     setAddContactOpen(true);
   };
 
@@ -1905,6 +1928,7 @@ export function NumioAppShell({
   const openAddContactModal = () => {
     setAddContactError('');
     setQrScannedNote(false);
+    setLockContactNumber(false);
     setAddContactOpen(true);
   };
 
@@ -1912,6 +1936,7 @@ export function NumioAppShell({
     setAddContactOpen(false);
     setAddContactError('');
     setQrScannedNote(false);
+    setLockContactNumber(false);
   };
 
   const handleQrScanned = (scannedNumber: string) => {
@@ -1919,6 +1944,7 @@ export function NumioAppShell({
     setQrScannerOpen(false);
     setAddContactError('');
     setQrScannedNote(true);
+    setLockContactNumber(true);
     setAddContactOpen(true);
   };
 
@@ -1942,6 +1968,7 @@ export function NumioAppShell({
       setNewContactNumber('');
       setNewContactName('');
       setQrScannedNote(false);
+      setLockContactNumber(false);
       setAddContactOpen(false);
       void loadThreads(activeThreadId ?? undefined, true);
     } catch (err) {
@@ -3676,27 +3703,47 @@ export function NumioAppShell({
                 >
                   رقم الهاتف / Numio
                 </label>
-                <input
-                  id="modal-contact-number"
-                  type="text"
-                  inputMode="numeric"
-                  dir="ltr"
-                  value={newContactNumber}
-                  onChange={(e) => {
-                    setNewContactNumber(
-                      toEnglishDigits(e.target.value).replace(/[^\d\s]/g, '').slice(0, 14)
-                    );
-                    setQrScannedNote(false);
-                    setAddContactError('');
-                  }}
-                  placeholder="01188265411"
-                  autoFocus
-                  className="h-10 w-full rounded-lg border border-[#DCE2EA] bg-white px-3 text-left text-[13.5px] font-medium tracking-[0.04em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                />
+                <div className="relative">
+                  <input
+                    id="modal-contact-number"
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    readOnly={lockContactNumber}
+                    tabIndex={lockContactNumber ? -1 : undefined}
+                    value={newContactNumber}
+                    onChange={(e) => {
+                      if (lockContactNumber) return;
+                      setNewContactNumber(
+                        toEnglishDigits(e.target.value).replace(/[^\d\s]/g, '').slice(0, 14)
+                      );
+                      setQrScannedNote(false);
+                      setAddContactError('');
+                    }}
+                    placeholder="01188265411"
+                    autoFocus={!lockContactNumber}
+                    className={`h-10 w-full rounded-lg border px-3 text-left text-[13.5px] font-medium tracking-[0.04em] tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8E99A8] ${
+                      lockContactNumber
+                        ? 'cursor-not-allowed border-[#E4E8EE] bg-[#F5F7FA] pr-9 text-[#525D6A] select-none focus:outline-none'
+                        : 'border-[#DCE2EA] bg-white text-[#0D1117] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20'
+                    }`}
+                  />
+                  {lockContactNumber && (
+                    <Lock
+                      className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
                 {qrScannedNote && (
                   <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-[#1D63ED]">
                     <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
                     <span>تم مسح الرقم بنجاح من رمز QR.</span>
+                  </p>
+                )}
+                {lockContactNumber && !qrScannedNote && (
+                  <p className="mt-1 text-[11px] text-[#64748B]">
+                    الرقم ثابت ولا يمكن تعديله.
                   </p>
                 )}
               </div>
@@ -3714,19 +3761,22 @@ export function NumioAppShell({
                   value={newContactName}
                   onChange={(e) => setNewContactName(e.target.value)}
                   placeholder="مثال: خالد"
+                  autoFocus={lockContactNumber}
                   maxLength={50}
                   className="h-10 w-full rounded-lg border border-[#DCE2EA] bg-white px-3 text-[13px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={() => setQrScannerOpen(true)}
-                className="inline-flex h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-[#DCE2EA] bg-[#F5F7FA] px-3 text-[12.5px] font-medium text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EFF4FF] hover:text-[#1D63ED]"
-              >
-                <ScanLine className="h-4 w-4" aria-hidden="true" />
-                <span>مسح QR</span>
-              </button>
+              {!lockContactNumber && (
+                <button
+                  type="button"
+                  onClick={() => setQrScannerOpen(true)}
+                  className="inline-flex h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-[#DCE2EA] bg-[#F5F7FA] px-3 text-[12.5px] font-medium text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EFF4FF] hover:text-[#1D63ED]"
+                >
+                  <ScanLine className="h-4 w-4" aria-hidden="true" />
+                  <span>مسح QR</span>
+                </button>
+              )}
 
               {addContactError && (
                 <p className="text-[12px] font-medium text-[#DC2626]" role="alert">

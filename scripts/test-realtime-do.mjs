@@ -170,6 +170,9 @@ export async function authenticateSessionToken(token) {
 const dbStub = \`
 export function isDatabaseConfigured() { return true; }
 export async function ensureSchema() {}
+export function formatDatabaseError(err) {
+  return { name: err instanceof Error ? err.name : 'Error', message: err instanceof Error ? err.message : String(err) };
+}
 export async function getSiteConfig() {
   return { callsEnabled: globalThis.__NUMIO_DO_TEST_STATE__.callsEnabled };
 }
@@ -212,7 +215,7 @@ export function getSql() {
       const peer = Array.from(s.users.values()).find(u => u.numioNumber === m[2]);
       return peer ? [{ peer_user_id: peer.id, peer_numio_number: peer.numioNumber, resolved_user_id: peer.id }] : [];
     }
-    if (q.includes('FROM contacts c')) {
+    if (q.includes('FROM contacts c') || q.startsWith('SELECT id, numio_number FROM users WHERE id =')) {
       const peer = s.users.get(values[0]);
       return peer ? [{ id: peer.id, numio_number: peer.numioNumber }] : [];
     }

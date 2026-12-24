@@ -422,11 +422,20 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     const trimmed = raw.trim();
     if (!trimmed) return [];
     let candidates: string[] = [];
-    if (trimmed.startsWith('[')) {
+    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
       try {
         const parsed: unknown = JSON.parse(trimmed);
         if (Array.isArray(parsed)) {
           candidates = parsed.filter((item): item is string => typeof item === 'string');
+        } else if (parsed && typeof parsed === 'object') {
+          const obj = parsed as { urls?: unknown; url?: unknown };
+          if (Array.isArray(obj.urls)) {
+            candidates = obj.urls.filter((item): item is string => typeof item === 'string');
+          } else if (typeof obj.urls === 'string') {
+            candidates = obj.urls.split(/[\n,;\s]+/);
+          } else if (typeof obj.url === 'string') {
+            candidates = obj.url.split(/[\n,;\s]+/);
+          }
         }
       } catch {
         candidates = trimmed.replace(/^\s*\[|\]\s*$/g, '').split(/[\n,;\s]+/);
@@ -437,8 +446,11 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     const seen = new Set<string>();
     const valid: string[] = [];
     for (const item of candidates) {
-      const cleaned = item.trim().replace(/^['"]+|['"]+$/g, '');
-      if (!cleaned || !/^(turns?|stuns?):[^\s]+$/i.test(cleaned)) continue;
+      let cleaned = item.trim().replace(/^['"]+|['"]+$/g, '');
+      if (!cleaned) continue;
+      // Normalize accidental "turn://" or "turns://" URLs to WebRTC standard "turn:" / "turns:"
+      cleaned = cleaned.replace(/^(turns?|stuns?):\/\//i, '$1:');
+      if (!/^(turns?|stuns?):[^\s]+$/i.test(cleaned)) continue;
       if (seen.has(cleaned)) continue;
       seen.add(cleaned);
       valid.push(cleaned);
@@ -457,6 +469,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     const rawTurnUrl = process.env.TURN_URL?.trim() ?? '';
     const turnUsername = process.env.TURN_USERNAME?.trim() ?? '';
     const turnCredential = process.env.TURN_CREDENTIAL?.trim() ?? '';
+    let turnConfigured = false;
     if (rawTurnUrl) {
       const parsedUrls = parseConfiguredIceUrlList(rawTurnUrl);
       const stunUrls = parsedUrls.filter((u) => /^stuns?:/i.test(u));
@@ -473,9 +486,14 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           username: turnUsername,
           credential: turnCredential,
         });
+        turnConfigured = true;
+      } else if (turnUrls.length === 0) {
+        console.warn('TURN_URL is set but yielded no valid turn:/turns: URLs.');
+      } else {
+        console.warn('TURN_URL is set but TURN_USERNAME or TURN_CREDENTIAL is missing.');
       }
     }
-    res.json({ iceServers });
+    res.json({ iceServers, turnConfigured });
   });
 
   app.get('/api/calls/history', requireAuth, async (req: Request, res: Response) => {

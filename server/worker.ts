@@ -127,7 +127,7 @@ export default {
     }
 
     // Route WebSocket upgrades directly to the global RealtimeHub Durable Object
-    if (url.pathname === '/ws') {
+    if (normalizedPath === '/ws') {
       const stub = getHubStub(env);
       return stub.fetch(request);
     }

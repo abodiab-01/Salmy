@@ -18,6 +18,29 @@
     font-family: var(--font-sans);
     color: var(--color-numio-ink);
     background-color: #ffffff;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  body,
+  body * {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  input:not([readonly]),
+  textarea:not([readonly]),
+  [contenteditable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+
+  img,
+  a {
+    -webkit-user-drag: none;
   }
 
   button,
