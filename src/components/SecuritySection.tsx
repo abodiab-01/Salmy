@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Check,
+  ChevronDown,
   Copy,
   Eye,
   EyeOff,
@@ -28,6 +29,7 @@ interface SecuritySectionProps {
 type OpenSecurityItem = 'email' | 'password' | '2fa' | null;
 
 export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const [openItem, setOpenItem] = useState<OpenSecurityItem>(null);
 
   // Email state
@@ -251,18 +253,52 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
   const isPasswordOpen = openItem === 'password';
   const isTwoFactorOpen = openItem === '2fa';
 
+  const toggleMenu = () => {
+    setMenuOpen((prev) => {
+      if (prev) {
+        setOpenItem(null);
+        clearTotpSetup();
+      }
+      return !prev;
+    });
+  };
+
   return (
     <section aria-labelledby="security-heading">
-      <div>
-        <h2 id="security-heading" className="text-[16px] font-semibold text-[#0D1117]">
-          الأمن والحماية
-        </h2>
-        <p className="mt-1 text-[12.5px] text-[#525D6A]">
-          إدارة بريد الاسترداد وكلمة المرور والمصادقة الثنائية لحماية حسابك.
-        </p>
-      </div>
+      <button
+        type="button"
+        onClick={toggleMenu}
+        aria-expanded={menuOpen}
+        aria-controls="security-settings-panel"
+        className="flex w-full items-center justify-between gap-4 rounded-xl border border-[#E4E8EE] bg-white px-4 py-3.5 text-right transition-colors hover:border-[#C9DCFF] hover:bg-[#FAFBFD]"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EFF4FF] text-[#1D63ED]">
+            <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <h2 id="security-heading" className="text-[15.5px] font-semibold text-[#0D1117]">
+              إعدادات الأمان
+            </h2>
+            <p className="mt-0.5 truncate text-[12.5px] text-[#525D6A]">
+              البريد الإلكتروني، كلمة المرور، والمصادقة الثنائية
+            </p>
+          </div>
+        </div>
 
-      <div className="mt-4 divide-y divide-[#EEF1F5] border-y border-[#EEF1F5]">
+        <ChevronDown
+          className={`h-5 w-5 shrink-0 text-[#64748B] transition-transform duration-150 ${
+            menuOpen ? 'rotate-180 text-[#1D63ED]' : ''
+          }`}
+          aria-hidden="true"
+        />
+      </button>
+
+      {menuOpen && (
+        <div
+          id="security-settings-panel"
+          className="mt-3 divide-y divide-[#EEF1F5] rounded-xl border border-[#EEF1F5] bg-white px-4"
+        >
         {/* Row 1: Link Recovery Email */}
         <div className="py-3.5">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -683,7 +719,8 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
             </form>
           )}
         </div>
-      </div>
+        </div>
+      )}
     </section>
   );
 }
