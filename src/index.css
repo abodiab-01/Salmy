@@ -3,10 +3,12 @@
 @theme {
   --font-sans: "IBM Plex Sans Arabic", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-display: "Plus Jakarta Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --color-numio-blue: #1D63ED;
   --color-numio-blue-hover: #1652C9;
   --color-numio-blue-soft: #EEF4FF;
   --color-numio-ink: #0D1117;
+  --color-numio-obsidian: #080B12;
   --color-numio-slate: #525D6A;
   --color-numio-surface: #F5F7FA;
   --color-numio-border: #E4E8EE;
@@ -55,12 +57,28 @@
   font-family: var(--font-display);
 }
 
+.font-id {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 .text-balance {
   text-wrap: balance;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.numio-obsidian-grid {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+
+.numio-ticket-surface {
+  background: linear-gradient(155deg, rgba(16, 22, 34, 0.92) 0%, rgba(9, 13, 21, 0.96) 100%);
 }
 
 @keyframes modalEnter {

@@ -2,12 +2,14 @@ import { useId } from 'react';
 
 interface NumioLogoProps {
   size?: 'sm' | 'md';
+  variant?: 'dark' | 'light';
 }
 
-export function NumioLogo({ size = 'md' }: NumioLogoProps) {
+export function NumioLogo({ size = 'md', variant = 'dark' }: NumioLogoProps) {
   const gradientId = useId();
   const iconSize = size === 'sm' ? 'h-7 w-7' : 'h-9 w-9';
   const textSize = size === 'sm' ? 'text-[17px]' : 'text-[20px]';
+  const wordmarkColor = variant === 'light' ? 'text-white' : 'text-[#0D1117]';
 
   return (
     <span className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0" dir="ltr">
@@ -33,10 +35,9 @@ export function NumioLogo({ size = 'md' }: NumioLogoProps) {
           height="38.5"
           rx="11.25"
           stroke="white"
-          strokeOpacity="0.22"
+          strokeOpacity="0.24"
           strokeWidth="1.5"
         />
-        {/* Clean speech-bubble outline paired with crisp N signal ribbon */}
         <path
           d="M11.5 26.8V13.8C11.5 11.7 13.2 10 15.3 10H24.7C26.8 10 28.5 11.7 28.5 13.8V21.7C28.5 23.8 26.8 25.5 24.7 25.5H17.2L12.7 28.7C12.05 29.16 11.5 28.7 11.5 26.8Z"
           fill="white"
@@ -57,7 +58,7 @@ export function NumioLogo({ size = 'md' }: NumioLogoProps) {
         />
         <circle cx="26.5" cy="12.5" r="2.1" fill="#A8CCFF" />
       </svg>
-      <span className={`font-brand font-bold tracking-[-0.03em] text-[#0D1117] ${textSize}`}>
+      <span className={`font-brand font-bold tracking-[-0.03em] ${wordmarkColor} ${textSize}`}>
         Numio
       </span>
     </span>

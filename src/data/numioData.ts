@@ -1,20 +1,22 @@
-export const LIFESTYLE_IMAGE = '/src/assets/images/numio_lifestyle_scene_1797821575077.jpg';
+export const HERO_MONOLITH_IMAGE = '/src/assets/images/numio_hero_monolith_1798131971506.jpg';
+export const AUTH_EDITORIAL_IMAGE = '/src/assets/images/numio_auth_editorial_1798131970028.jpg';
+export const LIFESTYLE_IMAGE = '/src/assets/images/numio_lifestyle_editorial_1798131970704.jpg';
 
 export const CORE_FEATURES = [
   {
     index: '01.',
-    title: 'وصول فوري',
-    description: 'رسائلك تصل في لحظتها وتبقى متزامنة بين هاتفك وحاسوبك بدون انتظار.',
+    title: 'هوية رقمية مستقلة',
+    description: 'رقم Numio من 11 رقماً يغنيك عن مشاركة شريحة هاتفك أو بريدك مع الغرباء.',
   },
   {
     index: '02.',
-    title: 'خصوصية افتراضية',
-    description: 'تشفير كامل من طرف إلى طرف يحفظ محادثاتك وملفاتك لك ولمن تتواصل معهم فقط.',
+    title: 'مكالمات ورسائل مباشرة',
+    description: 'مراسلة لحظية ومكالمات صوتية وفيديو من نفس النافذة وبمزامنة فورية بين أجهزتك.',
   },
   {
     index: '03.',
-    title: 'واجهة هادئة',
-    description: 'تجربة خفيفة بلا إعلانات أو فوضى بصرية، تركز بالكامل على المحادثة.',
+    title: 'بداية نظيفة بالكامل',
+    description: 'لا توجد محادثات افتراضية أو جهات اتصال تجريبية أو إعلانات تشتت انتباهك.',
   },
 ];
 

@@ -1,84 +1,146 @@
-import { MessageSquarePlus, Phone, QrCode, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { ArrowUpLeft, Check, Copy, RefreshCw } from 'lucide-react';
+import { generateNumioNumber } from '../lib/api';
 
 interface ChatPreviewProps {
-  onStartSignup: () => void;
+  onReserveNumber: (numioNumber: string) => void;
   onStartLogin: () => void;
 }
 
-const HIGHLIGHTS = [
-  {
-    icon: QrCode,
-    title: 'إضافة فورية بالرقم أو QR',
-    description: 'شارك رقمك المكون من 11 رقماً أو رمز QR لبدء المحادثة دون مشاركة رقم هاتفك.',
-  },
-  {
-    icon: MessageSquarePlus,
-    title: 'مساحة نظيفة من اللحظة الأولى',
-    description: 'لا توجد محادثات افتراضية أو جهات اتصال تجريبية. حسابك يبدأ فارغاً بالكامل لك.',
-  },
-  {
-    icon: Phone,
-    title: 'رسائل ومكالمات مباشرة',
-    description: 'أرسل الرسائل والملفات وابدأ مكالمات الصوت والفيديو من نفس النافذة.',
-  },
-  {
-    icon: ShieldCheck,
-    title: 'حماية وتحكم كامل',
-    description: 'أضف كلمة مرور، تحققاً ثنائياً، أو بريداً اختيارياً لاسترداد حسابك وقتما تشاء.',
-  },
-];
+function splitNumioGroups(raw: string): [string, string, string] {
+  const clean = raw.replace(/\D/g, '').padEnd(11, '•').slice(0, 11);
+  return [clean.slice(0, 3), clean.slice(3, 7), clean.slice(7, 11)];
+}
 
-export function ChatPreview({ onStartSignup, onStartLogin }: ChatPreviewProps) {
+export function ChatPreview({ onReserveNumber, onStartLogin }: ChatPreviewProps) {
+  const [candidateNumber, setCandidateNumber] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [copied, setCopied] = useState(false);
+
+  const rollNumber = useCallback(async () => {
+    setLoading(true);
+    setCopied(false);
+    try {
+      const data = await generateNumioNumber();
+      setCandidateNumber(data.numioNumber);
+    } catch {
+      const digits = new Uint32Array(11);
+      crypto.getRandomValues(digits);
+      const fallback = Array.from(digits, (n) => String(n % 10)).join('');
+      setCandidateNumber(fallback);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void rollNumber();
+  }, [rollNumber]);
+
+  const handleCopy = async () => {
+    if (!candidateNumber || loading) return;
+    try {
+      await navigator.clipboard.writeText(candidateNumber);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Clipboard unavailable in restricted contexts
+    }
+  };
+
+  const [g1, g2, g3] = splitNumioGroups(loading ? '' : candidateNumber);
+
   return (
     <div
-      className="flex h-full w-full flex-col justify-between bg-[#F5F7FA] px-5 py-8 sm:px-9 lg:px-12 lg:py-12"
-      aria-label="ملخص تجربة Numio"
+      className="numio-ticket-surface relative w-full overflow-hidden rounded-2xl border border-white/14 p-6 text-white shadow-[0_32px_80px_-28px_rgba(0,0,0,0.8)] backdrop-blur-md sm:p-7"
+      aria-label="حجز رقم Numio فريد"
     >
-      <div className="my-auto w-full max-w-[520px] lg:mx-auto">
-        <div className="space-y-6">
-          <div className="space-y-2 border-b border-[#E4E8EE] pb-5">
-            <p className="text-[12.5px] font-semibold text-[#1D63ED]">كيف تبدأ في Numio</p>
-            <h2 className="text-[22px] font-bold leading-[1.3] text-[#0D1117] sm:text-[24px]">
-              حساب خاص بك، جاهز في ثوانٍ.
-            </h2>
-          </div>
+      {/* Subtle architectural corner hairlines */}
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-l from-transparent via-[#3B82FF]/60 to-transparent"
+        aria-hidden="true"
+      />
 
-          <div className="divide-y divide-[#E4E8EE]">
-            {HIGHLIGHTS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <div key={item.title} className="flex items-start gap-3.5 py-4 first:pt-0 last:pb-0">
-                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E4E8EE] bg-white text-[#1D63ED]">
-                    <Icon className="h-4 w-4" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="text-[14px] font-semibold text-[#0D1117]">{item.title}</h3>
-                    <p className="mt-1 text-[13px] leading-[1.65] text-[#525D6A]">
-                      {item.description}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 border-t border-[#E4E8EE] pt-5">
-            <button
-              type="button"
-              onClick={onStartSignup}
-              className="inline-flex h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-[#1D63ED] px-5 text-[13.5px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9]"
-            >
-              إنشاء حساب الآن
-            </button>
-            <button
-              type="button"
-              onClick={onStartLogin}
-              className="inline-flex h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-[#D4DBE5] bg-white px-5 text-[13.5px] font-medium text-[#0D1117] transition-colors duration-150 hover:bg-[#FAFBFD]"
-            >
-              لدي حساب بالفعل
-            </button>
-          </div>
+      <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-4">
+        <div className="min-w-0">
+          <p className="text-[12px] font-medium text-white/60">هوية رقمية متاحة الآن</p>
+          <p className="mt-0.5 text-[14px] font-semibold text-white">بطاقة رقم Numio</p>
         </div>
+
+        <button
+          type="button"
+          onClick={() => void rollNumber()}
+          disabled={loading}
+          className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/14 bg-white/[0.04] px-3 text-[12px] font-medium text-white/90 transition-colors duration-150 hover:border-white/28 hover:bg-white/[0.09] disabled:opacity-50"
+        >
+          <RefreshCw
+            className={`h-3.5 w-3.5 text-[#60A5FA] ${loading ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+          <span>توليد رقم آخر</span>
+        </button>
+      </div>
+
+      {/* Laser-etched 11-digit monospace identity plate */}
+      <div className="py-7 sm:py-8">
+        <div
+          dir="ltr"
+          className={`flex items-center justify-center gap-2.5 sm:gap-3.5 font-id text-[clamp(1.75rem,3.1vw,2.6rem)] font-medium tracking-[0.06em] transition-opacity duration-200 ${
+            loading ? 'opacity-45' : 'opacity-100'
+          }`}
+          aria-live="polite"
+        >
+          <span className="text-[#60A5FA]">{g1}</span>
+          <span className="h-5 w-px bg-white/18" aria-hidden="true" />
+          <span className="text-white">{g2}</span>
+          <span className="h-5 w-px bg-white/18" aria-hidden="true" />
+          <span className="text-white">{g3}</span>
+        </div>
+
+        <div className="mt-5 flex items-center justify-center gap-3 text-[12px] text-white/55">
+          <span>بدون شريحة SIM</span>
+          <span aria-hidden="true">·</span>
+          <span>11 رقماً</span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            disabled={loading || !candidateNumber}
+            className="inline-flex items-center gap-1 text-white/80 transition-colors hover:text-white disabled:opacity-40"
+          >
+            {copied ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-[#60A5FA]" aria-hidden="true" />
+                <span>تم النسخ</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>نسخ</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Ticket action bar */}
+      <div className="flex flex-col gap-2.5 border-t border-white/10 pt-4 sm:flex-row">
+        <button
+          type="button"
+          onClick={() => onReserveNumber(candidateNumber)}
+          disabled={loading || !/^\d{11}$/.test(candidateNumber)}
+          className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#1D63ED] px-5 text-[13.5px] font-semibold text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:opacity-50"
+        >
+          <span>احجز هذا الرقم</span>
+          <ArrowUpLeft className="h-4 w-4" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={onStartLogin}
+          className="inline-flex h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-white/14 px-5 text-[13.5px] font-medium text-white/85 transition-colors duration-150 hover:border-white/30 hover:bg-white/[0.06] hover:text-white"
+        >
+          لدي رقم بالفعل
+        </button>
       </div>
     </div>
   );

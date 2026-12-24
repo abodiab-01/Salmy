@@ -9,6 +9,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
+import { AUTH_EDITORIAL_IMAGE } from '../data/numioData';
 import {
   ApiError,
   ApiUser,
@@ -31,12 +32,25 @@ export interface AuthSessionResult {
 interface AuthModalProps {
   isOpen: boolean;
   initialMode: AuthMode;
+  initialNumber?: string;
   onClose: () => void;
   onSuccess: (session: AuthSessionResult) => void;
 }
 
-export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModalProps) {
+function splitGroups(raw: string): [string, string, string] {
+  const digits = raw.replace(/\D/g, '').slice(0, 11).padEnd(11, '•');
+  return [digits.slice(0, 3), digits.slice(3, 7), digits.slice(7, 11)];
+}
+
+export function AuthModal({
+  isOpen,
+  initialMode,
+  initialNumber,
+  onClose,
+  onSuccess,
+}: AuthModalProps) {
   const [mode, setMode] = useState<AuthMode>(initialMode);
+  const [editorialFailed, setEditorialFailed] = useState(false);
 
   // Signup state
   const [generatedNumber, setGeneratedNumber] = useState('');
@@ -86,10 +100,15 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
     setShowPassword(false);
     setRequiresTwoFactor(false);
     setTotpCode('');
-    if (initialMode === 'signup' && !generatedNumberRef.current) {
-      void fetchNewNumber();
+    if (initialMode === 'signup') {
+      if (initialNumber && /^\d{11}$/.test(initialNumber)) {
+        setGeneratedNumber(initialNumber);
+        setLoadingNumber(false);
+      } else if (!generatedNumberRef.current) {
+        void fetchNewNumber();
+      }
     }
-  }, [isOpen, initialMode, fetchNewNumber]);
+  }, [isOpen, initialMode, initialNumber, fetchNewNumber]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -225,69 +244,122 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
     }
   };
 
+  const cleanLoginDigits = toEnglishDigits(loginNumber).replace(/\D/g, '');
+  const livePlateNumber =
+    mode === 'signup' ? (loadingNumber ? '' : generatedNumber) : cleanLoginDigits;
+  const [pg1, pg2, pg3] = splitGroups(livePlateNumber);
+
   const sidePanelContent =
     mode === 'signup'
       ? {
-          title: 'رقمك الفريد جاهز للتواصل الخاص.',
+          kicker: 'هوية رقمية مستقلة',
+          title: 'رقم واحد يبدأ منه كل تواصلك.',
           description:
-            'سجّل بدون رقم هاتف حقيقي. تحصل فوراً على حساب نظيف تماماً بدون محادثات تجريبية أو بيانات مضافة.',
-          steps: [
-            '01. احصل على رقم Numio فريد مكون من 11 رقماً.',
-            '02. اختر كلمة مرور أو اربط بريداً اختيارياً للاسترداد.',
-            '03. ابدأ بإضافة جهات اتصالك الحقيقية عبر الرقم أو رمز QR.',
-          ],
+            'بدون رقم هاتف حقيقي وبدون محادثات افتراضية. حساب نظيف تماماً جاهز لإضافة جهات اتصالك عبر الرقم أو رمز QR.',
         }
       : mode === 'forgot'
         ? {
-            title: 'استرداد سريع وآمن لحسابك في Numio.',
+            kicker: 'استرداد الحساب',
+            title: 'استعد وصولك خلال لحظات.',
             description:
-              'إذا ربطت بريدك الإلكتروني برقمك أثناء التسجيل أو من صفحة «حسابي»، نرسل لك كود تحقق لتعيين كلمة مرور جديدة خلال ثوانٍ.',
-            steps: [
-              '01. أدخل رقمك الشخصي المكون من 11 رقماً.',
-              '02. نتحقق مما إذا كان الرقم مربوطاً ببريد إلكتروني.',
-              '03. أدخل كود التحقق وعيّن كلمة المرور الجديدة.',
-            ],
+              'إذا ربطت بريداً إلكترونياً برقمك، نرسل لك كود تحقق من 6 أرقام لتعيين كلمة مرور جديدة بأمان.',
           }
         : {
-            title: 'مرحباً بعودتك إلى محادثاتك.',
+            kicker: 'العودة إلى المساحة الخاصة',
+            title: 'محادثاتك ومكالماتك في انتظارك.',
             description:
-              'أدخل رقم Numio وكلمة المرور للوصول إلى رسائلك وجهات اتصالك ومكالماتك مباشرة من أي جهاز.',
-            steps: [
-              '01. أدخل رقمك المكون من 11 رقماً.',
-              '02. أدخل كلمة المرور ورمز التحقق الثنائي إن كان مفعّلاً.',
-              '03. تابع تواصلك الفوري بمزامنة لحظية.',
-            ],
+              'سجّل دخولك برقم Numio وكلمة المرور للوصول الفوري إلى رسائلك وجهات اتصالك بمزامنة مباشرة.',
           };
 
   return (
-    <div className="flex min-h-[100dvh] w-full flex-col bg-white text-[#0D1117]">
-      {/* Full-width top header */}
-      <header className="w-full shrink-0 border-b border-[#EEF1F5] bg-white">
-        <div className="flex h-14 w-full items-center justify-between gap-4 px-5 sm:px-8 lg:px-12">
+    <div className="grid min-h-[100dvh] w-full grid-cols-1 bg-white text-[#080B12] lg:grid-cols-12">
+      {/* Desktop Obsidian Editorial Plane */}
+      <aside className="relative hidden overflow-hidden bg-[#080B12] text-white lg:col-span-5 lg:flex lg:flex-col lg:justify-between">
+        {!editorialFailed && (
+          <img
+            src={AUTH_EDITORIAL_IMAGE}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            onError={() => setEditorialFailed(true)}
+            className="absolute inset-0 h-full w-full object-cover object-center opacity-75"
+          />
+        )}
+        <div
+          className="absolute inset-0 bg-gradient-to-b from-[#080B12]/80 via-[#080B12]/58 to-[#080B12]/94"
+          aria-hidden="true"
+        />
+        <div className="numio-obsidian-grid absolute inset-0 opacity-40" aria-hidden="true" />
+
+        {/* Top brand zone */}
+        <div className="relative z-10 flex items-center justify-between px-10 pt-9 xl:px-12">
           <button
             type="button"
             onClick={onClose}
             className="shrink-0 whitespace-nowrap focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4"
             aria-label="العودة إلى الرئيسية"
           >
-            <NumioLogo size="sm" />
+            <NumioLogo size="sm" variant="light" />
+          </button>
+        </div>
+
+        {/* Bottom editorial headline + live laser-etched plate */}
+        <div className="relative z-10 space-y-8 px-10 pb-10 xl:px-12 xl:pb-12">
+          <div className="max-w-[380px]">
+            <p className="text-[12.5px] font-medium text-[#60A5FA]">{sidePanelContent.kicker}</p>
+            <h2 className="mt-2.5 text-balance text-[30px] font-bold leading-[1.18] tracking-[-0.02em] text-white xl:text-[34px]">
+              {sidePanelContent.title}
+            </h2>
+            <p className="mt-3 text-[14px] leading-[1.75] text-white/70">
+              {sidePanelContent.description}
+            </p>
+          </div>
+
+          {/* Live synchronized identity plate */}
+          <div className="border-t border-white/15 pt-5">
+            <p className="text-[11.5px] text-white/50">
+              {mode === 'signup' ? 'الرقم الجاري حجزه' : 'معاينة رقم الهوية'}
+            </p>
+            <div
+              dir="ltr"
+              className="font-id mt-2 flex items-center justify-start gap-2.5 text-[22px] font-medium tracking-[0.06em] xl:text-[25px]"
+              aria-hidden="true"
+            >
+              <span className="text-[#60A5FA]">{pg1}</span>
+              <span className="h-4 w-px bg-white/20" />
+              <span className="text-white">{pg2}</span>
+              <span className="h-4 w-px bg-white/20" />
+              <span className="text-white">{pg3}</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Primary Form Plane */}
+      <div className="flex min-h-[100dvh] w-full flex-col bg-white lg:col-span-7">
+        {/* Compact mobile obsidian header bar */}
+        <header className="flex h-14 w-full shrink-0 items-center justify-between gap-4 bg-[#080B12] px-5 text-white lg:bg-transparent lg:px-10 lg:pt-4 lg:text-[#080B12] xl:px-14">
+          <button
+            type="button"
+            onClick={onClose}
+            className="shrink-0 whitespace-nowrap lg:invisible"
+            aria-label="العودة إلى الرئيسية"
+          >
+            <NumioLogo size="sm" variant="light" />
           </button>
 
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[13px] font-medium text-[#525D6A] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117]"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-medium text-white/85 transition-colors hover:bg-white/10 hover:text-white lg:text-[#525D6A] lg:hover:bg-[#F4F5F7] lg:hover:text-[#080B12]"
           >
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            <span>العودة</span>
+            <span>الرئيسية</span>
           </button>
-        </div>
-      </header>
+        </header>
 
-      {/* Full-screen split content */}
-      <main className="grid w-full flex-1 grid-cols-1 lg:grid-cols-2">
-        <div className="flex w-full flex-1 flex-col items-center justify-center px-5 py-8 sm:px-10 sm:py-12 lg:px-14">
-          <div className="w-full max-w-[420px]">
+        <main className="flex w-full flex-1 items-center justify-center px-5 py-9 sm:px-10 lg:px-14">
+          <div className="w-full max-w-[430px]">
             {mode === 'forgot' ? (
               <ForgotPasswordView
                 initialNumber={loginNumber}
@@ -296,9 +368,9 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
               />
             ) : (
               <div>
-                {/* Segmented Mode Switch */}
+                {/* Clean Architectural Underline Mode Switch */}
                 <div
-                  className="grid grid-cols-2 gap-1 rounded-xl bg-[#F5F7FA] p-1"
+                  className="grid grid-cols-2 border-b border-[#E2E6EC]"
                   role="tablist"
                   aria-label="نوع العملية"
                 >
@@ -307,26 +379,26 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                     role="tab"
                     aria-selected={mode === 'login'}
                     onClick={() => switchMode('login')}
-                    className={`h-10 whitespace-nowrap rounded-lg text-[14px] font-medium transition-colors duration-150 ${
+                    className={`relative -mb-px h-11 whitespace-nowrap border-b-2 text-[14.5px] font-semibold transition-colors duration-150 ${
                       mode === 'login'
-                        ? 'bg-white text-[#0D1117] shadow-[0_1px_2px_rgba(13,17,23,0.08)]'
-                        : 'text-[#525D6A] hover:text-[#0D1117]'
+                        ? 'border-[#1D63ED] text-[#080B12]'
+                        : 'border-transparent text-[#687382] hover:text-[#080B12]'
                     }`}
                   >
-                    دخول
+                    تسجيل الدخول
                   </button>
                   <button
                     type="button"
                     role="tab"
                     aria-selected={mode === 'signup'}
                     onClick={() => switchMode('signup')}
-                    className={`h-10 whitespace-nowrap rounded-lg text-[14px] font-medium transition-colors duration-150 ${
+                    className={`relative -mb-px h-11 whitespace-nowrap border-b-2 text-[14.5px] font-semibold transition-colors duration-150 ${
                       mode === 'signup'
-                        ? 'bg-white text-[#0D1117] shadow-[0_1px_2px_rgba(13,17,23,0.08)]'
-                        : 'text-[#525D6A] hover:text-[#0D1117]'
+                        ? 'border-[#1D63ED] text-[#080B12]'
+                        : 'border-transparent text-[#687382] hover:text-[#080B12]'
                     }`}
                   >
-                    اشتراك
+                    إنشاء حساب
                   </button>
                 </div>
 
@@ -335,28 +407,30 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                     <div>
                       <h1
                         id="numio-auth-title"
-                        className="text-[24px] font-bold leading-[1.25] text-[#0D1117]"
+                        className="text-[28px] font-bold leading-[1.2] tracking-[-0.02em] text-[#080B12]"
                       >
-                        إنشاء حساب جديد
+                        احجز رقمك الشخصي
                       </h1>
                       <p className="mt-1.5 text-[14px] text-[#525D6A]">
-                        احصل على رقم Numio الخاص بك وابدأ مباشرة.
+                        تم تخصيص رقم Numio فريد لك، ويمكنك تغييره قبل إنشاء الحساب.
                       </p>
                     </div>
 
-                    {/* Generated Unique Number Box */}
-                    <div className="rounded-2xl border border-[#E4E8EE] bg-[#F5F7FA] p-4 sm:p-5">
+                    {/* Obsidian Identity Ticket Plate */}
+                    <div className="numio-ticket-surface overflow-hidden rounded-xl border border-[#1E2738] p-5 text-white">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[13px] font-medium text-[#525D6A]">رقمك هو</span>
+                        <span className="text-[12px] font-medium text-white/60">
+                          رقم Numio المخصص لك
+                        </span>
                         <button
                           type="button"
                           onClick={() => void handleCopyNumber()}
                           disabled={!generatedNumber || loadingNumber}
-                          className="inline-flex items-center gap-1 whitespace-nowrap text-[12.5px] font-medium text-[#525D6A] transition-colors hover:text-[#0D1117] disabled:opacity-50"
+                          className="inline-flex items-center gap-1 whitespace-nowrap text-[12px] font-medium text-white/75 transition-colors hover:text-white disabled:opacity-45"
                         >
                           {copiedNumber ? (
                             <>
-                              <Check className="h-3.5 w-3.5 text-[#1D63ED]" aria-hidden="true" />
+                              <Check className="h-3.5 w-3.5 text-[#60A5FA]" aria-hidden="true" />
                               <span>تم النسخ</span>
                             </>
                           ) : (
@@ -368,24 +442,30 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                         </button>
                       </div>
 
-                      <p
-                        className="mt-2 text-center text-[24px] font-bold tracking-[0.06em] text-[#0D1117] tabular-nums sm:text-[26px]"
+                      <div
                         dir="ltr"
+                        className={`font-id mt-4 flex items-center justify-center gap-2.5 text-[26px] font-medium tracking-[0.06em] sm:text-[30px] transition-opacity ${
+                          loadingNumber ? 'opacity-40' : 'opacity-100'
+                        }`}
                       >
-                        {loadingNumber ? '•••••••••••' : generatedNumber || '•••••••••••'}
-                      </p>
+                        <span className="text-[#60A5FA]">{pg1}</span>
+                        <span className="h-5 w-px bg-white/20" aria-hidden="true" />
+                        <span className="text-white">{pg2}</span>
+                        <span className="h-5 w-px bg-white/20" aria-hidden="true" />
+                        <span className="text-white">{pg3}</span>
+                      </div>
 
                       <button
                         type="button"
                         onClick={() => void fetchNewNumber()}
                         disabled={loadingNumber}
-                        className="mt-3.5 inline-flex h-10 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-3 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#F8FAFC] disabled:opacity-60"
+                        className="mt-5 inline-flex h-10 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-white/[0.05] px-3 text-[12.5px] font-medium text-white transition-colors hover:border-white/30 hover:bg-white/[0.1] disabled:opacity-50"
                       >
                         <RefreshCw
-                          className={`h-3.5 w-3.5 text-[#1D63ED] ${loadingNumber ? 'animate-spin' : ''}`}
+                          className={`h-3.5 w-3.5 text-[#60A5FA] ${loadingNumber ? 'animate-spin' : ''}`}
                           aria-hidden="true"
                         />
-                        <span>تغيير الرقم</span>
+                        <span>توليد رقم آخر</span>
                       </button>
                     </div>
 
@@ -394,7 +474,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                       <div className="mb-1.5 flex items-center justify-between gap-2">
                         <label
                           htmlFor="signup-password"
-                          className="text-[13px] font-medium text-[#0D1117]"
+                          className="text-[13px] font-semibold text-[#080B12]"
                         >
                           كلمة المرور
                         </label>
@@ -411,8 +491,8 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                       </div>
 
                       {skipPassword ? (
-                        <p className="rounded-xl bg-[#F5F7FA] px-3.5 py-3 text-[13px] text-[#525D6A]">
-                          تم تخطي كلمة المرور حالياً. يمكنك تعيينها لاحقاً من إعدادات الحساب.
+                        <p className="rounded-lg border border-[#E2E6EC] bg-[#F6F7F9] px-3.5 py-3 text-[13px] text-[#525D6A]">
+                          تم تخطي كلمة المرور مؤقتاً. يمكنك تعيينها لاحقاً من تبويب «حسابي».
                         </p>
                       ) : (
                         <div className="relative" dir="ltr">
@@ -424,13 +504,13 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                             placeholder="6 أحرف على الأقل"
                             autoComplete="new-password"
                             maxLength={128}
-                            className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-11 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                            className="h-12 w-full rounded-lg border border-[#CFD6E0] bg-white pl-4 pr-11 text-left text-[14px] text-[#080B12] placeholder:text-[#8E99A8] transition-colors focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                           />
                           <button
                             type="button"
                             onClick={() => setShowPassword((prev) => !prev)}
                             aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                            className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-[#687382] hover:text-[#0D1117]"
+                            className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-[#687382] hover:text-[#080B12]"
                           >
                             {showPassword ? (
                               <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -442,23 +522,23 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                       )}
                     </div>
 
-                    {/* Optional Link Email button & expandable field */}
+                    {/* Optional Recovery Email */}
                     <div>
                       {!showEmailField ? (
                         <button
                           type="button"
                           onClick={() => setShowEmailField(true)}
-                          className="inline-flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-3 text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+                          className="inline-flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-[#CFD6E0] bg-white px-3 text-[13px] font-medium text-[#080B12] transition-colors hover:bg-[#F6F7F9]"
                         >
                           <Mail className="h-4 w-4 text-[#525D6A]" aria-hidden="true" />
-                          <span>ربط بريد إلكتروني (اختياري)</span>
+                          <span>ربط بريد للاسترداد (اختياري)</span>
                         </button>
                       ) : (
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <label
                               htmlFor="signup-email"
-                              className="text-[13px] font-medium text-[#0D1117]"
+                              className="text-[13px] font-semibold text-[#080B12]"
                             >
                               البريد الإلكتروني (اختياري)
                             </label>
@@ -469,9 +549,9 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                                 setOptionalEmail('');
                                 setError('');
                               }}
-                              className="whitespace-nowrap text-[12px] font-medium text-[#525D6A] hover:text-[#0D1117]"
+                              className="whitespace-nowrap text-[12px] font-medium text-[#525D6A] hover:text-[#080B12]"
                             >
-                              إلغاء الربط
+                              إلغاء
                             </button>
                           </div>
                           <input
@@ -483,10 +563,10 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                             placeholder="name@example.com"
                             autoComplete="email"
                             maxLength={120}
-                            className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                            className="h-12 w-full rounded-lg border border-[#CFD6E0] bg-white px-4 text-left text-[14px] text-[#080B12] placeholder:text-[#8E99A8] transition-colors focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                           />
                           <p className="text-[12px] text-[#687382]">
-                            يفيدك البريد في استرداد حسابك إذا نسيت كلمة المرور.
+                            يُستخدم فقط لإرسال رمز استرداد حسابك عند نسيان كلمة المرور.
                           </p>
                         </div>
                       )}
@@ -501,9 +581,9 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                     <button
                       type="submit"
                       disabled={submitting || loadingNumber}
-                      className="h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+                      className="h-12 w-full rounded-lg bg-[#1D63ED] px-5 text-[14.5px] font-semibold text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:opacity-55"
                     >
-                      {submitting ? 'جاري الإنشاء...' : 'إنشاء حساب'}
+                      {submitting ? 'جاري الإنشاء...' : 'إنشاء الحساب والدخول'}
                     </button>
                   </form>
                 ) : (
@@ -511,14 +591,13 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                     {requiresTwoFactor ? (
                       <>
                         <div className="flex items-start gap-3">
-                          <ShieldCheck
-                            className="mt-0.5 h-5 w-5 shrink-0 text-[#1D63ED]"
-                            aria-hidden="true"
-                          />
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#DCE5F5] bg-[#EFF4FF] text-[#1D63ED]">
+                            <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+                          </div>
                           <div>
                             <h1
                               id="numio-auth-title"
-                              className="text-[24px] font-bold leading-[1.25] text-[#0D1117]"
+                              className="text-[26px] font-bold leading-[1.2] tracking-[-0.02em] text-[#080B12]"
                             >
                               التحقق الثنائي
                             </h1>
@@ -531,7 +610,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                         <div>
                           <label
                             htmlFor="login-totp-code"
-                            className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
+                            className="mb-1.5 block text-[13px] font-semibold text-[#080B12]"
                           >
                             رمز التحقق
                           </label>
@@ -551,7 +630,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                               setError('');
                             }}
                             placeholder="123456"
-                            className="h-12 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-center text-[20px] font-semibold tracking-[0.26em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-[0.14em] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                            className="font-id h-13 w-full rounded-lg border border-[#CFD6E0] bg-white px-4 text-center text-[22px] font-semibold tracking-[0.28em] text-[#080B12] placeholder:font-normal placeholder:tracking-[0.16em] placeholder:text-[#8E99A8] transition-colors focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                           />
                         </div>
 
@@ -564,7 +643,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                         <button
                           type="submit"
                           disabled={submitting}
-                          className="h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+                          className="h-12 w-full rounded-lg bg-[#1D63ED] px-5 text-[14.5px] font-semibold text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:opacity-55"
                         >
                           {submitting ? 'جاري التحقق...' : 'تأكيد الدخول'}
                         </button>
@@ -576,7 +655,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                             setTotpCode('');
                             setError('');
                           }}
-                          className="h-10 w-full rounded-xl text-[13px] font-medium text-[#525D6A] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117]"
+                          className="h-10 w-full rounded-lg text-[13px] font-medium text-[#525D6A] transition-colors hover:bg-[#F6F7F9] hover:text-[#080B12]"
                         >
                           العودة لتعديل الرقم أو كلمة المرور
                         </button>
@@ -586,44 +665,65 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                         <div>
                           <h1
                             id="numio-auth-title"
-                            className="text-[24px] font-bold leading-[1.25] text-[#0D1117]"
+                            className="text-[28px] font-bold leading-[1.2] tracking-[-0.02em] text-[#080B12]"
                           >
                             مرحباً بعودتك
                           </h1>
                           <p className="mt-1.5 text-[14px] text-[#525D6A]">
-                            سجّل دخولك باستخدام رقم Numio وكلمة المرور.
+                            أدخل رقم Numio وكلمة المرور للوصول إلى حسابك.
                           </p>
                         </div>
 
                         <div>
-                          <label
-                            htmlFor="login-numio-number"
-                            className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                          >
-                            رقم Numio
-                          </label>
+                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                            <label
+                              htmlFor="login-numio-number"
+                              className="text-[13px] font-semibold text-[#080B12]"
+                            >
+                              رقم Numio
+                            </label>
+                            <span
+                              dir="ltr"
+                              className="font-id text-[11.5px] text-[#687382]"
+                            >
+                              {cleanLoginDigits.length}/11
+                            </span>
+                          </div>
                           <input
                             id="login-numio-number"
                             type="text"
                             inputMode="numeric"
                             dir="ltr"
                             value={loginNumber}
-                            onChange={(e) =>
+                            onChange={(e) => {
                               setLoginNumber(
-                                toEnglishDigits(e.target.value).replace(/[^\d\s]/g, '').slice(0, 14)
-                              )
-                            }
+                                toEnglishDigits(e.target.value)
+                                  .replace(/[^\d\s]/g, '')
+                                  .slice(0, 14)
+                              );
+                              setError('');
+                            }}
                             placeholder="01188265411"
                             autoComplete="username"
-                            className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[14.5px] font-medium tracking-[0.04em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                            className="font-id h-12 w-full rounded-lg border border-[#CFD6E0] bg-white px-4 text-left text-[16px] font-medium tracking-[0.06em] text-[#080B12] placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8E99A8] transition-colors focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                           />
+                          <div className="mt-2 flex items-center gap-1" dir="ltr" aria-hidden="true">
+                            {Array.from({ length: 11 }).map((_, idx) => (
+                              <span
+                                key={idx}
+                                className={`h-[2px] flex-1 transition-colors duration-150 ${
+                                  idx < cleanLoginDigits.length ? 'bg-[#1D63ED]' : 'bg-[#E4E8EE]'
+                                }`}
+                              />
+                            ))}
+                          </div>
                         </div>
 
                         <div>
                           <div className="mb-1.5 flex items-center justify-between gap-2">
                             <label
                               htmlFor="login-password"
-                              className="text-[13px] font-medium text-[#0D1117]"
+                              className="text-[13px] font-semibold text-[#080B12]"
                             >
                               كلمة المرور
                             </label>
@@ -644,13 +744,13 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                               placeholder="••••••••"
                               autoComplete="current-password"
                               maxLength={128}
-                              className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-11 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                              className="h-12 w-full rounded-lg border border-[#CFD6E0] bg-white pl-4 pr-11 text-left text-[14px] text-[#080B12] placeholder:text-[#8E99A8] transition-colors focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                             />
                             <button
                               type="button"
                               onClick={() => setShowPassword((prev) => !prev)}
                               aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                              className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-[#687382] hover:text-[#0D1117]"
+                              className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-[#687382] hover:text-[#080B12]"
                             >
                               {showPassword ? (
                                 <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -670,7 +770,7 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
                         <button
                           type="submit"
                           disabled={submitting}
-                          className="h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+                          className="h-12 w-full rounded-lg bg-[#080B12] px-5 text-[14.5px] font-semibold text-white transition-colors duration-150 hover:bg-[#1D63ED] disabled:opacity-55"
                         >
                           {submitting ? 'جاري الدخول...' : 'دخول'}
                         </button>
@@ -681,25 +781,8 @@ export function AuthModal({ isOpen, initialMode, onClose, onSuccess }: AuthModal
               </div>
             )}
           </div>
-        </div>
-
-        {/* Calm contextual brand panel on desktop */}
-        <aside className="hidden flex-col justify-center border-r border-[#EEF1F5] bg-[#F5F7FA] px-10 py-14 lg:flex xl:px-16">
-          <div className="max-w-[420px]">
-            <h2 className="text-balance text-[26px] font-bold leading-[1.3] tracking-[-0.02em] text-[#0D1117]">
-              {sidePanelContent.title}
-            </h2>
-            <p className="mt-3 text-[14px] leading-[1.7] text-[#525D6A]">
-              {sidePanelContent.description}
-            </p>
-            <div className="mt-6 space-y-3 border-t border-[#E4E8EE] pt-5 text-[13px] text-[#525D6A]">
-              {sidePanelContent.steps.map((step) => (
-                <p key={step}>{step}</p>
-              ))}
-            </div>
-          </div>
-        </aside>
-      </main>
+        </main>
+      </div>
     </div>
   );
 }

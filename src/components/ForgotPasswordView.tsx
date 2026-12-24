@@ -111,23 +111,26 @@ export function ForgotPasswordView({
   };
 
   return (
-    <div className="mt-6">
+    <div className="space-y-6">
       <button
         type="button"
         onClick={() => onBackToLogin(cleanedNumber || undefined)}
-        className="mb-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-[#525D6A] transition-colors hover:text-[#0D1117]"
+        className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#525D6A] transition-colors hover:text-[#080B12]"
       >
         <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        <span>العودة إلى الدخول</span>
+        <span>العودة إلى تسجيل الدخول</span>
       </button>
 
       {step === 'lookup' && (
-        <form onSubmit={handleLookup} className="space-y-4" noValidate>
+        <form onSubmit={handleLookup} className="space-y-5" noValidate>
           <div>
-            <h2 id="numio-auth-title" className="text-[20px] font-semibold text-[#0D1117]">
-              نسيت كلمة المرور
-            </h2>
-            <p className="mt-1 text-[14px] leading-relaxed text-[#525D6A]">
+            <h1
+              id="numio-auth-title"
+              className="text-[28px] font-bold leading-[1.2] tracking-[-0.02em] text-[#080B12]"
+            >
+              استرداد الحساب
+            </h1>
+            <p className="mt-2 text-[14px] leading-[1.7] text-[#525D6A]">
               أدخل رقم Numio الخاص بك للتحقق مما إذا كان مربوطاً ببريد إلكتروني للاسترداد.
             </p>
           </div>
@@ -135,7 +138,7 @@ export function ForgotPasswordView({
           <div>
             <label
               htmlFor="forgot-numio-number"
-              className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
+              className="mb-1.5 block text-[13px] font-semibold text-[#080B12]"
             >
               رقم Numio
             </label>
@@ -145,13 +148,24 @@ export function ForgotPasswordView({
               inputMode="numeric"
               dir="ltr"
               value={numioNumber}
-              onChange={(e) =>
-                setNumioNumber(toEnglishDigits(e.target.value).replace(/[^\d\s]/g, '').slice(0, 14))
-              }
+              onChange={(e) => {
+                setNumioNumber(toEnglishDigits(e.target.value).replace(/[^\d\s]/g, '').slice(0, 14));
+                setError('');
+              }}
               placeholder="01188265411"
-              className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[15px] font-medium tracking-[0.04em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+              className="font-id h-12 w-full rounded-lg border border-[#CFD6E0] bg-white px-4 text-left text-[16px] font-medium tracking-[0.06em] text-[#080B12] placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8E99A8] transition-colors focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
               autoFocus
             />
+            <div className="mt-2 flex items-center gap-1" dir="ltr" aria-hidden="true">
+              {Array.from({ length: 11 }).map((_, idx) => (
+                <span
+                  key={idx}
+                  className={`h-[2px] flex-1 transition-colors duration-150 ${
+                    idx < cleanedNumber.length ? 'bg-[#1D63ED]' : 'bg-[#E4E8EE]'
+                  }`}
+                />
+              ))}
+            </div>
           </div>
 
           {error && (
@@ -163,7 +177,7 @@ export function ForgotPasswordView({
           <button
             type="submit"
             disabled={loading}
-            className="h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+            className="h-12 w-full rounded-lg bg-[#080B12] px-5 text-[14px] font-semibold text-white transition-colors duration-150 hover:bg-[#1D63ED] disabled:opacity-55"
           >
             {loading ? 'جاري التحقق...' : 'تحقق من الرقم'}
           </button>
@@ -171,20 +185,21 @@ export function ForgotPasswordView({
       )}
 
       {step === 'unrecoverable' && (
-        <div className="space-y-4">
-          <div className="rounded-2xl border border-[#F3D3CF] bg-[#FFF6F5] p-4">
+        <div className="space-y-5">
+          <div className="rounded-lg border border-[#EBC7C3] bg-[#FFF7F6] p-4">
             <div className="flex items-start gap-3">
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#C0362C]" aria-hidden="true" />
               <div>
-                <h2 id="numio-auth-title" className="text-[16px] font-semibold text-[#0D1117]">
-                  هذا الرقم غير مربوط بالبريد ولا يمكن استرداده
-                </h2>
-                <p className="mt-1.5 text-[13px] leading-relaxed text-[#525D6A]">
+                <h1 id="numio-auth-title" className="text-[16px] font-semibold text-[#080B12]">
+                  هذا الرقم غير مربوط ببريد للاسترداد
+                </h1>
+                <p className="mt-1.5 text-[13.5px] leading-[1.65] text-[#525D6A]">
                   الرقم{' '}
-                  <span className="font-semibold text-[#0D1117] tabular-nums" dir="ltr">
+                  <span className="font-id font-semibold text-[#080B12]" dir="ltr">
                     {cleanedNumber}
                   </span>{' '}
-                  غير مربوط بأي بريد إلكتروني، لذلك لا يمكن إرسال كود تحقق لاستعادة كلمة المرور.
+                  لا يملك بريداً إلكترونياً مربوطاً، لذلك لا يمكن إرسال كود تحقق لاستعادة كلمة
+                  المرور.
                 </p>
               </div>
             </div>
@@ -197,14 +212,14 @@ export function ForgotPasswordView({
                 setStep('lookup');
                 setError('');
               }}
-              className="h-10 flex-1 whitespace-nowrap rounded-xl border border-[#D4DBE5] bg-white px-4 text-[14px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+              className="h-11 flex-1 whitespace-nowrap rounded-lg border border-[#CFD6E0] bg-white px-4 text-[13.5px] font-medium text-[#080B12] transition-colors hover:bg-[#F4F5F7]"
             >
               تجربة رقم آخر
             </button>
             <button
               type="button"
               onClick={onOpenSignup}
-              className="h-10 flex-1 whitespace-nowrap rounded-xl bg-[#1D63ED] px-4 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9]"
+              className="h-11 flex-1 whitespace-nowrap rounded-lg bg-[#1D63ED] px-4 text-[13.5px] font-semibold text-white transition-colors hover:bg-[#1652C9]"
             >
               إنشاء حساب جديد
             </button>
@@ -213,28 +228,28 @@ export function ForgotPasswordView({
       )}
 
       {step === 'email_found' && (
-        <div className="space-y-4">
+        <div className="space-y-5">
           <div>
-            <h2 id="numio-auth-title" className="text-[20px] font-semibold text-[#0D1117]">
+            <h1
+              id="numio-auth-title"
+              className="text-[26px] font-bold leading-[1.2] tracking-[-0.02em] text-[#080B12]"
+            >
               تم العثور على بريد مربوط
-            </h2>
-            <p className="mt-1 text-[14px] text-[#525D6A]">
+            </h1>
+            <p className="mt-2 text-[14px] text-[#525D6A]">
               يمكنك استرداد كلمة المرور للرقم{' '}
-              <span className="font-medium text-[#0D1117] tabular-nums" dir="ltr">
+              <span className="font-id font-semibold text-[#080B12]" dir="ltr">
                 {cleanedNumber}
               </span>{' '}
-              عبر البريد المربوط أدناه.
+              عبر البريد الموضح أدناه.
             </p>
           </div>
 
-          <div className="flex items-center gap-3 rounded-2xl border border-[#E4E8EE] bg-[#F5F7FA] px-4 py-3.5">
+          <div className="flex items-center gap-3 rounded-lg border border-[#DCE0E7] bg-[#F6F7F9] px-4 py-3.5">
             <Mail className="h-5 w-5 shrink-0 text-[#1D63ED]" aria-hidden="true" />
             <div className="min-w-0">
-              <p className="text-[12px] text-[#687382]">البريد الإلكتروني المربوط</p>
-              <p
-                className="truncate text-[15px] font-semibold text-[#0D1117]"
-                dir="ltr"
-              >
+              <p className="text-[11.5px] text-[#687382]">البريد الإلكتروني المربوط</p>
+              <p className="font-id truncate text-[14.5px] font-semibold text-[#080B12]" dir="ltr">
                 {maskedEmail}
               </p>
             </div>
@@ -250,7 +265,7 @@ export function ForgotPasswordView({
             type="button"
             onClick={() => void handleSendCode()}
             disabled={loading}
-            className="h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+            className="h-12 w-full rounded-lg bg-[#1D63ED] px-5 text-[14px] font-semibold text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:opacity-55"
           >
             {loading ? 'جاري الإرسال...' : 'إرسال كود التحقق'}
           </button>
@@ -258,32 +273,35 @@ export function ForgotPasswordView({
       )}
 
       {step === 'enter_code' && (
-        <form onSubmit={handleReset} className="space-y-4" noValidate>
+        <form onSubmit={handleReset} className="space-y-5" noValidate>
           <div>
-            <h2 id="numio-auth-title" className="text-[20px] font-semibold text-[#0D1117]">
+            <h1
+              id="numio-auth-title"
+              className="text-[26px] font-bold leading-[1.2] tracking-[-0.02em] text-[#080B12]"
+            >
               أدخل كود التحقق
-            </h2>
-            <p className="mt-1 text-[13px] leading-relaxed text-[#525D6A]">
+            </h1>
+            <p className="mt-2 text-[13.5px] leading-[1.7] text-[#525D6A]">
               {deliveryConfigured ? (
                 <>
                   أُرسل كود مكون من 6 أرقام إلى{' '}
-                  <span className="font-medium text-[#0D1117]" dir="ltr">
+                  <span className="font-id font-medium text-[#080B12]" dir="ltr">
                     {maskedEmail}
                   </span>{' '}
                   (صالح لمدة {expiresInMinutes} دقائق).
                 </>
               ) : (
                 <>
-                  تم إنشاء وحفظ كود التحقق في قاعدة البيانات للبريد{' '}
-                  <span className="font-medium text-[#0D1117]" dir="ltr">
+                  تم إنشاء وحفظ كود التحقق للبريد{' '}
+                  <span className="font-id font-medium text-[#080B12]" dir="ltr">
                     {maskedEmail}
                   </span>
                   . لتوصيله إلى البريد الفعلي، أضف{' '}
-                  <span className="font-medium text-[#0D1117]" dir="ltr">
+                  <span className="font-id font-medium text-[#080B12]" dir="ltr">
                     RESEND_API_KEY
                   </span>{' '}
                   و{' '}
-                  <span className="font-medium text-[#0D1117]" dir="ltr">
+                  <span className="font-id font-medium text-[#080B12]" dir="ltr">
                     EMAIL_FROM
                   </span>{' '}
                   في إعدادات Secrets.
@@ -295,7 +313,7 @@ export function ForgotPasswordView({
           <div>
             <label
               htmlFor="forgot-code"
-              className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
+              className="mb-1.5 block text-[13px] font-semibold text-[#080B12]"
             >
               كود التحقق
             </label>
@@ -308,7 +326,7 @@ export function ForgotPasswordView({
               value={code}
               onChange={(e) => setCode(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6))}
               placeholder="123456"
-              className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-4 text-center text-[18px] font-semibold tracking-[0.35em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-[#98A2B3] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+              className="font-id h-12 w-full rounded-lg border border-[#CFD6E0] bg-white px-4 text-center text-[20px] font-semibold tracking-[0.34em] text-[#080B12] placeholder:font-normal placeholder:tracking-[0.2em] placeholder:text-[#98A2B3] transition-colors focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
               autoFocus
             />
           </div>
@@ -316,7 +334,7 @@ export function ForgotPasswordView({
           <div>
             <label
               htmlFor="forgot-new-password"
-              className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
+              className="mb-1.5 block text-[13px] font-semibold text-[#080B12]"
             >
               كلمة المرور الجديدة
             </label>
@@ -326,16 +344,16 @@ export function ForgotPasswordView({
                 type={showPassword ? 'text' : 'password'}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="••••••••"
+                placeholder="6 أحرف على الأقل"
                 autoComplete="new-password"
                 maxLength={128}
-                className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                className="h-12 w-full rounded-lg border border-[#CFD6E0] bg-white pl-4 pr-11 text-left text-[14px] text-[#080B12] placeholder:text-[#8E99A8] transition-colors focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[#687382] hover:text-[#0D1117]"
+                className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-[#687382] hover:text-[#080B12]"
               >
                 {showPassword ? (
                   <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -355,7 +373,7 @@ export function ForgotPasswordView({
           <button
             type="submit"
             disabled={loading}
-            className="h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+            className="h-12 w-full rounded-lg bg-[#1D63ED] px-5 text-[14px] font-semibold text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:opacity-55"
           >
             {loading ? 'جاري التحديث...' : 'حفظ كلمة المرور الجديدة'}
           </button>
@@ -372,17 +390,20 @@ export function ForgotPasswordView({
       )}
 
       {step === 'done' && (
-        <div className="space-y-4 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF4FF] text-[#1D63ED]">
+        <div className="space-y-5">
+          <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-[#DCE5F5] bg-[#EFF4FF] text-[#1D63ED]">
             <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
           </div>
           <div>
-            <h2 id="numio-auth-title" className="text-[20px] font-semibold text-[#0D1117]">
+            <h1
+              id="numio-auth-title"
+              className="text-[26px] font-bold leading-[1.2] tracking-[-0.02em] text-[#080B12]"
+            >
               تم تحديث كلمة المرور
-            </h2>
-            <p className="mt-1.5 text-[14px] text-[#525D6A]">
+            </h1>
+            <p className="mt-2 text-[14px] text-[#525D6A]">
               يمكنك الآن تسجيل الدخول برقمك{' '}
-              <span className="font-medium text-[#0D1117] tabular-nums" dir="ltr">
+              <span className="font-id font-semibold text-[#080B12]" dir="ltr">
                 {cleanedNumber}
               </span>{' '}
               وكلمة المرور الجديدة.
@@ -391,7 +412,7 @@ export function ForgotPasswordView({
           <button
             type="button"
             onClick={() => onBackToLogin(cleanedNumber)}
-            className="h-11 w-full rounded-xl bg-[#1D63ED] px-5 text-[14px] font-medium text-white transition-colors hover:bg-[#1652C9]"
+            className="h-12 w-full rounded-lg bg-[#1D63ED] px-5 text-[14px] font-semibold text-white transition-colors hover:bg-[#1652C9]"
           >
             تسجيل الدخول الآن
           </button>
