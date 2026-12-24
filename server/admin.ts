@@ -7,7 +7,7 @@ import {
   timingSafeHashEquals,
   verifyPassword,
 } from './auth.ts';
-import { DatabaseConfigError, ensureSchema, getSql, isDatabaseConfigured } from './db.ts';
+import { DatabaseConfigError, ensureSchema, formatDatabaseError, getSql, isDatabaseConfigured } from './db.ts';
 import {
   buildRequestContextHashes,
   clearSessionCookie,
@@ -279,7 +279,7 @@ export async function requireAdmin(
       });
       return;
     }
-    console.error('Admin session verification failed');
+    console.error('Admin session verification failed:', JSON.stringify(formatDatabaseError(err)));
     res.status(500).json({ error: 'تعذر التحقق من جلسة الإدارة.' });
   }
 }

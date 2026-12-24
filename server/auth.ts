@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { DatabaseConfigError, ensureSchema, getSql } from './db.ts';
+import { DatabaseConfigError, ensureSchema, formatDatabaseError, getSql } from './db.ts';
 import {
   PERSISTENT_COOKIE_MAX_AGE_SECONDS,
   buildRequestContextHashes,
@@ -454,7 +454,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       });
       return;
     }
-    console.error('Authentication check failed');
+    console.error('Authentication check failed:', JSON.stringify(formatDatabaseError(err)));
     res.status(500).json({ error: 'تعذر التحقق من الجلسة حالياً.' });
   }
 }

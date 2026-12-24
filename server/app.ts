@@ -39,6 +39,7 @@ import { ensureSessionVaultReady } from './sessionVault.ts';
 import {
   DatabaseConfigError,
   ensureSchema,
+  formatDatabaseError,
   generateUniqueNumioNumber,
   getAllowedPrefixes,
   getSiteConfig,
@@ -175,28 +176,12 @@ function handleDbError(res: Response, err: unknown, fallbackMessage: string): vo
     res.status(503).json({ error: MISSING_DB_MESSAGE });
     return;
   }
-  const pgCode =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: unknown }).code)
-      : '';
-  if (pgCode === '23505') {
+  const info = formatDatabaseError(err);
+  if (info.code === '23505' || info.causeCode === '23505') {
     res.status(409).json({ error: 'هذه البيانات مستخدمة مسبقاً لحساب آخر.' });
     return;
   }
-  const causeCode =
-    typeof err === 'object' &&
-    err !== null &&
-    'cause' in err &&
-    typeof (err as { cause?: unknown }).cause === 'object' &&
-    (err as { cause?: unknown }).cause !== null &&
-    'code' in ((err as { cause: Record<string, unknown> }).cause)
-      ? String((err as { cause: Record<string, unknown> }).cause.code)
-      : '';
-  console.error(
-    'Database route error:',
-    err instanceof Error ? err.name : 'UnknownError',
-    pgCode || causeCode || ''
-  );
+  console.error('Database route error:', JSON.stringify(info));
   res.status(500).json({ error: fallbackMessage });
 }
 
