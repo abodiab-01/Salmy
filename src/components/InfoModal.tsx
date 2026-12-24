@@ -23,7 +23,7 @@ export function InfoModal({ type, onClose }: InfoModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D1117]/40 px-4 py-6 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#080B12]/60 px-4 py-6 backdrop-blur-[3px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="numio-info-title"
@@ -31,40 +31,51 @@ export function InfoModal({ type, onClose }: InfoModalProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="animate-modal-enter w-full max-w-[460px] rounded-[24px] border border-[#E4E8EE] bg-white p-6 shadow-[0_24px_60px_-24px_rgba(13,17,23,0.28)] sm:p-7">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 id="numio-info-title" className="text-[20px] font-semibold text-[#0D1117]">
-              {content.title}
-            </h2>
-            <p className="mt-1.5 text-[14px] leading-relaxed text-[#525D6A]">{content.lead}</p>
+      <div className="animate-modal-enter w-full max-w-[460px] overflow-hidden rounded-xl border border-[#DCE0E7] bg-white shadow-[0_32px_70px_-24px_rgba(8,11,18,0.45)]">
+        {/* Obsidian editorial header */}
+        <div className="relative bg-[#080B12] px-6 py-5 text-white">
+          <div className="numio-obsidian-grid pointer-events-none absolute inset-0 opacity-35" aria-hidden="true" />
+          <div className="relative flex items-start justify-between gap-4">
+            <div>
+              <h2 id="numio-info-title" className="text-[20px] font-bold tracking-[-0.015em] text-white">
+                {content.title}
+              </h2>
+              <p className="mt-1.5 text-[13.5px] leading-[1.65] text-white/70">{content.lead}</p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/14 text-white/80 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
+        </div>
+
+        <div className="px-6 pb-6 pt-2">
+          <div className="divide-y divide-[#E6EAF0]">
+            {content.items.map((item, idx) => (
+              <div key={item.heading} className="flex gap-3.5 py-4">
+                <span className="font-id mt-0.5 shrink-0 text-[12px] font-medium text-[#1D63ED]">
+                  0{idx + 1}.
+                </span>
+                <div>
+                  <h3 className="text-[14px] font-bold text-[#080B12]">{item.heading}</h3>
+                  <p className="mt-1 text-[13.5px] leading-[1.7] text-[#525D6A]">{item.body}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+
           <button
             type="button"
             onClick={onClose}
-            aria-label="إغلاق"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#525D6A] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117]"
+            className="mt-3 h-11 w-full rounded-lg bg-[#080B12] text-[13.5px] font-semibold text-white transition-colors hover:bg-[#1D63ED]"
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            إغلاق
           </button>
         </div>
-
-        <div className="mt-5 divide-y divide-[#EEF1F5] border-t border-[#EEF1F5]">
-          {content.items.map((item) => (
-            <div key={item.heading} className="py-4">
-              <h3 className="text-[14px] font-semibold text-[#0D1117]">{item.heading}</h3>
-              <p className="mt-1 text-[14px] leading-relaxed text-[#525D6A]">{item.body}</p>
-            </div>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          onClick={onClose}
-          className="mt-2 h-10 w-full rounded-xl bg-[#F5F7FA] text-[14px] font-medium text-[#0D1117] transition-colors hover:bg-[#E9EDF3]"
-        >
-          حسناً
-        </button>
       </div>
     </div>
   );

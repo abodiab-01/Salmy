@@ -10,6 +10,11 @@ interface QrCodeModalProps {
   onClose: () => void;
 }
 
+function splitNumio(raw: string): [string, string, string] {
+  const clean = raw.replace(/\D/g, '').padEnd(11, '•').slice(0, 11);
+  return [clean.slice(0, 3), clean.slice(3, 7), clean.slice(7, 11)];
+}
+
 export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCodeModalProps) {
   const [dataUrl, setDataUrl] = useState<string>('');
   const [error, setError] = useState('');
@@ -26,7 +31,7 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
       margin: 2,
       errorCorrectionLevel: 'M',
       color: {
-        dark: '#0D1117',
+        dark: '#080B12',
         light: '#FFFFFF',
       },
     })
@@ -53,6 +58,8 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
 
   if (!isOpen) return null;
 
+  const [g1, g2, g3] = splitNumio(numioNumber);
+
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(numioNumber);
@@ -75,7 +82,7 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D1117]/45 px-4 py-6 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#080B12]/60 px-4 py-6 backdrop-blur-[3px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="numio-qr-title"
@@ -83,82 +90,96 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="animate-modal-enter relative w-full max-w-[380px] rounded-[24px] border border-[#E4E8EE] bg-white p-6 shadow-[0_24px_60px_-24px_rgba(13,17,23,0.28)]">
-        <div className="flex items-center justify-between gap-4">
-          <NumioLogo size="sm" />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق النافذة"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#525D6A] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117]"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
+      <div className="animate-modal-enter relative w-full max-w-[380px] overflow-hidden rounded-xl border border-white/14 bg-[#080B12] text-white shadow-[0_32px_70px_-24px_rgba(0,0,0,0.65)]">
+        <div className="numio-obsidian-grid pointer-events-none absolute inset-0 opacity-35" aria-hidden="true" />
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-l from-transparent via-[#3B82FF]/70 to-transparent"
+          aria-hidden="true"
+        />
 
-        <div className="mt-5 text-center">
-          <h2 id="numio-qr-title" className="text-[19px] font-semibold text-[#0D1117]">
-            رمز QR الخاص بك
-          </h2>
-          <p className="mt-1 text-[13px] text-[#525D6A]">
-            امسح هذا الرمز من تطبيق Numio لإضافتك إلى جهات الاتصال فوراً.
-          </p>
-        </div>
-
-        <div className="mt-5 flex flex-col items-center rounded-[20px] border border-[#E4E8EE] bg-[#F5F7FA] p-5">
-          <div className="flex h-[220px] w-[220px] items-center justify-center overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white p-2">
-            {error ? (
-              <p className="px-3 text-center text-[13px] text-[#C0362C]">{error}</p>
-            ) : dataUrl ? (
-              <img
-                src={dataUrl}
-                alt={`رمز QR للرقم ${numioNumber}`}
-                className="h-full w-full object-contain"
-              />
-            ) : (
-              <span className="text-[13px] text-[#687382]">جاري التجهيز...</span>
-            )}
+        <div className="relative p-6">
+          <div className="flex items-center justify-between gap-4">
+            <NumioLogo size="sm" variant="light" />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق النافذة"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/14 text-white/80 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
 
-          {displayName && displayName !== numioNumber && (
-            <p className="mt-4 text-[15px] font-semibold text-[#0D1117]">{displayName}</p>
-          )}
-          <p
-            className={`${displayName && displayName !== numioNumber ? 'mt-0.5' : 'mt-4'} text-[21px] font-bold tracking-[0.06em] text-[#1D63ED] tabular-nums`}
-            dir="ltr"
-          >
-            {numioNumber}
-          </p>
-        </div>
+          <div className="mt-5 text-center">
+            <h2 id="numio-qr-title" className="text-[19px] font-bold text-white">
+              رمز QR الشخصي
+            </h2>
+            <p className="mt-1 text-[13px] text-white/65">
+              امسح هذا الرمز لإضافتك إلى جهات الاتصال فوراً.
+            </p>
+          </div>
 
-        <div className="mt-5 grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={() => void handleCopy()}
-            className="inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-4 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
-          >
-            {copied ? (
-              <>
-                <Check className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                <span>تم النسخ</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-4 w-4" aria-hidden="true" />
-                <span>نسخ الرقم</span>
-              </>
+          <div className="mt-5 flex flex-col items-center rounded-xl border border-white/12 bg-white/[0.04] p-5">
+            <div className="flex h-[214px] w-[214px] items-center justify-center overflow-hidden rounded-lg bg-white p-2.5">
+              {error ? (
+                <p className="px-3 text-center text-[13px] text-[#C0362C]">{error}</p>
+              ) : dataUrl ? (
+                <img
+                  src={dataUrl}
+                  alt={`رمز QR للرقم ${numioNumber}`}
+                  className="h-full w-full object-contain"
+                />
+              ) : (
+                <span className="text-[13px] text-[#687382]">جاري التجهيز...</span>
+              )}
+            </div>
+
+            {displayName && displayName !== numioNumber && (
+              <p className="mt-4 text-[14.5px] font-semibold text-white">{displayName}</p>
             )}
-          </button>
+            <div
+              dir="ltr"
+              className={`${
+                displayName && displayName !== numioNumber ? 'mt-1' : 'mt-4'
+              } font-id flex items-center justify-center gap-2 text-[20px] font-medium tracking-[0.06em]`}
+            >
+              <span className="text-[#60A5FA]">{g1}</span>
+              <span className="h-4 w-px bg-white/20" aria-hidden="true" />
+              <span className="text-white">{g2}</span>
+              <span className="h-4 w-px bg-white/20" aria-hidden="true" />
+              <span className="text-white">{g3}</span>
+            </div>
+          </div>
 
-          <button
-            type="button"
-            onClick={handleDownload}
-            disabled={!dataUrl}
-            className="inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#1D63ED] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
-          >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            <span>حفظ الصورة</span>
-          </button>
+          <div className="mt-5 grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              className="inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-white/16 bg-white/[0.04] px-4 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.1]"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-4 w-4 text-[#60A5FA]" aria-hidden="true" />
+                  <span>تم النسخ</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-4 w-4" aria-hidden="true" />
+                  <span>نسخ الرقم</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownload}
+              disabled={!dataUrl}
+              className="inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#1D63ED] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#1652C9] disabled:opacity-50"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              <span>حفظ الصورة</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

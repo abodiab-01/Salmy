@@ -281,133 +281,148 @@ export function DialpadModal({
         if (e.target === e.currentTarget && busyAction === null) onClose();
       }}
     >
-      <div className="animate-modal-enter relative w-full max-w-[390px] overflow-hidden rounded-t-[28px] border border-[#E5E9F0] bg-white shadow-[0_28px_70px_-20px_rgba(13,17,23,0.32)] sm:rounded-[24px]">
-        {/* Mobile grab indicator */}
-        <div className="flex justify-center pt-2.5 sm:hidden" aria-hidden="true">
-          <span className="h-1 w-10 rounded-full bg-[#DCE2EA]" />
-        </div>
+      <div className="animate-modal-enter relative w-full max-w-[390px] overflow-hidden rounded-t-[24px] border border-[#DCE0E7] bg-white shadow-[0_32px_70px_-20px_rgba(8,11,18,0.42)] sm:rounded-2xl">
+        {/* Obsidian Laser-Etched Readout Band */}
+        <div className="relative bg-[#080B12] pb-4 pt-2.5 text-white sm:pt-4">
+          <div
+            className="numio-obsidian-grid pointer-events-none absolute inset-0 opacity-35"
+            aria-hidden="true"
+          />
+          {/* Mobile grab indicator */}
+          <div className="relative flex justify-center pb-2 sm:hidden" aria-hidden="true">
+            <span className="h-1 w-10 rounded-full bg-white/25" />
+          </div>
 
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-5 pb-2 pt-3 sm:pt-4">
-          <h2
-            id="dialpad-modal-title"
-            className="text-[15.5px] font-semibold text-[#0D1117]"
-          >
-            لوحة الأرقام
-          </h2>
-          <div className="flex items-center gap-1.5">
-            {digits.length > 0 && (
+          {/* Header */}
+          <div className="relative flex items-center justify-between gap-3 px-5 pb-3">
+            <h2
+              id="dialpad-modal-title"
+              className="text-[15.5px] font-bold text-white"
+            >
+              لوحة الأرقام
+            </h2>
+            <div className="flex items-center gap-1.5">
+              {digits.length > 0 && (
+                <button
+                  type="button"
+                  onClick={clearAllDigits}
+                  disabled={busyAction !== null}
+                  className="inline-flex h-8 items-center justify-center rounded-lg px-2.5 text-[12px] font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
+                >
+                  مسح
+                </button>
+              )}
               <button
                 type="button"
-                onClick={clearAllDigits}
+                onClick={onClose}
                 disabled={busyAction !== null}
-                className="inline-flex h-8 items-center justify-center rounded-lg px-2.5 text-[12px] font-medium text-[#64748B] transition-colors hover:bg-[#F3F5F8] hover:text-[#0D1117] disabled:opacity-50"
+                aria-label="إغلاق لوحة الأرقام"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/14 text-white/80 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
               >
-                مسح
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={busyAction !== null}
-              aria-label="إغلاق لوحة الأرقام"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-[#F3F5F8] hover:text-[#0D1117] disabled:opacity-50"
-            >
-              <X className="h-4.5 w-4.5" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-
-        {/* Number Display Panel */}
-        <div className="px-5 pb-3 pt-1">
-          <div className="rounded-2xl bg-[#F5F7FA] px-4 pb-3 pt-3.5 text-center ring-1 ring-[#E8ECF2]">
-            <div
-              dir="ltr"
-              className={`min-h-[42px] flex items-center justify-center font-semibold tracking-[0.06em] tabular-nums transition-all ${
-                digits.length === 0
-                  ? 'text-[18px] font-normal tracking-normal text-[#94A3B8]'
-                  : digits.length >= 10
-                    ? 'text-[27px] text-[#0D1117] sm:text-[29px]'
-                    : 'text-[30px] text-[#0D1117] sm:text-[32px]'
-              }`}
-              aria-live="polite"
-              aria-label="رقم Numio المدخل"
-            >
-              {digits.length === 0 ? 'أدخل رقم Numio (11 رقماً)' : formatDialDisplay(digits)}
             </div>
+          </div>
 
-            {/* 11-slot minimal progress meter */}
-            <div className="mt-2.5 flex items-center justify-between gap-3">
-              <div className="flex flex-1 items-center gap-1" dir="ltr" aria-hidden="true">
-                {Array.from({ length: MAX_DIGITS }).map((_, idx) => {
-                  const filled = idx < digits.length;
-                  return (
-                    <span
-                      key={idx}
-                      className={`h-[3px] flex-1 rounded-full transition-colors duration-150 ${
-                        filled
-                          ? isOwnNumber
-                            ? 'bg-[#DC2626]'
-                            : matchedContact
-                              ? 'bg-[#10B981]'
-                              : 'bg-[#1D63ED]'
-                          : 'bg-[#DCE2EA]'
-                      }`}
-                    />
-                  );
-                })}
-              </div>
-              <span
+          {/* Number Display Panel */}
+          <div className="relative px-5">
+            <div className="rounded-xl border border-white/14 bg-white/[0.04] px-4 pb-3 pt-4 text-center">
+              <div
                 dir="ltr"
-                className="shrink-0 text-[11px] font-medium text-[#64748B] tabular-nums"
+                className={`min-h-[42px] flex items-center justify-center tracking-[0.06em] transition-all ${
+                  digits.length === 0
+                    ? 'text-[16px] font-normal tracking-normal text-white/45'
+                    : digits.length >= 10
+                      ? 'font-id text-[25px] font-medium text-white sm:text-[27px]'
+                      : 'font-id text-[28px] font-medium text-white sm:text-[30px]'
+                }`}
+                aria-live="polite"
+                aria-label="رقم Numio المدخل"
               >
-                {digits.length}/{MAX_DIGITS}
-              </span>
+                {digits.length === 0 ? (
+                  'أدخل رقم Numio (11 رقماً)'
+                ) : (
+                  <span>
+                    <span className="text-[#60A5FA]">{formatDialDisplay(digits).slice(0, 3)}</span>
+                    <span>{formatDialDisplay(digits).slice(3)}</span>
+                  </span>
+                )}
+              </div>
+
+              {/* 11-slot minimal progress meter */}
+              <div className="mt-3 flex items-center justify-between gap-3">
+                <div className="flex flex-1 items-center gap-1" dir="ltr" aria-hidden="true">
+                  {Array.from({ length: MAX_DIGITS }).map((_, idx) => {
+                    const filled = idx < digits.length;
+                    return (
+                      <span
+                        key={idx}
+                        className={`h-[2px] flex-1 transition-colors duration-150 ${
+                          filled
+                            ? isOwnNumber
+                              ? 'bg-[#EF4444]'
+                              : matchedContact
+                                ? 'bg-[#10B981]'
+                                : 'bg-[#3B82FF]'
+                            : 'bg-white/18'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                <span
+                  dir="ltr"
+                  className="font-id shrink-0 text-[11px] font-medium text-white/60"
+                >
+                  {digits.length}/{MAX_DIGITS}
+                </span>
+              </div>
+            </div>
+
+            {/* Live Status Line */}
+            <div className="mt-2.5 flex min-h-[20px] items-center justify-center text-center">
+              {error ? (
+                <p className="text-[12px] font-medium text-[#FCA5A5]" role="alert">
+                  {error}
+                </p>
+              ) : savedNotice ? (
+                <p className="flex items-center gap-1 text-[12px] font-medium text-[#6EE7B7]">
+                  <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>تم حفظ الرقم في جهات اتصالك</span>
+                </p>
+              ) : isOwnNumber ? (
+                <p className="text-[12px] font-medium text-[#FCA5A5]">
+                  هذا رقمك الشخصي في Numio
+                </p>
+              ) : matchedContact ? (
+                <p className="flex items-center gap-1.5 text-[12px] font-medium text-[#6EE7B7]">
+                  {isMatchedOnline && (
+                    <span className="h-2 w-2 rounded-full bg-[#10B981]" aria-hidden="true" />
+                  )}
+                  <span>
+                    محفوظ:{' '}
+                    <strong className="font-semibold text-white">
+                      {matchedContact.nickname === matchedContact.numioNumber
+                        ? formatDialDisplay(matchedContact.numioNumber)
+                        : matchedContact.nickname}
+                    </strong>
+                  </span>
+                </p>
+              ) : isComplete ? (
+                <p className="text-[12px] text-white/75">
+                  جاهز للمراسلة المباشرة أو الاتصال أو الحفظ
+                </p>
+              ) : (
+                <p className="text-[11.5px] text-white/50">
+                  {digits.length === 0
+                    ? 'اضغط مطولاً على زر الحذف لمسح الرقم بالكامل'
+                    : `تبقى ${MAX_DIGITS - digits.length} أرقام`}
+                </p>
+              )}
             </div>
           </div>
-
-          {/* Live Status Line */}
-          <div className="mt-2 flex min-h-[20px] items-center justify-center text-center">
-            {error ? (
-              <p className="text-[12px] font-medium text-[#DC2626]" role="alert">
-                {error}
-              </p>
-            ) : savedNotice ? (
-              <p className="flex items-center gap-1 text-[12px] font-medium text-[#059669]">
-                <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>تم حفظ الرقم في جهات اتصالك</span>
-              </p>
-            ) : isOwnNumber ? (
-              <p className="text-[12px] font-medium text-[#DC2626]">
-                هذا رقمك الشخصي في Numio
-              </p>
-            ) : matchedContact ? (
-              <p className="flex items-center gap-1.5 text-[12px] font-medium text-[#059669]">
-                {isMatchedOnline && (
-                  <span className="h-2 w-2 rounded-full bg-[#10B981]" aria-hidden="true" />
-                )}
-                <span>
-                  محفوظ:{' '}
-                  <strong className="font-semibold text-[#0D1117]">
-                    {matchedContact.nickname === matchedContact.numioNumber
-                      ? formatDialDisplay(matchedContact.numioNumber)
-                      : matchedContact.nickname}
-                  </strong>
-                </span>
-              </p>
-            ) : isComplete ? (
-              <p className="text-[12px] text-[#525D6A]">
-                جاهز للمراسلة المباشرة أو الاتصال أو الحفظ
-              </p>
-            ) : (
-              <p className="text-[11.5px] text-[#8E99A8]">
-                {digits.length === 0
-                  ? 'اضغط مطولاً على زر الحذف لمسح الرقم بالكامل'
-                  : `تبقى ${MAX_DIGITS - digits.length} أرقام`}
-              </p>
-            )}
-          </div>
         </div>
+        <div className="pt-3" aria-hidden="true" />
 
         {/* Inline Save Nickname Step */}
         {saveExpanded && !matchedContact && isComplete && !isOwnNumber && (

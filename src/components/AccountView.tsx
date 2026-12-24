@@ -22,10 +22,9 @@ interface AccountViewProps {
   onNotify: (message: string) => void;
 }
 
-function formatNumioNumber(num: string): string {
-  const digits = num.replace(/\D/g, '');
-  if (digits.length !== 11) return num;
-  return `${digits.slice(0, 3)} ${digits.slice(3, 7)} ${digits.slice(7)}`;
+function splitNumioGroups(num: string): [string, string, string] {
+  const digits = num.replace(/\D/g, '').padEnd(11, '•').slice(0, 11);
+  return [digits.slice(0, 3), digits.slice(3, 7), digits.slice(7, 11)];
 }
 
 export function AccountView({
@@ -72,39 +71,55 @@ export function AccountView({
     }
   };
 
+  const [g1, g2, g3] = splitNumioGroups(user.numioNumber);
+
   return (
-    <div className="h-full w-full overflow-y-auto bg-white pb-24">
-      {/* Full-Width Profile Identity Band */}
-      <header className="w-full border-b border-[#EEF1F5] bg-gradient-to-b from-[#F2F6FF] via-[#F9FBFF] to-white">
-        <div className="flex w-full flex-col gap-5 px-4 py-6 sm:px-8 sm:py-7 md:flex-row md:items-center md:justify-between lg:px-12">
-          {/* Avatar, Fixed Numio Number & Live Connection */}
+    <div className="h-full w-full overflow-y-auto bg-[#F4F5F7] pb-24">
+      {/* Full-Width Obsidian Identity Banner */}
+      <header className="relative w-full overflow-hidden border-b border-white/10 bg-[#080B12] text-white">
+        <div
+          className="numio-obsidian-grid pointer-events-none absolute inset-0 opacity-35"
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-l from-transparent via-[#3B82FF]/50 to-transparent"
+          aria-hidden="true"
+        />
+
+        <div className="relative flex w-full flex-col gap-6 px-4 py-7 sm:px-8 sm:py-9 md:flex-row md:items-center md:justify-between lg:px-12">
+          {/* Monogram, Fixed Laser-Etched Numio Number & Live Connection */}
           <div className="flex min-w-0 items-center gap-4">
-            <div className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#2B70F5] to-[#1652C9] text-[25px] font-bold text-white shadow-[0_10px_24px_-10px_rgba(29,99,237,0.55)] ring-4 ring-white">
+            <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-white/18 bg-[#1D63ED] text-[22px] font-bold text-white sm:h-16 sm:w-16 sm:text-[24px]">
               N
               <span
-                className={`absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-white ${
-                  connected ? 'bg-[#10B981]' : 'bg-[#CBD5E1]'
+                className={`absolute -bottom-1 -right-1 h-3.5 w-3.5 rounded-full border-2 border-[#080B12] ${
+                  connected ? 'bg-[#10B981]' : 'bg-[#64748B]'
                 }`}
                 aria-hidden="true"
               />
             </div>
 
             <div className="min-w-0 flex-1">
+              <p className="text-[11.5px] font-medium text-white/55">رقم هويتك في Numio</p>
               <h2
-                className="truncate text-[21px] font-bold tracking-[0.03em] text-[#0D1117] tabular-nums"
                 dir="ltr"
+                className="font-id mt-1 flex flex-wrap items-center justify-end gap-2 text-[22px] font-medium tracking-[0.05em] sm:text-[27px] md:justify-end"
               >
-                {formatNumioNumber(user.numioNumber)}
+                <span className="text-[#60A5FA]">{g1}</span>
+                <span className="h-4 w-px bg-white/20" aria-hidden="true" />
+                <span className="text-white">{g2}</span>
+                <span className="h-4 w-px bg-white/20" aria-hidden="true" />
+                <span className="text-white">{g3}</span>
               </h2>
 
               <p
-                className={`mt-1 inline-flex items-center gap-1.5 text-[12px] font-medium ${
-                  connected ? 'text-[#059669]' : 'text-[#64748B]'
+                className={`mt-1.5 inline-flex items-center gap-1.5 text-[12px] font-medium ${
+                  connected ? 'text-[#6EE7B7]' : 'text-white/60'
                 }`}
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    connected ? 'bg-[#10B981]' : 'animate-pulse bg-[#94A3B8]'
+                    connected ? 'bg-[#10B981]' : 'animate-pulse bg-white/40'
                   }`}
                   aria-hidden="true"
                 />
@@ -118,10 +133,10 @@ export function AccountView({
             <button
               type="button"
               onClick={() => void handleCopyNumber()}
-              className={`inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 text-[12.5px] font-semibold transition-all ${
+              className={`inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border px-4 text-[12.5px] font-medium transition-colors ${
                 copiedNum
-                  ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
-                  : 'border-[#DCE2EA] bg-white text-[#0D1117] hover:border-[#C9DCFF] hover:bg-[#EFF4FF] hover:text-[#1D63ED]'
+                  ? 'border-[#10B981]/40 bg-[#10B981]/15 text-[#6EE7B7]'
+                  : 'border-white/16 bg-white/[0.05] text-white hover:border-white/30 hover:bg-white/[0.1]'
               }`}
             >
               {copiedNum ? (
@@ -140,7 +155,7 @@ export function AccountView({
             <button
               type="button"
               onClick={onOpenQrModal}
-              className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#EFF4FF] px-3.5 text-[12.5px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#DFE9FF]"
+              className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#1D63ED] px-4 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1652C9]"
             >
               <QrCode className="h-4 w-4" aria-hidden="true" />
               <span>رمز QR</span>
@@ -149,7 +164,7 @@ export function AccountView({
             <button
               type="button"
               onClick={() => void handleShareNumber()}
-              className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[12.5px] font-semibold text-[#0D1117] transition-colors hover:border-[#C9DCFF] hover:bg-[#F8FAFC]"
+              className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/16 bg-white/[0.05] px-4 text-[12.5px] font-medium text-white transition-colors hover:border-white/30 hover:bg-white/[0.1]"
             >
               <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>مشاركة</span>
@@ -158,8 +173,8 @@ export function AccountView({
         </div>
       </header>
 
-      {/* Full-Width Flat Settings Sections */}
-      <div className="w-full divide-y divide-[#EEF1F5]">
+      {/* Architectural Hairline Settings Planes */}
+      <div className="w-full divide-y divide-[#DCE0E7] bg-white">
         <div className="w-full px-4 py-6 sm:px-8 lg:px-12">
           <SecuritySection
             token={token}
@@ -173,11 +188,11 @@ export function AccountView({
         </div>
 
         {/* Footer Session Controls */}
-        <div className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-6 sm:px-8 lg:px-12">
+        <div className="flex w-full flex-wrap items-center justify-between gap-3 bg-[#F4F5F7] px-4 py-6 sm:px-8 lg:px-12">
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-[#F3D3CF] bg-[#FFF8F7] px-5 text-[13px] font-semibold text-[#DC2626] transition-colors hover:bg-[#FEECE9]"
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[#EBC7C3] bg-white px-5 text-[13px] font-semibold text-[#C0362C] transition-colors hover:bg-[#FFF5F4]"
           >
             <LogOut className="h-4 w-4" aria-hidden="true" />
             <span>تسجيل الخروج</span>
@@ -187,7 +202,7 @@ export function AccountView({
             <button
               type="button"
               onClick={onOpenAdmin}
-              className="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#1D63ED] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#1652C9]"
+              className="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-[#080B12] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#1D63ED]"
             >
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               <span>لوحة التحكم</span>

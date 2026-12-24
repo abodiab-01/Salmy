@@ -182,76 +182,78 @@ export function CallsView({
   ];
 
   return (
-    <div className="mx-auto flex w-full max-w-[780px] flex-1 flex-col">
-      {/* Sticky Frosted Search & Filter Bar */}
-      <div className="sticky top-0 z-20 border-b border-[#E5E9F0]/90 bg-[#F4F6FA]/92 px-3 pb-2.5 pt-3 backdrop-blur-md sm:px-4">
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="ابحث بالاسم أو رقم Numio..."
-            className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-white pl-9 pr-10 text-[13.5px] text-[#0D1117] placeholder:text-[#94A3B8] shadow-[0_1px_2px_rgba(13,17,23,0.03)] transition focus:border-[#1D63ED] focus:outline-none focus:ring-3 focus:ring-[#1D63ED]/12"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              aria-label="مسح البحث"
-              className="absolute left-2.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-lg text-[#64748B] transition hover:bg-[#F1F5F9] hover:text-[#0D1117]"
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          )}
-        </div>
-
-        <div
-          className="mt-2.5 grid grid-cols-4 gap-1 rounded-xl border border-[#E5E9F0] bg-white p-1"
-          role="tablist"
-          aria-label="تصفية سجل المكالمات"
-        >
-          {filterTabs.map((tab) => {
-            const active = filter === tab.id;
-            const isMissedTab = tab.id === 'missed' && tab.count > 0;
-            return (
+    <div className="flex h-full w-full flex-col overflow-y-auto bg-[#F4F5F7]">
+      {/* Sticky Architectural Search & Underline Tabs */}
+      <div className="sticky top-0 z-20 border-b border-[#DCE0E7] bg-white">
+        <div className="mx-auto w-full max-w-[820px] px-4 pt-3 sm:px-6">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="ابحث بالاسم أو رقم Numio..."
+              className="h-10 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pl-9 pr-10 text-[13.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
+            />
+            {search && (
               <button
-                key={tab.id}
                 type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setFilter(tab.id)}
-                className={`flex h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-[12px] transition-all ${
-                  active
-                    ? isMissedTab
-                      ? 'bg-[#FEF2F2] font-semibold text-[#DC2626]'
-                      : 'bg-[#EFF4FF] font-semibold text-[#1D63ED]'
-                    : 'font-medium text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0D1117]'
-                }`}
+                onClick={() => setSearch('')}
+                aria-label="مسح البحث"
+                className="absolute left-2.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] transition hover:bg-[#E2E6EC] hover:text-[#080B12]"
               >
-                <span className="truncate">{tab.label}</span>
-                <span
-                  className={`text-[11px] tabular-nums ${
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div
+            className="mt-2 grid grid-cols-4 gap-1"
+            role="tablist"
+            aria-label="تصفية سجل المكالمات"
+          >
+            {filterTabs.map((tab) => {
+              const active = filter === tab.id;
+              const isMissedTab = tab.id === 'missed' && tab.count > 0;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setFilter(tab.id)}
+                  className={`relative -mb-px flex h-10 items-center justify-center gap-1.5 border-b-2 px-2 text-[12.5px] transition-colors ${
                     active
                       ? isMissedTab
-                        ? 'text-[#DC2626]/80'
-                        : 'text-[#1D63ED]/80'
-                      : 'text-[#94A3B8]'
+                        ? 'border-[#DC2626] font-semibold text-[#DC2626]'
+                        : 'border-[#1D63ED] font-semibold text-[#080B12]'
+                      : 'border-transparent font-medium text-[#64748B] hover:text-[#080B12]'
                   }`}
                 >
-                  {tab.count}
-                </span>
-              </button>
-            );
-          })}
+                  <span className="truncate">{tab.label}</span>
+                  <span
+                    className={`font-id text-[11px] ${
+                      active
+                        ? isMissedTab
+                          ? 'text-[#DC2626]'
+                          : 'text-[#1D63ED]'
+                        : 'text-[#94A3B8]'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
       {/* Content */}
-      <div className="flex flex-1 flex-col px-3 pb-6 pt-3 sm:px-4">
+      <div className="mx-auto flex w-full max-w-[820px] flex-1 flex-col px-4 pb-8 pt-4 sm:px-6">
         {error && (
           <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[12.5px] text-[#B91C1C]">
             <span>{error}</span>
@@ -313,7 +315,7 @@ export function CallsView({
                 <h2 className="mb-1.5 px-1.5 text-[11.5px] font-semibold text-[#64748B]">
                   {group.label}
                 </h2>
-                <div className="overflow-hidden rounded-2xl border border-[#E5E9F0] bg-white shadow-[0_1px_3px_rgba(13,17,23,0.03)] divide-y divide-[#F1F5F9]">
+                <div className="overflow-hidden rounded-xl border border-[#DCE0E7] bg-white divide-y divide-[#EEF1F5]">
                   {group.items.map((entry) => {
                     const missed = isMissedLike(entry);
                     const declined = entry.status === 'declined';
@@ -361,15 +363,15 @@ export function CallsView({
                             <div className="flex items-center justify-between gap-2">
                               <span
                                 className={`truncate text-[14px] font-semibold ${
-                                  missed ? 'text-[#DC2626]' : 'text-[#0D1117]'
-                                }`}
+                                  isUnnamedNumber ? 'font-id tracking-[0.03em]' : ''
+                                } ${missed ? 'text-[#DC2626]' : 'text-[#080B12]'}`}
                                 dir={isUnnamedNumber ? 'ltr' : 'auto'}
                               >
                                 {isUnnamedNumber
                                   ? formatNumioNumber(entry.peerNumioNumber)
                                   : entry.peerName}
                               </span>
-                              <span className="shrink-0 text-[11px] text-[#7A8699] tabular-nums">
+                              <span className="font-id shrink-0 text-[11px] text-[#7A8699]">
                                 {formatCallTime(entry.createdAt)}
                               </span>
                             </div>
@@ -395,7 +397,7 @@ export function CallsView({
                               {!isUnnamedNumber && entry.peerNumioNumber && (
                                 <span
                                   dir="ltr"
-                                  className="hidden shrink-0 text-[11px] text-[#94A3B8] tabular-nums sm:inline"
+                                  className="font-id hidden shrink-0 text-[11px] text-[#94A3B8] sm:inline"
                                 >
                                   · {formatNumioNumber(entry.peerNumioNumber)}
                                 </span>

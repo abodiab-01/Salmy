@@ -352,9 +352,10 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen w-full flex-col bg-[#080B12] text-[#080B12]">
-      {/* Strict 3-Zone Top Bar */}
-      <header className="sticky top-0 z-30 w-full border-b border-white/10 bg-[#080B12]/90 backdrop-blur-md">
-        <div className="flex h-15 w-full items-center justify-between gap-8 px-5 sm:px-8 lg:px-12 xl:px-16">
+      {/* Refined Obsidian 3-Zone Top Bar */}
+      <header className="sticky top-0 z-30 w-full border-b border-white/10 bg-[#080B12]/92 backdrop-blur-md">
+        <div className="flex h-16 w-full items-center justify-between gap-6 px-5 sm:px-8 lg:gap-8 lg:px-12 xl:px-16">
+          {/* Zone 1: Single clean wordmark */}
           <a
             href="#top"
             className="shrink-0 whitespace-nowrap focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4"
@@ -363,44 +364,55 @@ export default function App() {
             <NumioLogo size="sm" variant="light" />
           </a>
 
+          {/* Zone 2: Concise single-line navigation links with crisp underline hover */}
           <nav
-            className="hidden items-center gap-7 text-[13.5px] font-medium text-white/70 md:flex"
+            className="hidden items-center gap-8 text-[13.5px] font-medium text-white/70 md:flex"
             aria-label="التنقل الرئيسي"
           >
             <a
               href="#identity"
-              className="shrink-0 whitespace-nowrap transition-colors hover:text-white"
+              className="relative shrink-0 whitespace-nowrap py-1 transition-colors hover:text-white after:absolute after:inset-x-0 after:-bottom-0.5 after:h-px after:origin-center after:scale-x-0 after:bg-[#3B82FF] after:transition-transform after:duration-150 hover:after:scale-x-100"
             >
               الهوية
             </a>
             <a
               href="#capabilities"
-              className="shrink-0 whitespace-nowrap transition-colors hover:text-white"
+              className="relative shrink-0 whitespace-nowrap py-1 transition-colors hover:text-white after:absolute after:inset-x-0 after:-bottom-0.5 after:h-px after:origin-center after:scale-x-0 after:bg-[#3B82FF] after:transition-transform after:duration-150 hover:after:scale-x-100"
             >
               القدرات
             </a>
             <a
               href="#privacy"
-              className="shrink-0 whitespace-nowrap transition-colors hover:text-white"
+              className="relative shrink-0 whitespace-nowrap py-1 transition-colors hover:text-white after:absolute after:inset-x-0 after:-bottom-0.5 after:h-px after:origin-center after:scale-x-0 after:bg-[#3B82FF] after:transition-transform after:duration-150 hover:after:scale-x-100"
             >
               الخصوصية
             </a>
             <button
               type="button"
-              onClick={() => openAuth('login')}
-              className="shrink-0 whitespace-nowrap transition-colors hover:text-white"
+              onClick={() => setInfoModal('download')}
+              className="relative shrink-0 whitespace-nowrap py-1 transition-colors hover:text-white after:absolute after:inset-x-0 after:-bottom-0.5 after:h-px after:origin-center after:scale-x-0 after:bg-[#3B82FF] after:transition-transform after:duration-150 hover:after:scale-x-100"
             >
-              دخول
+              التحميل
             </button>
           </nav>
 
-          <button
-            type="button"
-            onClick={() => openAuth('signup')}
-            className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-[#1D63ED] px-4 text-[13px] font-semibold text-white transition-colors duration-150 hover:bg-[#1652C9]"
-          >
-            ابدأ الآن
-          </button>
+          {/* Zone 3: Crisp single-line primary actions */}
+          <div className="flex shrink-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => openAuth('login')}
+              className="hidden h-9.5 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-white/14 px-4 text-[13px] font-medium text-white/88 transition-colors duration-150 hover:border-white/32 hover:bg-white/[0.08] hover:text-white sm:inline-flex"
+            >
+              دخول
+            </button>
+            <button
+              type="button"
+              onClick={() => openAuth('signup')}
+              className="inline-flex h-9.5 shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-[#1D63ED] px-4.5 text-[13px] font-semibold text-white transition-colors duration-150 hover:bg-[#1652C9]"
+            >
+              ابدأ الآن
+            </button>
+          </div>
         </div>
       </header>
 

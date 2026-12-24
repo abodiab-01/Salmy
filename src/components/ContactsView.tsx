@@ -361,8 +361,8 @@ export function ContactsView({
 
           <div className="min-w-0 flex-1">
             <p
-              className={`truncate text-[14px] font-semibold text-[#0D1117] ${
-                isNumberAsName ? 'tabular-nums' : ''
+              className={`truncate text-[14px] font-semibold text-[#080B12] ${
+                isNumberAsName ? 'font-id tracking-[0.03em]' : ''
               }`}
               dir={isNumberAsName ? 'ltr' : undefined}
             >
@@ -373,7 +373,7 @@ export function ContactsView({
             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0 text-[12px] text-[#64748B]">
               {!isNumberAsName && !isTyping && !lastSeenText && (
                 <>
-                  <span className="tabular-nums" dir="ltr">
+                  <span className="font-id" dir="ltr">
                     {formatNumioNumber(contact.numioNumber)}
                   </span>
                   <span aria-hidden="true">·</span>
@@ -528,43 +528,41 @@ export function ContactsView({
 
   return (
     <div className="relative h-full w-full overflow-y-auto bg-white pb-24">
-      {/* Compact Sticky Toolbar: Search + Quick Actions + Segmented Filter Tabs */}
-      <div className="sticky top-0 z-20 border-b border-[#E5E9F0] bg-white/95 backdrop-blur-md">
-        <div className="mx-auto w-full max-w-[1040px] px-4 pb-2.5 pt-3 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-2">
-            <div className="relative min-w-0 flex-1">
-              <Search
-                className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
-                aria-hidden="true"
-              />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={
-                  filter === 'blocked'
-                    ? 'ابحث في المحظورين...'
-                    : 'ابحث بالاسم أو رقم Numio...'
-                }
-                aria-label="ابحث في جهات إتصالك"
-                className="h-10 w-full rounded-xl bg-[#F3F5F8] pl-9 pr-9 text-[13.5px] text-[#0D1117] placeholder:text-[#7A8699] transition-colors focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/25"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch('')}
-                  aria-label="مسح البحث"
-                  className="absolute left-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#E2E8F0] hover:text-[#0D1117]"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              )}
-            </div>
+      {/* Sticky Editorial Toolbar: Search + Underline Filter Tabs */}
+      <div className="sticky top-0 z-20 border-b border-[#DCE0E7] bg-white">
+        <div className="mx-auto w-full max-w-[1040px] px-4 pt-3 sm:px-6 lg:px-8">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={
+                filter === 'blocked'
+                  ? 'ابحث في المحظورين...'
+                  : 'ابحث بالاسم أو رقم Numio...'
+              }
+              aria-label="ابحث في جهات إتصالك"
+              className="h-10 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pl-9 pr-10 text-[13.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="مسح البحث"
+                className="absolute left-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] hover:bg-[#E2E6EC] hover:text-[#080B12]"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
-          {/* Functional Segmented Filter Bar */}
+          {/* Crisp Underline Filter Bar */}
           <div
-            className="mt-2.5 flex items-center gap-1 overflow-x-auto rounded-xl bg-[#F3F5F8] p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="mt-2 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             role="tablist"
             aria-label="تصفية جهات الاتصال"
           >
@@ -580,14 +578,14 @@ export function ContactsView({
                     setFilter(tab.id);
                     setOpenMenuId(null);
                   }}
-                  className={`inline-flex min-h-[34px] flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors duration-150 ${
+                  className={`relative -mb-px inline-flex min-h-[40px] flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-[12.5px] transition-colors duration-150 ${
                     active
                       ? tab.danger
-                        ? 'bg-white text-[#DC2626] shadow-xs'
-                        : 'bg-white text-[#0D1117] shadow-xs'
+                        ? 'border-[#DC2626] font-semibold text-[#DC2626]'
+                        : 'border-[#1D63ED] font-semibold text-[#080B12]'
                       : tab.danger && tab.count > 0
-                        ? 'text-[#B91C1C]/80 hover:text-[#DC2626]'
-                        : 'text-[#64748B] hover:text-[#0D1117]'
+                        ? 'border-transparent font-medium text-[#B91C1C]/80 hover:text-[#DC2626]'
+                        : 'border-transparent font-medium text-[#64748B] hover:text-[#080B12]'
                   }`}
                 >
                   {tab.danger && (
@@ -595,7 +593,7 @@ export function ContactsView({
                   )}
                   <span>{tab.label}</span>
                   <span
-                    className={`text-[11px] tabular-nums ${
+                    className={`font-id text-[11px] ${
                       active
                         ? tab.danger
                           ? 'text-[#DC2626]'
@@ -875,7 +873,7 @@ export function ContactsView({
           onClick={onOpenAddContact}
           aria-label="إضافة جهة اتصال"
           title="لوحة الأرقام وإضافة جهة اتصال"
-          className="fixed bottom-[70px] left-4 z-30 inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1D63ED] text-white shadow-[0_14px_28px_-6px_rgba(29,99,237,0.52)] transition-transform duration-150 hover:scale-[1.04] hover:bg-[#1652C9] active:scale-95 sm:bottom-[80px] sm:left-8"
+          className="fixed bottom-[70px] left-4 z-30 inline-flex h-14 w-14 items-center justify-center rounded-xl bg-[#080B12] text-white shadow-[0_14px_30px_-8px_rgba(8,11,18,0.48)] transition-all duration-150 hover:scale-[1.04] hover:bg-[#1D63ED] active:scale-95 sm:bottom-[80px] sm:left-8"
         >
           <Plus className="h-6 w-6" strokeWidth={2.25} aria-hidden="true" />
         </button>

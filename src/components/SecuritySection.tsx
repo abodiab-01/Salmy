@@ -270,14 +270,14 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
         onClick={toggleMenu}
         aria-expanded={menuOpen}
         aria-controls="security-settings-panel"
-        className="flex w-full items-center justify-between gap-4 rounded-xl border border-[#E4E8EE] bg-white px-4 py-3.5 text-right transition-colors hover:border-[#C9DCFF] hover:bg-[#FAFBFD]"
+        className="flex w-full items-center justify-between gap-4 rounded-xl border border-[#DCE0E7] bg-white px-4 py-3.5 text-right transition-colors hover:border-[#080B12]/40 hover:bg-[#FAFBFD]"
       >
         <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EFF4FF] text-[#1D63ED]">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#080B12] text-white">
             <ShieldCheck className="h-5 w-5" aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <h2 id="security-heading" className="text-[15.5px] font-semibold text-[#0D1117]">
+            <h2 id="security-heading" className="text-[15.5px] font-bold text-[#080B12]">
               إعدادات الأمان
             </h2>
             <p className="mt-0.5 truncate text-[12.5px] text-[#525D6A]">
@@ -287,7 +287,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
         </div>
 
         <ChevronDown
-          className={`h-5 w-5 shrink-0 text-[#64748B] transition-transform duration-150 ${
+          className={`h-5 w-5 shrink-0 text-[#525D6A] transition-transform duration-150 ${
             menuOpen ? 'rotate-180 text-[#1D63ED]' : ''
           }`}
           aria-hidden="true"
@@ -297,7 +297,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
       {menuOpen && (
         <div
           id="security-settings-panel"
-          className="mt-3 divide-y divide-[#EEF1F5] rounded-xl border border-[#EEF1F5] bg-white px-4"
+          className="mt-3 divide-y divide-[#E6EAF0] rounded-xl border border-[#DCE0E7] bg-white px-4"
         >
         {/* Row 1: Link Recovery Email */}
         <div className="py-3.5">
@@ -358,7 +358,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
                   }}
                   placeholder="name@example.com"
                   maxLength={120}
-                  className="h-11 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[14px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                  className="h-11 w-full rounded-lg border border-[#CFD6E0] bg-white px-3.5 text-left text-[14px] text-[#080B12] placeholder:text-[#8E99A8] focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                 />
               </div>
 
@@ -372,7 +372,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
                 <button
                   type="submit"
                   disabled={savingEmail}
-                  className="h-10 rounded-xl bg-[#1D63ED] px-5 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+                  className="h-10 rounded-lg bg-[#080B12] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#1D63ED] disabled:opacity-55"
                 >
                   {savingEmail ? 'جاري الحفظ...' : 'حفظ البريد'}
                 </button>
@@ -442,13 +442,13 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
                     placeholder="6 أحرف على الأقل"
                     autoComplete="new-password"
                     maxLength={128}
-                    className="h-10 w-full rounded-xl border border-[#DCE2EA] bg-white pl-3.5 pr-10 text-left text-[13.5px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                    className="h-11 w-full rounded-lg border border-[#CFD6E0] bg-white pl-3.5 pr-10 text-left text-[13.5px] text-[#080B12] placeholder:text-[#8E99A8] focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
                     aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                    className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[#687382] hover:text-[#0D1117]"
+                    className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[#687382] hover:text-[#080B12]"
                   >
                     {showPassword ? (
                       <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -472,7 +472,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
                 <button
                   type="submit"
                   disabled={savingPassword}
-                  className="h-10 rounded-xl bg-[#1D63ED] px-5 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+                  className="h-10 rounded-lg bg-[#080B12] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#1D63ED] disabled:opacity-55"
                 >
                   {savingPassword
                     ? 'جاري الحفظ...'
@@ -612,7 +612,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
                           setTotpError('');
                         }}
                         placeholder="123456"
-                        className="h-10 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-center text-[17px] font-semibold tracking-[0.22em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-[0.12em] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                        className="font-id h-11 w-full rounded-lg border border-[#CFD6E0] bg-white px-3.5 text-center text-[18px] font-semibold tracking-[0.24em] text-[#080B12] placeholder:font-normal placeholder:tracking-[0.14em] placeholder:text-[#8E99A8] focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                       />
                     </div>
 
@@ -626,7 +626,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
                       <button
                         type="submit"
                         disabled={totpSubmitting}
-                        className="h-10 rounded-xl bg-[#1D63ED] px-5 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
+                        className="h-10 rounded-lg bg-[#080B12] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#1D63ED] disabled:opacity-55"
                       >
                         {totpSubmitting ? 'جاري التحقق...' : 'تأكيد التفعيل'}
                       </button>
@@ -690,7 +690,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
                     setTotpError('');
                   }}
                   placeholder="123456"
-                  className="h-10 w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-center text-[17px] font-semibold tracking-[0.22em] text-[#0D1117] tabular-nums placeholder:font-normal placeholder:tracking-[0.12em] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                  className="font-id h-11 w-full rounded-lg border border-[#CFD6E0] bg-white px-3.5 text-center text-[18px] font-semibold tracking-[0.24em] text-[#080B12] placeholder:font-normal placeholder:tracking-[0.14em] placeholder:text-[#8E99A8] focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                 />
               </div>
 
@@ -704,7 +704,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
                 <button
                   type="submit"
                   disabled={totpSubmitting}
-                  className="h-10 rounded-xl bg-[#C0362C] px-5 text-[13px] font-medium text-white transition-colors hover:bg-[#A62D24] disabled:opacity-60"
+                  className="h-10 rounded-lg bg-[#C0362C] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#A62D24] disabled:opacity-60"
                 >
                   {totpSubmitting ? 'جاري التعطيل...' : 'تأكيد التعطيل'}
                 </button>
