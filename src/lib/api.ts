@@ -535,6 +535,28 @@ export async function startChatWithContact(
   return data.threadId;
 }
 
+export interface DirectThreadResolution {
+  threadId: string | null;
+  peerUserId: string | null;
+  numioNumber: string;
+  nickname: string;
+  registered: boolean;
+  blockedByMe: boolean;
+  blockedByPeer: boolean;
+}
+
+export async function startOrResolveDirectThread(
+  token: string,
+  numioNumber: string,
+  ensureThread = true
+): Promise<DirectThreadResolution> {
+  return requestJson<DirectThreadResolution>('/api/threads/direct', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify({ numioNumber, ensureThread }),
+  });
+}
+
 export async function fetchAdminStatus(): Promise<AdminStatusResponse> {
   return requestJson<AdminStatusResponse>('/api/admin/status');
 }

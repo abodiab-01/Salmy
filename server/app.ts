@@ -147,6 +147,11 @@ const createContactSchema = z.object({
   nickname: z.string().trim().max(50, 'الاسم طويل جداً.').optional(),
 });
 
+const directThreadSchema = z.object({
+  numioNumber: numioNumberSchema,
+  ensureThread: z.boolean().optional(),
+});
+
 const createMessageSchema = z.object({
   text: z.string().trim().min(1, 'لا يمكن إرسال رسالة فارغة.').max(1000, 'الرسالة طويلة جداً.'),
 });
@@ -1279,6 +1284,89 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       res.json({ threadId });
     } catch (err) {
       handleDbError(res, err, 'تعذر فتح المحادثة.');
+    }
+  });
+
+  app.post('/api/threads/direct', requireAuth, async (req: Request, res: Response) => {
+    const parsed = directThreadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'بيانات غير صالحة.' });
+      return;
+    }
+
+    const peerNumber = parsed.data.numioNumber;
+    const ensureThread = parsed.data.ensureThread !== false;
+    if (peerNumber === req.user!.numioNumber) {
+      res.status(400).json({ error: 'لا يمكنك مراسلة أو الاتصال برقمك الشخصي.' });
+      return;
+    }
+
+    try {
+      const sql = getSql();
+      const [peerRows, contactRows, blockedByMeRows] = await Promise.all([
+        sql`SELECT id FROM users WHERE numio_number = ${peerNumber} LIMIT 1`,
+        sql`
+          SELECT nickname FROM contacts
+          WHERE owner_user_id = ${req.user!.id} AND contact_numio_number = ${peerNumber}
+          LIMIT 1
+        `,
+        sql`
+          SELECT 1 FROM blocked_users
+          WHERE blocker_user_id = ${req.user!.id} AND blocked_numio_number = ${peerNumber}
+          LIMIT 1
+        `,
+      ]);
+
+      const peerUserId = peerRows[0]?.id ? String(peerRows[0].id) : null;
+      const registered = Boolean(peerUserId);
+      const savedNickname = contactRows[0]?.nickname ? String(contactRows[0].nickname).trim() : '';
+      const nickname = savedNickname || peerNumber;
+      const blockedByMe = blockedByMeRows.length > 0;
+
+      let blockedByPeer = false;
+      if (peerUserId) {
+        const blockedByPeerRows = await sql`
+          SELECT 1 FROM blocked_users
+          WHERE blocker_user_id = ${peerUserId} AND blocked_numio_number = ${req.user!.numioNumber}
+          LIMIT 1
+        `;
+        blockedByPeer = blockedByPeerRows.length > 0;
+      }
+
+      const candidateThreadId = `${req.user!.id}-num-${peerNumber}`;
+      let threadId: string | null = null;
+
+      if (ensureThread) {
+        const initials = nickname.trim().slice(0, 1) || 'N';
+        await sql`
+          INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
+          VALUES (${candidateThreadId}, ${req.user!.id}, ${peerUserId}, ${peerNumber}, ${nickname}, ${initials}, '', ${peerNumber}, 0)
+          ON CONFLICT (id) DO UPDATE
+          SET name = EXCLUDED.name,
+              initials = EXCLUDED.initials,
+              peer_user_id = COALESCE(EXCLUDED.peer_user_id, threads.peer_user_id)
+        `;
+        threadId = candidateThreadId;
+      } else {
+        const existingThread = await sql`
+          SELECT id FROM threads
+          WHERE id = ${candidateThreadId} AND owner_user_id = ${req.user!.id}
+          LIMIT 1
+        `;
+        threadId = existingThread[0]?.id ? String(existingThread[0].id) : null;
+      }
+
+      res.json({
+        threadId,
+        peerUserId,
+        numioNumber: peerNumber,
+        nickname,
+        registered,
+        blockedByMe,
+        blockedByPeer,
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر بدء التواصل مع هذا الرقم.');
     }
   });
 

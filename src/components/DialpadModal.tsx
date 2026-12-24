@@ -1,0 +1,572 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Delete,
+  Loader2,
+  MessageSquare,
+  Phone,
+  ScanLine,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { ApiContact, ApiError } from '../lib/api';
+import { toEnglishDigits } from '../lib/digits';
+
+interface DialpadModalProps {
+  isOpen: boolean;
+  ownNumioNumber: string;
+  contacts: ApiContact[];
+  onlineUserIds: Set<string>;
+  onClose: () => void;
+  onOpenQrScanner: () => void;
+  onSaveContact: (numioNumber: string, nickname?: string) => Promise<ApiContact>;
+  onDirectMessage: (numioNumber: string) => Promise<void>;
+  onCall: (numioNumber: string) => Promise<void>;
+}
+
+const MAX_DIGITS = 11;
+
+const KEYPAD_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
+
+function formatDialDisplay(digits: string): string {
+  if (!digits) return '';
+  if (digits.length <= 3) return digits;
+  if (digits.length <= 7) return `${digits.slice(0, 3)} ${digits.slice(3)}`;
+  return `${digits.slice(0, 3)} ${digits.slice(3, 7)} ${digits.slice(7, 11)}`;
+}
+
+function triggerTapHaptic(): void {
+  try {
+    navigator.vibrate?.(8);
+  } catch {
+    // Ignore unsupported vibration API
+  }
+}
+
+export function DialpadModal({
+  isOpen,
+  ownNumioNumber,
+  contacts,
+  onlineUserIds,
+  onClose,
+  onOpenQrScanner,
+  onSaveContact,
+  onDirectMessage,
+  onCall,
+}: DialpadModalProps) {
+  const [digits, setDigits] = useState('');
+  const [saveExpanded, setSaveExpanded] = useState(false);
+  const [nickname, setNickname] = useState('');
+  const [busyAction, setBusyAction] = useState<'save' | 'message' | 'call' | null>(null);
+  const [error, setError] = useState('');
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  const backspaceHoldRef = useRef<number | null>(null);
+  const nicknameInputRef = useRef<HTMLInputElement>(null);
+
+  // Reset state whenever the dialpad closes/opens cleanly
+  useEffect(() => {
+    if (!isOpen) return;
+    setError('');
+    setSavedNotice(false);
+    setSaveExpanded(false);
+    setNickname('');
+    setBusyAction(null);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!saveExpanded) return;
+    const t = window.setTimeout(() => {
+      nicknameInputRef.current?.focus();
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [saveExpanded]);
+
+  const matchedContact = useMemo(() => {
+    if (digits.length !== MAX_DIGITS) return null;
+    return contacts.find((c) => c.numioNumber === digits) ?? null;
+  }, [contacts, digits]);
+
+  const isOwnNumber = digits.length === MAX_DIGITS && digits === ownNumioNumber;
+  const isComplete = digits.length === MAX_DIGITS;
+  const isMatchedOnline = Boolean(
+    matchedContact?.peerUserId && onlineUserIds.has(matchedContact.peerUserId)
+  );
+  const canAct = isComplete && !isOwnNumber && busyAction === null;
+
+  const appendDigit = useCallback(
+    (d: string) => {
+      if (busyAction !== null) return;
+      setError('');
+      setSavedNotice(false);
+      setDigits((prev) => {
+        if (prev.length >= MAX_DIGITS) return prev;
+        triggerTapHaptic();
+        return `${prev}${d}`;
+      });
+    },
+    [busyAction]
+  );
+
+  const removeLastDigit = useCallback(() => {
+    if (busyAction !== null) return;
+    setError('');
+    setSavedNotice(false);
+    setSaveExpanded(false);
+    setDigits((prev) => {
+      if (!prev) return prev;
+      triggerTapHaptic();
+      return prev.slice(0, -1);
+    });
+  }, [busyAction]);
+
+  const clearAllDigits = useCallback(() => {
+    if (busyAction !== null) return;
+    setDigits('');
+    setNickname('');
+    setSaveExpanded(false);
+    setError('');
+    setSavedNotice(false);
+  }, [busyAction]);
+
+  const stopBackspaceHold = useCallback(() => {
+    if (backspaceHoldRef.current !== null) {
+      window.clearTimeout(backspaceHoldRef.current);
+      backspaceHoldRef.current = null;
+    }
+  }, []);
+
+  const startBackspaceHold = useCallback(() => {
+    stopBackspaceHold();
+    backspaceHoldRef.current = window.setTimeout(() => {
+      clearAllDigits();
+      backspaceHoldRef.current = null;
+    }, 520);
+  }, [clearAllDigits, stopBackspaceHold]);
+
+  useEffect(() => stopBackspaceHold, [stopBackspaceHold]);
+
+  // Support physical keyboard input & paste while dialpad is open
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') &&
+        !target.hasAttribute('readonly');
+
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (saveExpanded) {
+          setSaveExpanded(false);
+        } else {
+          onClose();
+        }
+        return;
+      }
+
+      if (inEditable) return;
+
+      const normalizedKey = toEnglishDigits(event.key);
+      if (/^[0-9]$/.test(normalizedKey)) {
+        event.preventDefault();
+        appendDigit(normalizedKey);
+        return;
+      }
+      if (event.key === 'Backspace') {
+        event.preventDefault();
+        removeLastDigit();
+        return;
+      }
+      if (event.key === 'Delete') {
+        event.preventDefault();
+        clearAllDigits();
+      }
+    };
+
+    const handlePaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') &&
+        !target.hasAttribute('readonly')
+      ) {
+        return;
+      }
+      const raw = event.clipboardData?.getData('text') ?? '';
+      const clean = toEnglishDigits(raw).replace(/\D/g, '').slice(0, MAX_DIGITS);
+      if (!clean) return;
+      event.preventDefault();
+      setDigits(clean);
+      setError('');
+      setSavedNotice(false);
+      setSaveExpanded(false);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('paste', handlePaste);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('paste', handlePaste);
+    };
+  }, [appendDigit, clearAllDigits, isOpen, onClose, removeLastDigit, saveExpanded]);
+
+  if (!isOpen) return null;
+
+  const handleSaveTrigger = () => {
+    if (!canAct || matchedContact) return;
+    setError('');
+    setSavedNotice(false);
+    setSaveExpanded((prev) => !prev);
+  };
+
+  const handleConfirmSave = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!canAct || matchedContact) return;
+    setBusyAction('save');
+    setError('');
+    try {
+      await onSaveContact(digits, nickname.trim() || undefined);
+      setSaveExpanded(false);
+      setNickname('');
+      setSavedNotice(true);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'تعذر حفظ جهة الاتصال.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleMessageClick = async () => {
+    if (!canAct) return;
+    setBusyAction('message');
+    setError('');
+    try {
+      await onDirectMessage(digits);
+      setDigits('');
+      setNickname('');
+      setSaveExpanded(false);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'تعذر فتح المحادثة.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCallClick = async () => {
+    if (!canAct) return;
+    setBusyAction('call');
+    setError('');
+    try {
+      await onCall(digits);
+      setDigits('');
+      setNickname('');
+      setSaveExpanded(false);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'تعذر بدء المكالمة.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#0D1117]/45 backdrop-blur-[2px] sm:items-center sm:px-4 sm:py-6"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="dialpad-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && busyAction === null) onClose();
+      }}
+    >
+      <div className="animate-modal-enter relative w-full max-w-[390px] overflow-hidden rounded-t-[28px] border border-[#E5E9F0] bg-white shadow-[0_28px_70px_-20px_rgba(13,17,23,0.32)] sm:rounded-[24px]">
+        {/* Mobile grab indicator */}
+        <div className="flex justify-center pt-2.5 sm:hidden" aria-hidden="true">
+          <span className="h-1 w-10 rounded-full bg-[#DCE2EA]" />
+        </div>
+
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 px-5 pb-2 pt-3 sm:pt-4">
+          <h2
+            id="dialpad-modal-title"
+            className="text-[15.5px] font-semibold text-[#0D1117]"
+          >
+            لوحة الأرقام
+          </h2>
+          <div className="flex items-center gap-1.5">
+            {digits.length > 0 && (
+              <button
+                type="button"
+                onClick={clearAllDigits}
+                disabled={busyAction !== null}
+                className="inline-flex h-8 items-center justify-center rounded-lg px-2.5 text-[12px] font-medium text-[#64748B] transition-colors hover:bg-[#F3F5F8] hover:text-[#0D1117] disabled:opacity-50"
+              >
+                مسح
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={busyAction !== null}
+              aria-label="إغلاق لوحة الأرقام"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-[#F3F5F8] hover:text-[#0D1117] disabled:opacity-50"
+            >
+              <X className="h-4.5 w-4.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {/* Number Display Panel */}
+        <div className="px-5 pb-3 pt-1">
+          <div className="rounded-2xl bg-[#F5F7FA] px-4 pb-3 pt-3.5 text-center ring-1 ring-[#E8ECF2]">
+            <div
+              dir="ltr"
+              className={`min-h-[42px] flex items-center justify-center font-semibold tracking-[0.06em] tabular-nums transition-all ${
+                digits.length === 0
+                  ? 'text-[18px] font-normal tracking-normal text-[#94A3B8]'
+                  : digits.length >= 10
+                    ? 'text-[27px] text-[#0D1117] sm:text-[29px]'
+                    : 'text-[30px] text-[#0D1117] sm:text-[32px]'
+              }`}
+              aria-live="polite"
+              aria-label="رقم Numio المدخل"
+            >
+              {digits.length === 0 ? 'أدخل رقم Numio (11 رقماً)' : formatDialDisplay(digits)}
+            </div>
+
+            {/* 11-slot minimal progress meter */}
+            <div className="mt-2.5 flex items-center justify-between gap-3">
+              <div className="flex flex-1 items-center gap-1" dir="ltr" aria-hidden="true">
+                {Array.from({ length: MAX_DIGITS }).map((_, idx) => {
+                  const filled = idx < digits.length;
+                  return (
+                    <span
+                      key={idx}
+                      className={`h-[3px] flex-1 rounded-full transition-colors duration-150 ${
+                        filled
+                          ? isOwnNumber
+                            ? 'bg-[#DC2626]'
+                            : matchedContact
+                              ? 'bg-[#10B981]'
+                              : 'bg-[#1D63ED]'
+                          : 'bg-[#DCE2EA]'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+              <span
+                dir="ltr"
+                className="shrink-0 text-[11px] font-medium text-[#64748B] tabular-nums"
+              >
+                {digits.length}/{MAX_DIGITS}
+              </span>
+            </div>
+          </div>
+
+          {/* Live Status Line */}
+          <div className="mt-2 flex min-h-[20px] items-center justify-center text-center">
+            {error ? (
+              <p className="text-[12px] font-medium text-[#DC2626]" role="alert">
+                {error}
+              </p>
+            ) : savedNotice ? (
+              <p className="flex items-center gap-1 text-[12px] font-medium text-[#059669]">
+                <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>تم حفظ الرقم في جهات اتصالك</span>
+              </p>
+            ) : isOwnNumber ? (
+              <p className="text-[12px] font-medium text-[#DC2626]">
+                هذا رقمك الشخصي في Numio
+              </p>
+            ) : matchedContact ? (
+              <p className="flex items-center gap-1.5 text-[12px] font-medium text-[#059669]">
+                {isMatchedOnline && (
+                  <span className="h-2 w-2 rounded-full bg-[#10B981]" aria-hidden="true" />
+                )}
+                <span>
+                  محفوظ:{' '}
+                  <strong className="font-semibold text-[#0D1117]">
+                    {matchedContact.nickname === matchedContact.numioNumber
+                      ? formatDialDisplay(matchedContact.numioNumber)
+                      : matchedContact.nickname}
+                  </strong>
+                </span>
+              </p>
+            ) : isComplete ? (
+              <p className="text-[12px] text-[#525D6A]">
+                جاهز للمراسلة المباشرة أو الاتصال أو الحفظ
+              </p>
+            ) : (
+              <p className="text-[11.5px] text-[#8E99A8]">
+                {digits.length === 0
+                  ? 'اضغط مطولاً على زر الحذف لمسح الرقم بالكامل'
+                  : `تبقى ${MAX_DIGITS - digits.length} أرقام`}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Inline Save Nickname Step */}
+        {saveExpanded && !matchedContact && isComplete && !isOwnNumber && (
+          <form
+            onSubmit={handleConfirmSave}
+            className="mx-5 mb-3 rounded-2xl border border-[#DCE5F5] bg-[#F4F8FF] p-3"
+          >
+            <label
+              htmlFor="dialpad-contact-name"
+              className="mb-1.5 block text-[12px] font-medium text-[#0D1117]"
+            >
+              اسم جهة الاتصال (اختياري)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                ref={nicknameInputRef}
+                id="dialpad-contact-name"
+                type="text"
+                maxLength={50}
+                value={nickname}
+                onChange={(e) => setNickname(e.target.value)}
+                placeholder="مثال: أحمد"
+                className="h-10 min-w-0 flex-1 rounded-xl border border-[#DCE2EA] bg-white px-3 text-[13.5px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+              />
+              <button
+                type="submit"
+                disabled={busyAction !== null}
+                className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:opacity-60"
+              >
+                {busyAction === 'save' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Check className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>حفظ</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Tactile 3x4 Numeric Keypad */}
+        <div
+          dir="ltr"
+          className="grid grid-cols-3 gap-2.5 px-5 pb-3"
+          aria-label="أزرار الأرقام"
+        >
+          {KEYPAD_DIGITS.map((digit) => (
+            <button
+              key={digit}
+              type="button"
+              onClick={() => appendDigit(digit)}
+              disabled={busyAction !== null || digits.length >= MAX_DIGITS}
+              className="flex h-[56px] items-center justify-center rounded-2xl bg-[#F6F8FB] text-[24px] font-medium text-[#0D1117] tabular-nums transition-all duration-100 hover:bg-[#EDF1F7] active:scale-[0.95] active:bg-[#DCE8FF] active:text-[#1D63ED] disabled:opacity-45 sm:h-[58px]"
+            >
+              {digit}
+            </button>
+          ))}
+
+          {/* Bottom-left: QR Scanner */}
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenQrScanner();
+            }}
+            disabled={busyAction !== null}
+            aria-label="مسح رمز QR"
+            title="مسح رمز QR"
+            className="flex h-[56px] flex-col items-center justify-center gap-0.5 rounded-2xl bg-[#F0F5FF] text-[#1D63ED] transition-all duration-100 hover:bg-[#E2ECFF] active:scale-[0.95] disabled:opacity-45 sm:h-[58px]"
+          >
+            <ScanLine className="h-5 w-5" aria-hidden="true" />
+            <span className="text-[10.5px] font-semibold">QR</span>
+          </button>
+
+          {/* Bottom-center: Zero */}
+          <button
+            type="button"
+            onClick={() => appendDigit('0')}
+            disabled={busyAction !== null || digits.length >= MAX_DIGITS}
+            className="flex h-[56px] items-center justify-center rounded-2xl bg-[#F6F8FB] text-[24px] font-medium text-[#0D1117] tabular-nums transition-all duration-100 hover:bg-[#EDF1F7] active:scale-[0.95] active:bg-[#DCE8FF] active:text-[#1D63ED] disabled:opacity-45 sm:h-[58px]"
+          >
+            0
+          </button>
+
+          {/* Bottom-right: Backspace (long press clears all) */}
+          <button
+            type="button"
+            onClick={removeLastDigit}
+            onPointerDown={startBackspaceHold}
+            onPointerUp={stopBackspaceHold}
+            onPointerLeave={stopBackspaceHold}
+            onPointerCancel={stopBackspaceHold}
+            disabled={busyAction !== null || digits.length === 0}
+            aria-label="حذف آخر رقم"
+            title="حذف (ضغط مطول لمسح الكل)"
+            className="flex h-[56px] items-center justify-center rounded-2xl bg-[#F6F8FB] text-[#475569] transition-all duration-100 hover:bg-[#EDF1F7] hover:text-[#0D1117] active:scale-[0.95] active:bg-[#FEE2E2] active:text-[#DC2626] disabled:opacity-35 sm:h-[58px]"
+          >
+            <Delete className="h-5.5 w-5.5" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Integrated Action Bar: Save · Direct Message · Call */}
+        <div className="border-t border-[#EEF1F5] bg-[#FAFBFD] px-5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-3.5 sm:pb-4">
+          <div className="grid grid-cols-3 gap-2">
+            {/* Voice Call */}
+            <button
+              type="button"
+              onClick={() => void handleCallClick()}
+              disabled={!canAct}
+              className="inline-flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl bg-[#059669] px-2 text-white transition-all hover:bg-[#047857] active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-[#E2E8F0] disabled:text-[#94A3B8]"
+            >
+              {busyAction === 'call' ? (
+                <Loader2 className="h-4.5 w-4.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Phone className="h-4.5 w-4.5" aria-hidden="true" />
+              )}
+              <span className="whitespace-nowrap text-[11.5px] font-semibold">اتصال</span>
+            </button>
+
+            {/* Direct Message */}
+            <button
+              type="button"
+              onClick={() => void handleMessageClick()}
+              disabled={!canAct}
+              className="inline-flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl bg-[#1D63ED] px-2 text-white transition-all hover:bg-[#1652C9] active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-[#E2E8F0] disabled:text-[#94A3B8]"
+            >
+              {busyAction === 'message' ? (
+                <Loader2 className="h-4.5 w-4.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <MessageSquare className="h-4.5 w-4.5" aria-hidden="true" />
+              )}
+              <span className="whitespace-nowrap text-[11.5px] font-semibold">رسالة مباشرة</span>
+            </button>
+
+            {/* Save Contact */}
+            <button
+              type="button"
+              onClick={handleSaveTrigger}
+              disabled={!canAct || Boolean(matchedContact)}
+              className={`inline-flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl border px-2 transition-all active:scale-[0.97] ${
+                matchedContact
+                  ? 'cursor-default border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
+                  : saveExpanded
+                    ? 'border-[#1D63ED] bg-[#EFF4FF] text-[#1D63ED]'
+                    : 'border-[#DCE2EA] bg-white text-[#0D1117] hover:border-[#1D63ED]/40 hover:bg-[#EFF4FF] hover:text-[#1D63ED] disabled:cursor-not-allowed disabled:border-[#E5E9F0] disabled:bg-[#F1F5F9] disabled:text-[#94A3B8]'
+              }`}
+            >
+              {matchedContact ? (
+                <Check className="h-4.5 w-4.5" aria-hidden="true" />
+              ) : (
+                <UserPlus className="h-4.5 w-4.5" aria-hidden="true" />
+              )}
+              <span className="whitespace-nowrap text-[11.5px] font-semibold">
+                {matchedContact ? 'محفوظ' : 'حفظ'}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

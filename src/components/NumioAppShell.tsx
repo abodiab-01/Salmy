@@ -55,6 +55,7 @@ import {
   pinThreadMessage,
   sendThreadMessage,
   startChatWithContact,
+  startOrResolveDirectThread,
   unblockUser,
   uploadThreadAttachment,
 } from '../lib/api';
@@ -79,6 +80,7 @@ import {
 import { AccountView } from './AccountView';
 import { CallsView } from './CallsView';
 import { ContactsView } from './ContactsView';
+import { DialpadModal } from './DialpadModal';
 import { ActiveCallSession, CallOverlay } from './CallOverlay';
 import { ChatComposer, type OutgoingAttachmentPayload } from './ChatComposer';
 import {
@@ -355,6 +357,7 @@ export function NumioAppShell({
   const [addContactError, setAddContactError] = useState('');
   const [lockContactNumber, setLockContactNumber] = useState(false);
   const [qrScannedNote, setQrScannedNote] = useState(false);
+  const [dialpadOpen, setDialpadOpen] = useState(false);
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
 
@@ -2352,6 +2355,60 @@ export function NumioAppShell({
     }
   };
 
+  const handleDialpadSaveContact = async (
+    numioNumber: string,
+    nickname?: string
+  ): Promise<ApiContact> => {
+    const created = await addContact(token, {
+      numioNumber,
+      nickname: nickname?.trim() || undefined,
+    });
+    setContacts((prev) => {
+      const withoutDup = prev.filter((c) => c.numioNumber !== created.numioNumber);
+      return [created, ...withoutDup];
+    });
+    void loadThreads(activeThreadId ?? undefined, true);
+    showActionToast('تم حفظ جهة الاتصال');
+    return created;
+  };
+
+  const handleDialpadDirectMessage = async (numioNumber: string) => {
+    const resolved = await startOrResolveDirectThread(token, numioNumber, true);
+    if (!resolved.threadId) {
+      throw new ApiError('تعذر فتح المحادثة مع هذا الرقم.', 500);
+    }
+    setDialpadOpen(false);
+    await loadThreads(resolved.threadId, true);
+    setActiveTab('chats');
+    setMobileThreadOpen(true);
+    sendReadForThread(resolved.threadId);
+  };
+
+  const handleDialpadCall = async (numioNumber: string) => {
+    const resolved = await startOrResolveDirectThread(token, numioNumber, false);
+    if (!resolved.registered || !resolved.peerUserId) {
+      throw new ApiError('هذا الرقم غير مسجل في Numio بعد.', 404);
+    }
+    if (resolved.blockedByMe) {
+      throw new ApiError('لا يمكنك الاتصال لأن هذا الرقم محظور. قم بإلغاء الحظر أولاً.', 403);
+    }
+    if (resolved.blockedByPeer) {
+      throw new ApiError('لا يمكن الاتصال بهذا الرقم حالياً.', 403);
+    }
+    const initials =
+      resolved.nickname === resolved.numioNumber
+        ? 'N'
+        : resolved.nickname.trim().slice(0, 1).toUpperCase() || 'N';
+    setDialpadOpen(false);
+    void startCall('audio', {
+      threadId: resolved.threadId ?? undefined,
+      peerUserId: resolved.peerUserId,
+      name: resolved.nickname,
+      number: resolved.numioNumber,
+      initials,
+    });
+  };
+
   const handleOpenChatFromCall = useCallback(
     async (entry: ApiCallLogItem) => {
       const targetThread = threads.find(
@@ -3529,8 +3586,7 @@ export function NumioAppShell({
             loadingBlocks={loadingBlocks}
             contactsError={contactsError}
             openingChatId={openingChatId}
-            onOpenAddContact={openAddContactModal}
-            onOpenQrScanner={() => setQrScannerOpen(true)}
+            onOpenAddContact={() => setDialpadOpen(true)}
             onMessageContact={(contactId) => void handleMessageContact(contactId)}
             onStartCall={startCall}
             onRequestBlock={setBlockConfirmTarget}
@@ -3992,6 +4048,18 @@ export function NumioAppShell({
         numioNumber={user.numioNumber}
         displayName={user.numioNumber}
         onClose={() => setQrModalOpen(false)}
+      />
+
+      <DialpadModal
+        isOpen={dialpadOpen}
+        ownNumioNumber={user.numioNumber}
+        contacts={contacts}
+        onlineUserIds={onlineUserIds}
+        onClose={() => setDialpadOpen(false)}
+        onOpenQrScanner={() => setQrScannerOpen(true)}
+        onSaveContact={handleDialpadSaveContact}
+        onDirectMessage={handleDialpadDirectMessage}
+        onCall={handleDialpadCall}
       />
 
       <QrScannerModal

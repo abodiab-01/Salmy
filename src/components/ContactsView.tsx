@@ -7,11 +7,9 @@ import {
   MoreVertical,
   Phone,
   Plus,
-  ScanLine,
   Search,
   ShieldCheck,
   Trash2,
-  UserPlus,
   Users,
   Video,
   X,
@@ -42,7 +40,6 @@ interface ContactsViewProps {
   contactsError: string;
   openingChatId: string | null;
   onOpenAddContact: () => void;
-  onOpenQrScanner: () => void;
   onMessageContact: (contactId: string) => void;
   onStartCall: (type: CallType, peer: CallPeerTarget) => void;
   onRequestBlock: (target: { numioNumber: string; label: string }) => void;
@@ -107,7 +104,6 @@ export function ContactsView({
   contactsError,
   openingChatId,
   onOpenAddContact,
-  onOpenQrScanner,
   onMessageContact,
   onStartCall,
   onRequestBlock,
@@ -564,26 +560,6 @@ export function ContactsView({
                 </button>
               )}
             </div>
-
-            <button
-              type="button"
-              onClick={onOpenQrScanner}
-              aria-label="مسح رمز QR"
-              title="مسح رمز QR"
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-3 text-[12.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
-            >
-              <ScanLine className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-              <span className="hidden sm:inline">مسح QR</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenAddContact}
-              className="hidden h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#1D63ED] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9] sm:inline-flex"
-            >
-              <UserPlus className="h-4 w-4" aria-hidden="true" />
-              <span>إضافة جهة اتصال</span>
-            </button>
           </div>
 
           {/* Functional Segmented Filter Bar */}
@@ -861,31 +837,11 @@ export function ContactsView({
                 </p>
                 <p className="mx-auto mt-1 max-w-[38ch] text-[13px] text-[#64748B]">
                   {contacts.length === 0
-                    ? 'أضف رقم Numio أو امسح رمز QR للتواصل السريع والمكالمات.'
+                    ? 'اضغط زر + بالأسفل لإدخال رقم Numio أو مسح رمز QR للتواصل السريع والمكالمات.'
                     : filter === 'online' && !normalizedQuery
                       ? 'ستظهر هنا الجهات المتصلة فور دخولها إلى Numio.'
                       : 'جرّب البحث باسم أو رقم آخر.'}
                 </p>
-                {contacts.length === 0 && (
-                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={onOpenAddContact}
-                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9]"
-                    >
-                      <Plus className="h-4 w-4" aria-hidden="true" />
-                      <span>إضافة جهة اتصال</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onOpenQrScanner}
-                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#DCE2EA] bg-white px-4 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
-                    >
-                      <ScanLine className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                      <span>مسح QR</span>
-                    </button>
-                  </div>
-                )}
               </div>
             ) : (
               <div className="space-y-6">
@@ -912,15 +868,16 @@ export function ContactsView({
         )}
       </div>
 
-      {/* Mobile Thumb-Zone Floating Add Button */}
+      {/* Floating Add Button (Dialpad Launcher) */}
       {filter !== 'blocked' && (
         <button
           type="button"
           onClick={onOpenAddContact}
           aria-label="إضافة جهة اتصال"
-          className="fixed bottom-[68px] left-4 z-30 inline-flex h-13 w-13 items-center justify-center rounded-2xl bg-[#1D63ED] text-white shadow-[0_12px_26px_-6px_rgba(29,99,237,0.52)] transition-transform duration-150 hover:scale-[1.04] hover:bg-[#1652C9] active:scale-95 sm:hidden"
+          title="لوحة الأرقام وإضافة جهة اتصال"
+          className="fixed bottom-[70px] left-4 z-30 inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1D63ED] text-white shadow-[0_14px_28px_-6px_rgba(29,99,237,0.52)] transition-transform duration-150 hover:scale-[1.04] hover:bg-[#1652C9] active:scale-95 sm:bottom-[80px] sm:left-8"
         >
-          <Plus className="h-5.5 w-5.5" strokeWidth={2.2} aria-hidden="true" />
+          <Plus className="h-6 w-6" strokeWidth={2.25} aria-hidden="true" />
         </button>
       )}
     </div>
