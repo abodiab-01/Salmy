@@ -345,6 +345,8 @@ export function NumioAppShell({
   const [copiedPeerNumber, setCopiedPeerNumber] = useState(false);
   const [previewImage, setPreviewImage] = useState<{ src: string; name: string } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   // Contacts state
   const [contacts, setContacts] = useState<ApiContact[]>([]);
@@ -1790,11 +1792,118 @@ export function NumioAppShell({
     [threads, activeThreadId]
   );
 
+  const scrollMessagesToBottom = useCallback((instant = false) => {
+    const container = messagesContainerRef.current;
+    if (!container) {
+      messagesEndRef.current?.scrollIntoView({ behavior: instant ? 'auto' : 'smooth' });
+      return;
+    }
+    if (instant) {
+      container.scrollTop = container.scrollHeight;
+    } else {
+      container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+    }
+  }, []);
+
+  // Track visualViewport so mobile soft keyboards shrink the space between the
+  // top chat bar and the composer without scrolling the top bar off-screen.
+  useEffect(() => {
+    const root = document.documentElement;
+    const body = document.body;
+    const prevRootOverflow = root.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevRootOverscroll = root.style.overscrollBehavior;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+
+    root.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    root.style.overscrollBehavior = 'none';
+    body.style.overscrollBehavior = 'none';
+
+    const vv = window.visualViewport;
+    let baselineHeight = window.innerHeight;
+    let lastVvHeight = vv ? vv.height : window.innerHeight;
+    let scrollTimer: number | null = null;
+
+    const updateViewport = () => {
+      const nextHeight = vv ? Math.round(vv.height) : window.innerHeight;
+      const nextOffsetTop = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+
+      // Update baseline when viewport grows (e.g. rotation or keyboard closed)
+      if (nextHeight > baselineHeight) {
+        baselineHeight = nextHeight;
+      } else if (Math.abs(window.innerWidth - root.clientWidth) > 100) {
+        baselineHeight = window.innerHeight;
+      }
+
+      const isMobileWidth = window.innerWidth < 1024;
+      const shrunk = isMobileWidth && nextHeight < baselineHeight - 100;
+
+      root.style.setProperty('--app-vv-height', `${nextHeight}px`);
+      root.style.setProperty('--app-vv-top', `${nextOffsetTop}px`);
+      setKeyboardOpen(shrunk);
+
+      if (shrunk && (nextOffsetTop > 0 || window.scrollY > 0)) {
+        window.scrollTo(0, 0);
+      }
+
+      // Whenever viewport height shrinks (keyboard opening), keep latest messages in view
+      if (nextHeight < lastVvHeight - 40 && activeTab === 'chats' && activeThreadId) {
+        window.requestAnimationFrame(() => scrollMessagesToBottom(true));
+        if (scrollTimer !== null) window.clearTimeout(scrollTimer);
+        scrollTimer = window.setTimeout(() => scrollMessagesToBottom(true), 120);
+      }
+
+      lastVvHeight = nextHeight;
+    };
+
+    const handleOrientation = () => {
+      window.setTimeout(() => {
+        baselineHeight = window.innerHeight;
+        updateViewport();
+      }, 200);
+    };
+
+    updateViewport();
+    vv?.addEventListener('resize', updateViewport);
+    vv?.addEventListener('scroll', updateViewport);
+    window.addEventListener('resize', updateViewport);
+    window.addEventListener('orientationchange', handleOrientation);
+
+    return () => {
+      if (scrollTimer !== null) window.clearTimeout(scrollTimer);
+      vv?.removeEventListener('resize', updateViewport);
+      vv?.removeEventListener('scroll', updateViewport);
+      window.removeEventListener('resize', updateViewport);
+      window.removeEventListener('orientationchange', handleOrientation);
+      root.style.removeProperty('--app-vv-height');
+      root.style.removeProperty('--app-vv-top');
+      root.style.overflow = prevRootOverflow;
+      body.style.overflow = prevBodyOverflow;
+      root.style.overscrollBehavior = prevRootOverscroll;
+      body.style.overscrollBehavior = prevBodyOverscroll;
+    };
+  }, [activeTab, activeThreadId, scrollMessagesToBottom]);
+
   useEffect(() => {
     if (activeTab === 'chats' && activeThread) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      scrollMessagesToBottom(false);
     }
-  }, [activeTab, activeThread?.id, activeThread?.messages.length]);
+  }, [activeTab, activeThread?.id, activeThread?.messages.length, scrollMessagesToBottom]);
+
+  const handleComposerFocus = useCallback(() => {
+    if (window.innerWidth >= 1024) return;
+    window.scrollTo(0, 0);
+    scrollMessagesToBottom(true);
+    window.setTimeout(() => {
+      window.scrollTo(0, 0);
+      scrollMessagesToBottom(true);
+    }, 180);
+    window.setTimeout(() => {
+      window.scrollTo(0, 0);
+      scrollMessagesToBottom(true);
+    }, 360);
+  }, [scrollMessagesToBottom]);
 
   const copyText = async (text: string, onDone: (state: boolean) => void) => {
     try {
@@ -2490,7 +2599,7 @@ export function NumioAppShell({
   }, [activeThread]);
 
   return (
-    <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#F6F8FB] text-[#0D1117]">
+    <div className="fixed inset-x-0 top-[var(--app-vv-top,0px)] flex h-[var(--app-vv-height,100dvh)] w-full flex-col overflow-hidden overscroll-none bg-[#F6F8FB] text-[#0D1117]">
       {/* Unified Obsidian Top Command Bar */}
       <header
         className={`shrink-0 border-b border-white/10 bg-[#080B12] text-white ${
@@ -2855,7 +2964,11 @@ export function NumioAppShell({
               {activeThread ? (
                 <>
                   {/* Conversation Top Bar with Voice & Video Call buttons right beside peer name */}
-                  <div className="flex h-13.5 shrink-0 items-center justify-between gap-2 border-b border-[#E5E9F0] bg-white/95 px-3.5 backdrop-blur-md sm:px-5">
+                  <div
+                    className={`flex shrink-0 items-center justify-between gap-2 border-b border-[#E5E9F0] bg-white/95 px-3.5 backdrop-blur-md sm:px-5 ${
+                      keyboardOpen ? 'h-12 sm:h-13.5' : 'h-13.5'
+                    }`}
+                  >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <button
                         type="button"
@@ -3022,7 +3135,10 @@ export function NumioAppShell({
 
                   {/* Messages Stream */}
                   <div
-                    className="flex-1 overflow-y-auto px-3.5 py-4 sm:px-6 lg:px-8"
+                    ref={messagesContainerRef}
+                    className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 sm:px-6 lg:px-8 ${
+                      keyboardOpen ? 'py-2.5 sm:py-4' : 'py-4'
+                    }`}
                     onClick={(e) => {
                       if (e.target === e.currentTarget) setSelectedMsgActionsId(null);
                     }}
@@ -3378,6 +3494,8 @@ export function NumioAppShell({
                       onSendText={handleSendMessage}
                       onSendAttachment={handleSendAttachment}
                       onError={setSendError}
+                      onInputFocus={handleComposerFocus}
+                      compact={keyboardOpen}
                     />
                   )}
                 </>

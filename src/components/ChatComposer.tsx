@@ -36,6 +36,8 @@ interface ChatComposerProps {
   onSendText: () => Promise<void>;
   onSendAttachment: (payload: OutgoingAttachmentPayload) => Promise<void>;
   onError: (message: string) => void;
+  onInputFocus?: () => void;
+  compact?: boolean;
 }
 
 function readBlobAsBase64(blob: Blob): Promise<string> {
@@ -83,6 +85,8 @@ export function ChatComposer({
   onSendText,
   onSendAttachment,
   onError,
+  onInputFocus,
+  compact = false,
 }: ChatComposerProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [pending, setPending] = useState<PendingAttachment | null>(null);
@@ -326,7 +330,11 @@ export function ChatComposer({
   const busy = sending || uploading;
 
   return (
-    <div className="shrink-0 border-t border-[#E5E9F0] bg-white px-3 py-2 sm:px-5">
+    <div
+      className={`shrink-0 border-t border-[#E5E9F0] bg-white px-3 sm:px-5 ${
+        compact ? 'py-1.5' : 'pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]'
+      }`}
+    >
       {/* Hidden File Inputs */}
       <input
         ref={imageInputRef}
@@ -501,10 +509,12 @@ export function ChatComposer({
             type="text"
             value={draft}
             onChange={(e) => onDraftChange(e.target.value)}
+            onFocus={() => onInputFocus?.()}
+            enterKeyHint="send"
             placeholder={pending ? 'اكتب تعليقاً اختيارياً...' : 'اكتب رسالة...'}
             aria-label={pending ? 'اكتب تعليقاً اختيارياً' : 'اكتب رسالة'}
             maxLength={pending ? 500 : 1000}
-            className="h-9.5 min-w-0 flex-1 bg-transparent px-2 text-[13.5px] text-[#0D1117] placeholder:text-[#7A8699] focus:outline-none"
+            className="h-9.5 min-w-0 flex-1 bg-transparent px-2 text-[16px] text-[#0D1117] placeholder:text-[#7A8699] focus:outline-none sm:text-[13.5px]"
           />
 
           <button
