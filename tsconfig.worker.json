@@ -21,6 +21,7 @@
     "server/admin.ts",
     "server/attachments.ts",
     "server/db.ts",
+    "server/groups.ts",
     "server/sessionVault.ts",
     "server/totp.ts"
   ]
