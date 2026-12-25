@@ -10,6 +10,7 @@ import {
   LogOut,
   Megaphone,
   MessageSquare,
+  Moon,
   Phone,
   PhoneIncoming,
   PhoneMissed,
@@ -22,6 +23,7 @@ import {
   ScanLine,
   Search,
   ShieldCheck,
+  Sun,
   Trash2,
   UserPlus,
   UserRound,
@@ -103,6 +105,12 @@ import { QrScannerModal } from './QrScannerModal';
 import { CreateGroupModal } from './CreateGroupModal';
 import { GroupInfoModal } from './GroupInfoModal';
 import { GroupInvitePreviewModal } from './GroupInvitePreviewModal';
+import {
+  getThemeMode,
+  resolveIsDark,
+  setThemeMode,
+  subscribeThemeChange,
+} from '../lib/theme';
 import { formatLastSeen } from '../lib/presence';
 
 type AppTab = 'chats' | 'calls' | 'contacts' | 'account';
@@ -384,6 +392,14 @@ export function NumioAppShell({
 
   // Unified Group Chat state
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => resolveIsDark(getThemeMode()));
+  const [copiedHeaderNum, setCopiedHeaderNum] = useState(false);
+
+  useEffect(() => {
+    return subscribeThemeChange((_mode, isDark) => {
+      setIsDarkTheme(isDark);
+    });
+  }, []);
   const [groupInfoId, setGroupInfoId] = useState<string | null>(null);
   const [groupPreviewOpen, setGroupPreviewOpen] = useState(false);
   const [groupPreviewLoading, setGroupPreviewLoading] = useState(false);
@@ -2732,33 +2748,103 @@ export function NumioAppShell({
 
   return (
     <div className="fixed inset-x-0 top-[var(--app-vv-top,0px)] flex h-[var(--app-vv-height,100dvh)] w-full flex-col overflow-hidden overscroll-none bg-[#F6F8FB] text-[#0D1117]">
-      {/* Unified Top Command Bar */}
+      {/* Redesigned Salmy Top Command Bar */}
       <header
-        className={`numio-unified-bar shrink-0 border-b shadow-[0_1px_0_rgba(13,17,23,0.03)] ${
+        className={`relative shrink-0 border-b border-[#E2E8F0] bg-white/95 backdrop-blur-md dark:border-white/10 dark:bg-[#0A0F1C]/95 ${
           hideBottomBarOnMobileThread ? 'hidden lg:block' : 'block'
         }`}
       >
-        <div className="flex h-14 w-full items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-l from-transparent via-[#1D63ED]/60 to-transparent"
+          aria-hidden="true"
+        />
+        <div className="flex h-14 w-full items-center justify-between gap-4 px-3.5 sm:px-6 lg:gap-8 lg:px-8">
+          {/* Zone 1: Brand wordmark + quiet active section context */}
           <div className="flex min-w-0 items-center gap-3">
-            <NumioLogo size="sm" variant="dark" />
-            <span aria-hidden="true" className="h-4 w-px bg-[#DCE0E7] dark:bg-white/15" />
-            <h1 className="truncate text-[14px] font-semibold text-[#0D1117] dark:text-[#F1F5F9]">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('chats');
+                setMobileThreadOpen(false);
+              }}
+              aria-label="العودة إلى الدردشات"
+              className="shrink-0 whitespace-nowrap rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1D63ED]"
+            >
+              <NumioLogo size="sm" variant="dark" />
+            </button>
+            <span
+              aria-hidden="true"
+              className="hidden h-4 w-px bg-[#DCE0E7] dark:bg-white/15 sm:block"
+            />
+            <h1 className="hidden truncate whitespace-nowrap text-[13.5px] font-semibold text-[#475569] dark:text-[#CBD5E1] sm:block">
               {tabTitle}
             </h1>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <span
-              className="font-id hidden items-center gap-1.5 rounded-lg border border-[#E4E8EE] bg-[#F4F6FA] px-3 py-1 text-[12px] font-medium tracking-[0.04em] dark:border-white/12 dark:bg-white/[0.06] sm:inline-flex"
+          {/* Zone 3: Practical quick actions & click-to-copy identity */}
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => void copyText(user.numioNumber, setCopiedHeaderNum)}
+              title="نسخ رقم Salmy"
+              aria-label={`نسخ رقم Salmy ${user.numioNumber}`}
+              className="font-id hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-[12px] font-medium tracking-[0.04em] text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED] dark:text-[#CBD5E1] dark:hover:bg-white/[0.06] dark:hover:text-white md:inline-flex"
               dir="ltr"
             >
-              <span className="text-[#1D63ED] dark:text-[#60A5FA]">
-                {user.numioNumber.slice(0, 3)}
+              {copiedHeaderNum ? (
+                <Check className="h-3.5 w-3.5 shrink-0 text-[#10B981]" aria-hidden="true" />
+              ) : (
+                <Copy className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" aria-hidden="true" />
+              )}
+              <span>
+                <span className="text-[#1D63ED] dark:text-[#60A5FA]">
+                  {user.numioNumber.slice(0, 3)}
+                </span>{' '}
+                <span>
+                  {user.numioNumber.slice(3, 7)} {user.numioNumber.slice(7)}
+                </span>
               </span>
-              <span className="text-[#0D1117] dark:text-white/85">
-                {user.numioNumber.slice(3, 7)} {user.numioNumber.slice(7)}
-              </span>
-            </span>
+            </button>
+
+            <span
+              aria-hidden="true"
+              className="hidden h-4 w-px bg-[#E2E8F0] dark:bg-white/12 md:block"
+            />
+
+            <button
+              type="button"
+              onClick={() => setCreateGroupOpen(true)}
+              aria-label="إنشاء مجموعة جديدة"
+              title="إنشاء مجموعة جديدة"
+              className="inline-flex h-10 min-w-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#1D63ED] px-2.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1652C9] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED] sm:h-9 sm:px-3.5"
+            >
+              <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">مجموعة جديدة</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setQrModalOpen(true)}
+              aria-label="رمز QR الشخصي"
+              title="رمز QR الشخصي"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED] dark:text-[#94A3B8] dark:hover:bg-white/[0.06] dark:hover:text-white sm:h-9 sm:w-9"
+            >
+              <QrCode className="h-[18px] w-[18px]" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setThemeMode(isDarkTheme ? 'light' : 'dark')}
+              aria-label={isDarkTheme ? 'التبديل إلى الوضع النهاري' : 'التبديل إلى الوضع الليلي'}
+              title={isDarkTheme ? 'الوضع النهاري' : 'الوضع الليلي'}
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED] dark:text-[#94A3B8] dark:hover:bg-white/[0.06] dark:hover:text-white sm:h-9 sm:w-9"
+            >
+              {isDarkTheme ? (
+                <Sun className="h-[18px] w-[18px]" aria-hidden="true" />
+              ) : (
+                <Moon className="h-[18px] w-[18px]" aria-hidden="true" />
+              )}
+            </button>
           </div>
         </div>
       </header>
