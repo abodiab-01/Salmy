@@ -12,6 +12,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import type { ApiThread } from '../lib/api';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface ThreadContextMenuProps {
   thread: ApiThread | null;
@@ -86,7 +87,7 @@ export function ThreadContextMenu({
           )}
           <div className="min-w-0 flex-1">
             <p
-              className={`truncate text-[13.5px] font-bold text-[#0D1117] ${
+              className={`flex min-w-0 items-center gap-1 text-[13.5px] font-bold text-[#0D1117] ${
                 thread.peerNumioNumber && thread.name === thread.peerNumioNumber
                   ? 'tabular-nums'
                   : ''
@@ -97,7 +98,8 @@ export function ThreadContextMenu({
                   : undefined
               }
             >
-              {thread.name}
+              <span className="truncate">{thread.name}</span>
+              {thread.isVerified && <VerifiedBadge size="xs" />}
             </p>
             <p
               className="truncate text-[11.5px] text-[#64748B]"

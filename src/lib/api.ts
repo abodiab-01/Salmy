@@ -38,6 +38,7 @@ export interface ApiThread {
   peerUserId?: string | null;
   peerNumioNumber?: string | null;
   isNamedAccount?: boolean;
+  isVerified?: boolean;
   pinnedMessageId?: string | null;
   unreadCount?: number;
   messages: ApiMessage[];
@@ -64,6 +65,7 @@ export interface ApiContact {
   numioNumber: string;
   nickname: string;
   isNamedAccount?: boolean;
+  isVerified?: boolean;
   peerUserId?: string | null;
   registered: boolean;
   createdAt: string;
@@ -80,6 +82,7 @@ export interface ApiUser {
   totpEnabled?: boolean;
   whoCanCall?: CallPrivacySetting;
   isNamedAccount?: boolean;
+  isVerified?: boolean;
   isAdmin?: boolean;
 }
 
@@ -127,6 +130,7 @@ export interface AdminUserItem {
   hasPassword: boolean;
   totpEnabled: boolean;
   isNamedAccount?: boolean;
+  isVerified?: boolean;
   isBanned: boolean;
   banReason: string | null;
   bannedAt: string | null;
@@ -561,6 +565,7 @@ export interface ContactLookupResult {
   registered: boolean;
   numioNumber?: string;
   isNamedAccount: boolean;
+  isVerified?: boolean;
   officialName?: string | null;
 }
 
@@ -615,6 +620,7 @@ export interface DirectThreadResolution {
   numioNumber: string;
   nickname: string;
   isNamedAccount?: boolean;
+  isVerified?: boolean;
   registered: boolean;
   blockedByMe: boolean;
   blockedByPeer: boolean;
@@ -757,6 +763,7 @@ export interface ApiCallLogItem {
   peerNumioNumber: string;
   peerName: string;
   isNamedAccount?: boolean;
+  isVerified?: boolean;
   threadId: string | null;
 }
 
@@ -813,6 +820,7 @@ export async function createAdminUser(
     numioNumber?: string;
     displayName?: string;
     isNamedAccount?: boolean;
+    isVerified?: boolean;
     password: string;
     email?: string;
   }
@@ -832,13 +840,14 @@ export async function updateAdminUser(
     displayName?: string;
     newNumioNumber?: string;
     isNamedAccount?: boolean;
+    isVerified?: boolean;
     isBanned?: boolean;
     banReason?: string | null;
     disableTwoFactor?: boolean;
     newPassword?: string;
   }
-): Promise<{ ok: boolean; numioNumber?: string; isNamedAccount?: boolean }> {
-  return requestJson<{ ok: boolean; numioNumber?: string; isNamedAccount?: boolean }>(
+): Promise<{ ok: boolean; numioNumber?: string; isNamedAccount?: boolean; isVerified?: boolean }> {
+  return requestJson<{ ok: boolean; numioNumber?: string; isNamedAccount?: boolean; isVerified?: boolean }>(
     `/api/admin/users/${encodeURIComponent(userId)}`,
     {
       method: 'PATCH',

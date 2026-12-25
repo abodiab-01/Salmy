@@ -14,6 +14,7 @@ import {
 import { ApiCallLogItem, ApiError } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
 import { CallType } from '../lib/useRealtime';
+import { VerifiedBadge } from './VerifiedBadge';
 
 type CallFilter = 'all' | 'missed' | 'outgoing' | 'incoming';
 
@@ -415,14 +416,17 @@ export function CallsView({
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
                               <span
-                                className={`truncate text-[14px] font-semibold ${
+                                className={`flex min-w-0 items-center gap-1 text-[14px] font-semibold ${
                                   isUnnamedNumber ? 'font-id tracking-[0.03em]' : ''
                                 } ${missed ? 'text-[#DC2626]' : 'text-[#080B12]'}`}
                                 dir={isUnnamedNumber ? 'ltr' : 'auto'}
                               >
-                                {isUnnamedNumber
-                                  ? formatNumioNumber(entry.peerNumioNumber)
-                                  : entry.peerName}
+                                <span className="truncate">
+                                  {isUnnamedNumber
+                                    ? formatNumioNumber(entry.peerNumioNumber)
+                                    : entry.peerName}
+                                </span>
+                                {entry.isVerified && <VerifiedBadge size="xs" />}
                               </span>
                               <span className="font-id shrink-0 text-[11px] text-[#7A8699]">
                                 {formatCallTime(entry.createdAt)}

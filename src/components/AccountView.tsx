@@ -12,6 +12,7 @@ import { SoundSettingsSection } from './SoundSettingsSection';
 import { SecuritySection } from './SecuritySection';
 import { PrivacySection } from './PrivacySection';
 import { AppearanceSection } from './AppearanceSection';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface AccountViewProps {
   token: string;
@@ -101,16 +102,19 @@ export function AccountView({
               <p className="text-[11.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
                 رقم هويتك في Numio
               </p>
-              <h2
-                dir="ltr"
-                className="font-id mt-1 flex flex-wrap items-center justify-end gap-2 text-[22px] font-semibold tracking-[0.05em] sm:text-[27px] md:justify-end"
-              >
-                <span className="text-[#1D63ED] dark:text-[#60A5FA]">{g1}</span>
-                <span className="h-4 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
-                <span className="text-[#0D1117] dark:text-white">{g2}</span>
-                <span className="h-4 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
-                <span className="text-[#0D1117] dark:text-white">{g3}</span>
-              </h2>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <h2
+                  dir="ltr"
+                  className="font-id flex flex-wrap items-center justify-end gap-2 text-[22px] font-semibold tracking-[0.05em] sm:text-[27px] md:justify-end"
+                >
+                  <span className="text-[#1D63ED] dark:text-[#60A5FA]">{g1}</span>
+                  <span className="h-4 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
+                  <span className="text-[#0D1117] dark:text-white">{g2}</span>
+                  <span className="h-4 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
+                  <span className="text-[#0D1117] dark:text-white">{g3}</span>
+                </h2>
+                {user.isVerified && <VerifiedBadge size="md" />}
+              </div>
 
               <p
                 className={`mt-1.5 inline-flex items-center gap-1.5 text-[12px] font-medium ${

@@ -85,6 +85,7 @@ import { ContactsView } from './ContactsView';
 import { DialpadModal } from './DialpadModal';
 import { ActiveCallSession, CallOverlay } from './CallOverlay';
 import { ChatComposer, type OutgoingAttachmentPayload } from './ChatComposer';
+import { VerifiedBadge } from './VerifiedBadge';
 import {
   ImageLightbox,
   MessageAttachmentView,
@@ -364,6 +365,7 @@ export function NumioAppShell({
   const [matchedNamedAccount, setMatchedNamedAccount] = useState<{
     numioNumber: string;
     officialName: string;
+    isVerified?: boolean;
   } | null>(null);
   const [qrScannedNote, setQrScannedNote] = useState(false);
   const [dialpadOpen, setDialpadOpen] = useState(false);
@@ -2126,6 +2128,7 @@ export function NumioAppShell({
             setMatchedNamedAccount({
               numioNumber: res.numioNumber,
               officialName: res.officialName,
+              isVerified: Boolean(res.isVerified),
             });
             setLockContactName(true);
           } else {
@@ -2986,6 +2989,7 @@ export function NumioAppShell({
                               }
                             >
                               <span className="truncate">{thread.name}</span>
+                              {thread.isVerified && <VerifiedBadge size="xs" />}
                               {isMutedThread && (
                                 <BellOff
                                   className="h-3 w-3 shrink-0 text-[#94A3B8]"
@@ -3099,7 +3103,7 @@ export function NumioAppShell({
 
                       <div className="min-w-0">
                         <p
-                          className={`truncate text-[14px] font-semibold leading-tight text-[#0D1117] ${
+                          className={`flex min-w-0 items-center gap-1 text-[14px] font-semibold leading-tight text-[#0D1117] ${
                             activeThread.peerNumioNumber &&
                             activeThread.name === activeThread.peerNumioNumber
                               ? 'tabular-nums'
@@ -3112,7 +3116,8 @@ export function NumioAppShell({
                               : undefined
                           }
                         >
-                          {activeThread.name}
+                          <span className="truncate">{activeThread.name}</span>
+                          {activeThread.isVerified && <VerifiedBadge size="xs" />}
                         </p>
                         {!activePeerBlocked && (activePeerTyping || activePeerOnline || activePeerLastSeenText) && (
                           <p
@@ -3671,8 +3676,9 @@ export function NumioAppShell({
                       sizeClass="h-14 w-14"
                       online={activePeerOnline}
                     />
-                    <h3 className="mt-2.5 text-[15px] font-semibold text-[#0D1117]">
-                      {activeThread.name}
+                    <h3 className="mt-2.5 flex items-center justify-center gap-1 text-[15px] font-semibold text-[#0D1117]">
+                      <span>{activeThread.name}</span>
+                      {activeThread.isVerified && <VerifiedBadge size="sm" />}
                     </h3>
                     <p
                       className={`mt-0.5 text-[12px] ${
@@ -4084,8 +4090,9 @@ export function NumioAppShell({
                     <p className="text-[11px] font-medium text-[#1E40AF]">
                       حساب بالاسم (لا يمكن تعديل الاسم)
                     </p>
-                    <p className="truncate text-[14px] font-semibold text-[#0D1117]">
-                      {matchedNamedAccount.officialName}
+                    <p className="flex items-center gap-1 truncate text-[14px] font-semibold text-[#0D1117]">
+                      <span className="truncate">{matchedNamedAccount.officialName}</span>
+                      {matchedNamedAccount.isVerified && <VerifiedBadge size="xs" />}
                     </p>
                   </div>
                   <Lock className="h-4 w-4 shrink-0 text-[#1D63ED]" aria-hidden="true" />

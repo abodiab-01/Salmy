@@ -85,6 +85,7 @@ import {
 import { toEnglishDigits } from '../lib/digits';
 import { AdminTrashSection } from './AdminTrashSection';
 import { NumioLogo } from './NumioLogo';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface AdminDashboardProps {
   onBackToApp: () => void;
@@ -266,12 +267,14 @@ export function AdminDashboard({
   const [editBanReason, setEditBanReason] = useState('');
   const [editNewPassword, setEditNewPassword] = useState('');
   const [editIsNamedAccount, setEditIsNamedAccount] = useState(false);
+  const [editIsVerified, setEditIsVerified] = useState(false);
   const [userActionBusy, setUserActionBusy] = useState(false);
 
   // Create new account modal
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createMode, setCreateMode] = useState<'custom' | 'random'>('custom');
   const [createIsNamed, setCreateIsNamed] = useState(false);
+  const [createIsVerified, setCreateIsVerified] = useState(false);
   const [createNumber, setCreateNumber] = useState('');
   const [createDisplayName, setCreateDisplayName] = useState('');
   const [createEmail, setCreateEmail] = useState('');
@@ -537,6 +540,7 @@ export function AdminDashboard({
   const openCreateUserModal = () => {
     setCreateMode('custom');
     setCreateIsNamed(false);
+    setCreateIsVerified(false);
     setCreateNumber('');
     setCreateDisplayName('');
     setCreateEmail('');
@@ -578,6 +582,7 @@ export function AdminDashboard({
       const created = await createAdminUser(authToken, {
         mode: createMode,
         isNamedAccount: createIsNamed,
+        isVerified: createIsVerified,
         ...(cleanNum ? { numioNumber: cleanNum } : {}),
         ...(createDisplayName.trim() ? { displayName: createDisplayName.trim() } : {}),
         ...(createEmail.trim() ? { email: createEmail.trim() } : {}),
@@ -615,6 +620,7 @@ export function AdminDashboard({
     setEditDisplayName(u.displayName);
     setEditNumioNumber(u.numioNumber);
     setEditIsNamedAccount(Boolean(u.isNamedAccount));
+    setEditIsVerified(Boolean(u.isVerified));
     setEditBanReason(u.banReason ?? '');
     setEditNewPassword('');
   };
@@ -630,6 +636,7 @@ export function AdminDashboard({
       const payload: Parameters<typeof updateAdminUser>[2] = {
         displayName: editDisplayName.trim(),
         isNamedAccount: editIsNamedAccount,
+        isVerified: editIsVerified,
       };
       const cleanNewNumber = toEnglishDigits(editNumioNumber).replace(/\D/g, '');
       const wantsNumberChange =
@@ -655,6 +662,7 @@ export function AdminDashboard({
       const res = await updateAdminUser(authToken, selectedUser.id, payload);
       const updatedNumber = res.numioNumber ?? selectedUser.numioNumber;
       const updatedIsNamed = res.isNamedAccount ?? editIsNamedAccount;
+      const updatedIsVerified = res.isVerified ?? editIsVerified;
       const oldNum = selectedUser.numioNumber;
       showToast(
         wantsNumberChange
@@ -664,12 +672,14 @@ export function AdminDashboard({
       setEditNewPassword('');
       setEditNumioNumber(updatedNumber);
       setEditIsNamedAccount(updatedIsNamed);
+      setEditIsVerified(updatedIsVerified);
       setSelectedUser((prev) =>
         prev
           ? {
               ...prev,
               numioNumber: updatedNumber,
               isNamedAccount: updatedIsNamed,
+              isVerified: updatedIsVerified,
               displayName:
                 wantsNumberChange &&
                 editDisplayName.trim() === oldNum &&
@@ -1340,6 +1350,7 @@ export function AdminDashboard({
                     {[
                       { id: 'all', label: 'الكل' },
                       { id: 'active', label: 'نشط' },
+                      { id: 'verified', label: 'موثّق' },
                       { id: 'named', label: 'بالاسم' },
                       { id: 'banned', label: 'محظور' },
                       { id: 'email', label: 'بريد مربوط' },
@@ -1399,8 +1410,9 @@ export function AdminDashboard({
                                 }`}
                               />
                               <div>
-                                <p className="font-semibold text-[#0D1117]">
-                                  {u.displayName}
+                                <p className="flex flex-wrap items-center gap-1 font-semibold text-[#0D1117]">
+                                  <span>{u.displayName}</span>
+                                  {u.isVerified && <VerifiedBadge size="xs" />}
                                   {u.isNamedAccount && (
                                     <span className="mr-1.5 inline-flex items-center gap-0.5 rounded bg-[#F5F3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#6D28D9]">
                                       <AtSign className="h-2.5 w-2.5" aria-hidden="true" />
@@ -2335,7 +2347,10 @@ export function AdminDashboard({
           <div className="w-full max-w-[480px] overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#EEF1F5] px-5 py-3.5">
               <div>
-                <h2 className="text-[15px] font-bold text-[#0D1117]">{selectedUser.displayName}</h2>
+                <h2 className="flex items-center gap-1.5 text-[15px] font-bold text-[#0D1117]">
+                  <span>{selectedUser.displayName}</span>
+                  {selectedUser.isVerified && <VerifiedBadge size="sm" />}
+                </h2>
                 <p dir="ltr" className="text-right text-[12px] text-[#687382] tabular-nums">
                   {selectedUser.numioNumber}
                 </p>
@@ -2433,6 +2448,23 @@ export function AdminDashboard({
                     </p>
                     <p className="mt-0.5 text-[11px] leading-snug text-[#687382]">
                       يظهر هذا الاسم للطرف الآخر بدلاً من الرقم، ولا يملك الطرف الآخر إلا زر «حفظ» دون إمكانية تعديل الاسم.
+                    </p>
+                  </div>
+                </label>
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#DCE6FA] bg-[#F4F8FF] p-3">
+                  <input
+                    type="checkbox"
+                    checked={editIsVerified}
+                    onChange={(e) => setEditIsVerified(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-[#CBD5E1] accent-[#1D63ED]"
+                  />
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#0D1117]">
+                      <VerifiedBadge size="xs" />
+                      <span>توثيق الحساب بالعلامة الزرقاء</span>
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[#525D6A]">
+                      تظهر شارة التوثيق الزرقاء بجانب اسم الحساب في المحادثات وجهات الاتصال والمكالمات (متاح من لوحة التحكم فقط).
                     </p>
                   </div>
                 </label>
@@ -2815,6 +2847,24 @@ export function AdminDashboard({
                   </button>
                 </div>
               </div>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#DCE6FA] bg-[#F4F8FF] p-3">
+                <input
+                  type="checkbox"
+                  checked={createIsVerified}
+                  onChange={(e) => setCreateIsVerified(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-[#CBD5E1] accent-[#1D63ED]"
+                />
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#0D1117]">
+                    <VerifiedBadge size="xs" />
+                    <span>توثيق الحساب بالعلامة الزرقاء</span>
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-[#525D6A]">
+                    تُمنح هذه الشارة من لوحة التحكم فقط وتظهر بجانب اسم الحساب في جميع أقسام التطبيق.
+                  </p>
+                </div>
+              </label>
 
               {createError && (
                 <div

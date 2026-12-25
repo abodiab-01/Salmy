@@ -18,6 +18,7 @@ import { ApiBlockedUser, ApiContact, ApiError } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
 import { formatLastSeen } from '../lib/presence';
 import { CallType } from '../lib/useRealtime';
+import { VerifiedBadge } from './VerifiedBadge';
 
 type ContactsFilter = 'all' | 'online' | 'registered' | 'blocked';
 
@@ -361,14 +362,17 @@ export function ContactsView({
 
           <div className="min-w-0 flex-1">
             <p
-              className={`truncate text-[14px] font-semibold text-[#080B12] ${
+              className={`flex min-w-0 items-center gap-1 text-[14px] font-semibold text-[#080B12] ${
                 isNumberAsName ? 'font-id tracking-[0.03em]' : ''
               }`}
               dir={isNumberAsName ? 'ltr' : undefined}
             >
-              {isNumberAsName
-                ? formatNumioNumber(contact.numioNumber)
-                : contact.nickname}
+              <span className="truncate">
+                {isNumberAsName
+                  ? formatNumioNumber(contact.numioNumber)
+                  : contact.nickname}
+              </span>
+              {contact.isVerified && <VerifiedBadge size="xs" />}
             </p>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0 text-[12px] text-[#64748B]">
               {contact.isNamedAccount ? (

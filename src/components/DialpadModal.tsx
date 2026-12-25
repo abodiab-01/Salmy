@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { ApiContact, ApiError, ContactLookupResult } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface DialpadModalProps {
   isOpen: boolean;
@@ -448,22 +449,30 @@ export function DialpadModal({
                   {isMatchedOnline && (
                     <span className="h-2 w-2 rounded-full bg-[#10B981]" aria-hidden="true" />
                   )}
-                  <span>
-                    محفوظ:{' '}
-                    <strong className="font-semibold text-white">
-                      {matchedContact.nickname === matchedContact.numioNumber
-                        ? formatDialDisplay(matchedContact.numioNumber)
-                        : matchedContact.nickname}
-                    </strong>
+                  <span className="inline-flex items-center gap-1">
+                    <span>
+                      محفوظ:{' '}
+                      <strong className="font-semibold text-white">
+                        {matchedContact.nickname === matchedContact.numioNumber
+                          ? formatDialDisplay(matchedContact.numioNumber)
+                          : matchedContact.nickname}
+                      </strong>
+                    </span>
+                    {(matchedContact.isVerified || lookupResult?.isVerified) && (
+                      <VerifiedBadge size="xs" />
+                    )}
                   </span>
                 </p>
               ) : isNamedPeer ? (
                 <p className="flex items-center gap-1.5 text-[12.5px] font-medium text-[#93C5FD]">
-                  <span>
-                    حساب بالاسم:{' '}
-                    <strong className="font-semibold text-white">
-                      {lookupResult?.officialName}
-                    </strong>
+                  <span className="inline-flex items-center gap-1">
+                    <span>
+                      حساب بالاسم:{' '}
+                      <strong className="font-semibold text-white">
+                        {lookupResult?.officialName}
+                      </strong>
+                    </span>
+                    {lookupResult?.isVerified && <VerifiedBadge size="xs" />}
                   </span>
                 </p>
               ) : isComplete ? (

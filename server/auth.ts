@@ -38,6 +38,7 @@ export interface AuthenticatedUser {
   totpEnabled: boolean;
   whoCanCall: CallPrivacySetting;
   isNamedAccount?: boolean;
+  isVerified?: boolean;
   isAdmin: boolean;
 }
 
@@ -253,6 +254,7 @@ export async function authenticateSessionToken(
       u.totp_enabled,
       u.who_can_call,
       u.is_named_account,
+      u.is_verified,
       u.is_banned
     FROM sessions s
     INNER JOIN users u ON u.id = s.user_id
@@ -291,6 +293,7 @@ export async function authenticateSessionToken(
       totpEnabled: Boolean(row.totp_enabled),
       whoCanCall: normalizeCallPrivacy(row.who_can_call),
       isNamedAccount: Boolean(row.is_named_account),
+      isVerified: Boolean(row.is_verified),
       isAdmin: isAdminNumber(String(row.numio_number ?? '')),
     },
     sessionId,
@@ -340,6 +343,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
         u.totp_enabled,
         u.who_can_call,
         u.is_named_account,
+        u.is_verified,
         u.is_banned
       FROM sessions s
       INNER JOIN users u ON u.id = s.user_id
@@ -418,6 +422,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       totpEnabled: Boolean(row.totp_enabled),
       whoCanCall: normalizeCallPrivacy(row.who_can_call),
       isNamedAccount: Boolean(row.is_named_account),
+      isVerified: Boolean(row.is_verified),
       isAdmin: isAdminNumber(String(row.numio_number ?? '')),
     };
     req.sessionId = sessionId;
