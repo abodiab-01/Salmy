@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Check,
@@ -7,7 +7,6 @@ import {
   Eye,
   EyeOff,
   Lock,
-  Mail,
   ShieldCheck,
 } from 'lucide-react';
 import {
@@ -26,17 +25,11 @@ interface SecuritySectionProps {
   onUserUpdated: (user: ApiUser) => void;
 }
 
-type OpenSecurityItem = 'email' | 'password' | '2fa' | null;
+type OpenSecurityItem = 'password' | '2fa' | null;
 
 export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [openItem, setOpenItem] = useState<OpenSecurityItem>(null);
-
-  // Email state
-  const [emailInput, setEmailInput] = useState(user.email ?? '');
-  const [savingEmail, setSavingEmail] = useState(false);
-  const [emailError, setEmailError] = useState('');
-  const [emailSaved, setEmailSaved] = useState('');
 
   // Password state
   const [newPassword, setNewPassword] = useState('');
@@ -54,10 +47,6 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
   const [totpError, setTotpError] = useState('');
   const [totpSaved, setTotpSaved] = useState('');
   const [copiedSecret, setCopiedSecret] = useState(false);
-
-  useEffect(() => {
-    setEmailInput(user.email ?? '');
-  }, [user.email]);
 
   const clearTotpSetup = () => {
     setTotpSecret('');
@@ -77,11 +66,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
     }
 
     setOpenItem(item);
-    if (item === 'email') {
-      setEmailError('');
-      setEmailSaved('');
-      setEmailInput(user.email ?? '');
-    } else if (item === 'password') {
+    if (item === 'password') {
       setPasswordError('');
       setPasswordSaved('');
       setNewPassword('');
@@ -93,39 +78,6 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
       if (!user.totpEnabled) {
         void startTwoFactorSetup();
       }
-    }
-  };
-
-  const handleSaveEmail = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (savingEmail) return;
-
-    const trimmed = emailInput.trim();
-    if (!trimmed) {
-      setEmailError('يرجى إدخال بريد إلكتروني صحيح.');
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-      setEmailError('صيغة البريد الإلكتروني غير صحيحة.');
-      return;
-    }
-    if (trimmed.toLowerCase() === (user.email ?? '').toLowerCase()) {
-      setEmailError('هذا البريد مربوط بحسابك بالفعل.');
-      return;
-    }
-
-    setEmailError('');
-    setEmailSaved('');
-    setSavingEmail(true);
-    try {
-      const updated = await updateAccountSettings(token, { email: trimmed });
-      onUserUpdated(updated);
-      setEmailSaved('تم حفظ بريد الاسترداد بنجاح.');
-      setOpenItem(null);
-    } catch (err) {
-      setEmailError(err instanceof ApiError ? err.message : 'تعذر حفظ البريد الإلكتروني.');
-    } finally {
-      setSavingEmail(false);
     }
   };
 
@@ -249,7 +201,6 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
     }
   };
 
-  const isEmailOpen = openItem === 'email';
   const isPasswordOpen = openItem === 'password';
   const isTwoFactorOpen = openItem === '2fa';
 
@@ -281,7 +232,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
               إعدادات الأمان
             </h2>
             <p className="mt-0.5 truncate text-[12.5px] text-[#525D6A]">
-              البريد الإلكتروني، كلمة المرور، والمصادقة الثنائية
+              كلمة المرور والمصادقة الثنائية
             </p>
           </div>
         </div>
@@ -299,96 +250,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
           id="security-settings-panel"
           className="mt-3 divide-y divide-[#E6EAF0] rounded-xl border border-[#DCE0E7] bg-white px-4"
         >
-        {/* Row 1: Link Recovery Email */}
-        <div className="py-3.5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex min-w-0 items-start gap-3">
-              <Mail className="mt-0.5 h-5 w-5 shrink-0 text-[#525D6A]" aria-hidden="true" />
-              <div className="min-w-0">
-                <h3 className="text-[15px] font-semibold text-[#0D1117]">ربط البريد الإلكتروني</h3>
-                <p className="mt-0.5 text-[13px] text-[#687382]">
-                  {user.email ? (
-                    <>
-                      مربوط:{' '}
-                      <span dir="ltr" className="font-medium text-[#0D1117]">
-                        {user.email}
-                      </span>
-                    </>
-                  ) : (
-                    'غير مربوط — يُستخدم لاسترداد الحساب عند نسيان كلمة المرور.'
-                  )}
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => toggleItem('email')}
-              aria-expanded={isEmailOpen}
-              className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-4 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
-            >
-              {isEmailOpen ? 'إغلاق' : user.email ? 'تغيير' : 'ربط'}
-            </button>
-          </div>
-
-          {!isEmailOpen && emailSaved && (
-            <p className="mt-2.5 pr-8 text-[13px] font-medium text-[#1D63ED]" role="status">
-              {emailSaved}
-            </p>
-          )}
-
-          {isEmailOpen && (
-            <form onSubmit={handleSaveEmail} className="mt-4 max-w-md space-y-3 pr-8" noValidate>
-              <div>
-                <label
-                  htmlFor="security-email"
-                  className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                >
-                  البريد الإلكتروني للاسترداد
-                </label>
-                <input
-                  id="security-email"
-                  type="email"
-                  dir="ltr"
-                  autoComplete="email"
-                  value={emailInput}
-                  onChange={(e) => {
-                    setEmailInput(e.target.value);
-                    setEmailError('');
-                  }}
-                  placeholder="name@example.com"
-                  maxLength={120}
-                  className="h-11 w-full rounded-lg border border-[#CFD6E0] bg-white px-3.5 text-left text-[14px] text-[#080B12] placeholder:text-[#8E99A8] focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                />
-              </div>
-
-              {emailError && (
-                <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
-                  {emailError}
-                </p>
-              )}
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="submit"
-                  disabled={savingEmail}
-                  className="h-10 rounded-lg bg-[#080B12] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#1D63ED] disabled:opacity-55"
-                >
-                  {savingEmail ? 'جاري الحفظ...' : 'حفظ البريد'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => toggleItem('email')}
-                  className="h-10 rounded-xl px-4 text-[13px] font-medium text-[#525D6A] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117]"
-                >
-                  إلغاء
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
-
-        {/* Row 2: Change / Set Password */}
+        {/* Row 1: Change / Set Password */}
         <div className="py-3.5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex min-w-0 items-start gap-3">

@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, ArrowUpLeft, Smartphone, Wrench } from 'lucide-react';
+import { ArrowUpLeft, Smartphone, Wrench } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AuthModal, AuthMode, AuthSessionResult } from './components/AuthModal';
-import { ForgotPasswordView } from './components/ForgotPasswordView';
 import { InfoModal } from './components/InfoModal';
 import { NumioAppShell } from './components/NumioAppShell';
 import { NumioLogo } from './components/NumioLogo';
 import {
-  AUTH_EDITORIAL_IMAGE,
   HERO_MONOLITH_IMAGE,
   InfoModalType,
   LIFESTYLE_IMAGE,
@@ -39,7 +37,6 @@ const NUMBER_SEGMENTS = [
 const SECURITY_LINES = [
   { title: 'كلمة مرور اختيارية', meta: 'أضفها أثناء التسجيل أو لاحقاً من حسابك' },
   { title: 'تحقق ثنائي TOTP', meta: 'حماية إضافية متوافقة مع تطبيقات المصادقة' },
-  { title: 'استرداد عبر البريد', meta: 'ربط اختياري لإرسال كود إعادة التعيين عند الحاجة' },
   { title: 'حظر وتحكم فوري', meta: 'إدارة كاملة لمن يستطيع مراسلتك أو الاتصال بك' },
 ];
 
@@ -61,19 +58,14 @@ export default function App() {
 
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [lifestyleFailed, setLifestyleFailed] = useState(false);
-  const [forgotImgFailed, setForgotImgFailed] = useState(false);
   const [activeSegment, setActiveSegment] = useState<(typeof NUMBER_SEGMENTS)[number]['id']>('prefix');
 
-  const [isForgotRoute, setIsForgotRoute] = useState(
-    () => typeof window !== 'undefined' && window.location.hash === '#forgot'
-  );
   const [isAdminRoute, setIsAdminRoute] = useState(
     () => typeof window !== 'undefined' && window.location.hash === '#admin'
   );
 
   useEffect(() => {
     const syncHash = () => {
-      setIsForgotRoute(window.location.hash === '#forgot');
       setIsAdminRoute(window.location.hash === '#admin');
     };
     window.addEventListener('hashchange', syncHash);
@@ -121,7 +113,6 @@ export default function App() {
     if (!activeUser?.isAdmin) return;
     window.location.hash = '#admin';
     setIsAdminRoute(true);
-    setIsForgotRoute(false);
     setAuthOpen(false);
   };
 
@@ -131,29 +122,12 @@ export default function App() {
   };
 
   const openAuth = (mode: AuthMode) => {
-    if (mode === 'forgot') {
-      window.location.hash = '#forgot';
-      setIsForgotRoute(true);
-      setIsAdminRoute(false);
-      setAuthOpen(false);
-      return;
-    }
-    if (window.location.hash === '#forgot' || window.location.hash === '#admin') {
+    if (window.location.hash === '#admin') {
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      setIsForgotRoute(false);
       setIsAdminRoute(false);
     }
     setAuthMode(mode);
     setAuthOpen(true);
-  };
-
-  const exitForgotPage = (openLogin = false) => {
-    window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    setIsForgotRoute(false);
-    if (openLogin) {
-      setAuthMode('login');
-      setAuthOpen(true);
-    }
   };
 
   const handleAuthSuccess = (session: AuthSessionResult) => {
@@ -161,9 +135,8 @@ export default function App() {
     setActiveUser(session.user);
     setJustSignedUp(session.mode === 'signup');
     setAuthOpen(false);
-    if (window.location.hash === '#forgot' || window.location.hash === '#admin') {
+    if (window.location.hash === '#admin') {
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      setIsForgotRoute(false);
       setIsAdminRoute(false);
     }
   };
@@ -181,7 +154,7 @@ export default function App() {
   };
 
   // Wait briefly for server HttpOnly session restore to avoid flashing the landing page
-  if (restoringSession && !isForgotRoute) {
+  if (restoringSession) {
     return (
       <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center gap-3 bg-[#080B12] text-white">
         <NumioLogo variant="light" />
@@ -266,84 +239,6 @@ export default function App() {
         onOpenAdmin={activeUser.isAdmin ? openAdminPage : undefined}
         onLogout={() => void handleLogout()}
       />
-    );
-  }
-
-  // Dedicated full-screen Forgot Password page view matching the obsidian-and-paper split frame
-  if (isForgotRoute) {
-    return (
-      <div className="grid min-h-[100dvh] w-full grid-cols-1 bg-white text-[#080B12] lg:grid-cols-12">
-        <aside className="relative hidden overflow-hidden bg-[#080B12] text-white lg:col-span-5 lg:flex lg:flex-col lg:justify-between">
-          {!forgotImgFailed && (
-            <img
-              src={AUTH_EDITORIAL_IMAGE}
-              alt=""
-              aria-hidden="true"
-              referrerPolicy="no-referrer"
-              onError={() => setForgotImgFailed(true)}
-              className="absolute inset-0 h-full w-full object-cover object-center opacity-75"
-            />
-          )}
-          <div
-            className="absolute inset-0 bg-gradient-to-b from-[#080B12]/80 via-[#080B12]/58 to-[#080B12]/94"
-            aria-hidden="true"
-          />
-          <div className="numio-obsidian-grid absolute inset-0 opacity-40" aria-hidden="true" />
-          <div className="relative z-10 px-10 pt-9 xl:px-12">
-            <button
-              type="button"
-              onClick={() => exitForgotPage(false)}
-              className="shrink-0 whitespace-nowrap"
-              aria-label="العودة إلى الرئيسية"
-            >
-              <NumioLogo size="sm" variant="light" />
-            </button>
-          </div>
-          <div className="relative z-10 max-w-[380px] px-10 pb-12 xl:px-12">
-            <p className="text-[12.5px] font-medium text-[#60A5FA]">استرداد الحساب</p>
-            <h2 className="mt-2.5 text-balance text-[30px] font-bold leading-[1.18] tracking-[-0.02em] text-white">
-              استعد وصولك خلال لحظات.
-            </h2>
-            <p className="mt-3 text-[14px] leading-[1.75] text-white/70">
-              إذا ربطت بريداً إلكترونياً برقمك، نرسل لك كود تحقق من 6 أرقام لتعيين كلمة مرور جديدة
-              بأمان.
-            </p>
-          </div>
-        </aside>
-
-        <div className="flex min-h-[100dvh] w-full flex-col bg-white lg:col-span-7">
-          <header className="flex h-14 w-full shrink-0 items-center justify-between gap-4 bg-[#080B12] px-5 text-white lg:bg-transparent lg:px-10 lg:pt-4 lg:text-[#080B12] xl:px-14">
-            <button
-              type="button"
-              onClick={() => exitForgotPage(false)}
-              className="shrink-0 whitespace-nowrap lg:invisible"
-              aria-label="العودة إلى الرئيسية"
-            >
-              <NumioLogo size="sm" variant="light" />
-            </button>
-            <button
-              type="button"
-              onClick={() => exitForgotPage(false)}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-medium text-white/85 transition-colors hover:bg-white/10 lg:text-[#525D6A] lg:hover:bg-[#F4F5F7] lg:hover:text-[#080B12]"
-            >
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              <span>الرئيسية</span>
-            </button>
-          </header>
-
-          <main className="flex w-full flex-1 items-center justify-center px-5 py-10 sm:px-10 lg:px-14">
-            <div className="w-full max-w-[430px]">
-              <ForgotPasswordView
-                onBackToLogin={() => exitForgotPage(true)}
-                onOpenSignup={() => {
-                  exitForgotPage(false);
-                  openAuth('signup');
-                }}
-              />
-            </div>
-          </main>
-        </div>
-      </div>
     );
   }
 
@@ -714,13 +609,6 @@ export default function App() {
                 <span>إنشاء حساب مجاني</span>
                 <ArrowUpLeft className="h-4 w-4" aria-hidden="true" />
               </button>
-              <button
-                type="button"
-                onClick={() => openAuth('forgot')}
-                className="whitespace-nowrap text-[13.5px] font-medium text-white/75 underline-offset-4 transition-colors hover:text-white hover:underline"
-              >
-                استرداد حساب موجود
-              </button>
             </div>
           </div>
         </section>
@@ -735,13 +623,6 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-6 text-[13px] font-medium text-white/65">
-            <button
-              type="button"
-              onClick={() => openAuth('forgot')}
-              className="whitespace-nowrap transition-colors hover:text-white"
-            >
-              نسيت كلمة المرور
-            </button>
             <button
               type="button"
               onClick={() => setInfoModal('privacy')}

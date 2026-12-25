@@ -246,19 +246,6 @@ export interface AdminOverviewResponse {
   recentLogs: AdminAuditLog[];
 }
 
-export interface ForgotLookupResponse {
-  found: boolean;
-  hasEmail: boolean;
-  maskedEmail?: string;
-}
-
-export interface SendResetCodeResponse {
-  ok: boolean;
-  maskedEmail: string;
-  expiresInMinutes: number;
-  deliveryConfigured: boolean;
-}
-
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -326,31 +313,6 @@ export async function loginWithApi(payload: {
   totpCode?: string;
 }): Promise<LoginResponse> {
   return requestJson<LoginResponse>('/api/auth/login', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function lookupForgotPassword(numioNumber: string): Promise<ForgotLookupResponse> {
-  return requestJson<ForgotLookupResponse>('/api/auth/forgot/lookup', {
-    method: 'POST',
-    body: JSON.stringify({ numioNumber }),
-  });
-}
-
-export async function sendForgotResetCode(numioNumber: string): Promise<SendResetCodeResponse> {
-  return requestJson<SendResetCodeResponse>('/api/auth/forgot/send-code', {
-    method: 'POST',
-    body: JSON.stringify({ numioNumber }),
-  });
-}
-
-export async function resetPasswordWithCode(payload: {
-  numioNumber: string;
-  code: string;
-  newPassword: string;
-}): Promise<void> {
-  await requestJson<{ ok: boolean }>('/api/auth/forgot/reset', {
     method: 'POST',
     body: JSON.stringify(payload),
   });

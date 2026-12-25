@@ -5,7 +5,6 @@ import {
   Copy,
   Eye,
   EyeOff,
-  Mail,
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
@@ -18,10 +17,9 @@ import {
   signupWithApi,
 } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
-import { ForgotPasswordView } from './ForgotPasswordView';
 import { NumioLogo } from './NumioLogo';
 
-export type AuthMode = 'login' | 'signup' | 'forgot';
+export type AuthMode = 'login' | 'signup';
 
 export interface AuthSessionResult {
   mode: 'login' | 'signup';
@@ -58,8 +56,6 @@ export function AuthModal({
   const [copiedNumber, setCopiedNumber] = useState(false);
   const [signupPassword, setSignupPassword] = useState('');
   const [skipPassword, setSkipPassword] = useState(false);
-  const [showEmailField, setShowEmailField] = useState(false);
-  const [optionalEmail, setOptionalEmail] = useState('');
 
   // Login state
   const [loginNumber, setLoginNumber] = useState('');
@@ -160,14 +156,6 @@ export function AuthModal({
       return;
     }
 
-    const trimmedEmail = optionalEmail.trim();
-    if (showEmailField && trimmedEmail) {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-        setError('يرجى إدخال بريد إلكتروني صحيح أو ترك الخانة فارغة.');
-        return;
-      }
-    }
-
     setError('');
     setSubmitting(true);
 
@@ -175,11 +163,9 @@ export function AuthModal({
       const result = await signupWithApi({
         numioNumber: generatedNumber,
         password: skipPassword ? undefined : signupPassword,
-        email: showEmailField && trimmedEmail ? trimmedEmail : undefined,
       });
 
       setSignupPassword('');
-      setOptionalEmail('');
       onSuccess({ mode: 'signup', token: result.token, user: result.user });
     } catch (err) {
       setError(
@@ -257,19 +243,12 @@ export function AuthModal({
           description:
             'بدون رقم هاتف حقيقي وبدون محادثات افتراضية. حساب نظيف تماماً جاهز لإضافة جهات اتصالك عبر الرقم أو رمز QR.',
         }
-      : mode === 'forgot'
-        ? {
-            kicker: 'استرداد الحساب',
-            title: 'استعد وصولك خلال لحظات.',
-            description:
-              'إذا ربطت بريداً إلكترونياً برقمك، نرسل لك كود تحقق من 6 أرقام لتعيين كلمة مرور جديدة بأمان.',
-          }
-        : {
-            kicker: 'العودة إلى المساحة الخاصة',
-            title: 'محادثاتك ومكالماتك في انتظارك.',
-            description:
-              'سجّل دخولك برقم Numio وكلمة المرور للوصول الفوري إلى رسائلك وجهات اتصالك بمزامنة مباشرة.',
-          };
+      : {
+          kicker: 'العودة إلى المساحة الخاصة',
+          title: 'محادثاتك ومكالماتك في انتظارك.',
+          description:
+            'سجّل دخولك برقم Numio وكلمة المرور للوصول الفوري إلى رسائلك وجهات اتصالك بمزامنة مباشرة.',
+        };
 
   return (
     <div className="grid min-h-[100dvh] w-full grid-cols-1 bg-white text-[#080B12] lg:grid-cols-12">
@@ -360,14 +339,7 @@ export function AuthModal({
 
         <main className="flex w-full flex-1 items-center justify-center px-5 py-9 sm:px-10 lg:px-14">
           <div className="w-full max-w-[430px]">
-            {mode === 'forgot' ? (
-              <ForgotPasswordView
-                initialNumber={loginNumber}
-                onBackToLogin={(prefill) => switchMode('login', prefill)}
-                onOpenSignup={() => switchMode('signup')}
-              />
-            ) : (
-              <div>
+            <div>
                 {/* Clean Architectural Underline Mode Switch */}
                 <div
                   className="grid grid-cols-2 border-b border-[#E2E6EC]"
@@ -522,56 +494,6 @@ export function AuthModal({
                       )}
                     </div>
 
-                    {/* Optional Recovery Email */}
-                    <div>
-                      {!showEmailField ? (
-                        <button
-                          type="button"
-                          onClick={() => setShowEmailField(true)}
-                          className="inline-flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-[#CFD6E0] bg-white px-3 text-[13px] font-medium text-[#080B12] transition-colors hover:bg-[#F6F7F9]"
-                        >
-                          <Mail className="h-4 w-4 text-[#525D6A]" aria-hidden="true" />
-                          <span>ربط بريد للاسترداد (اختياري)</span>
-                        </button>
-                      ) : (
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <label
-                              htmlFor="signup-email"
-                              className="text-[13px] font-semibold text-[#080B12]"
-                            >
-                              البريد الإلكتروني (اختياري)
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShowEmailField(false);
-                                setOptionalEmail('');
-                                setError('');
-                              }}
-                              className="whitespace-nowrap text-[12px] font-medium text-[#525D6A] hover:text-[#080B12]"
-                            >
-                              إلغاء
-                            </button>
-                          </div>
-                          <input
-                            id="signup-email"
-                            type="email"
-                            dir="ltr"
-                            value={optionalEmail}
-                            onChange={(e) => setOptionalEmail(e.target.value)}
-                            placeholder="name@example.com"
-                            autoComplete="email"
-                            maxLength={120}
-                            className="h-12 w-full rounded-lg border border-[#CFD6E0] bg-white px-4 text-left text-[14px] text-[#080B12] placeholder:text-[#8E99A8] transition-colors focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                          />
-                          <p className="text-[12px] text-[#687382]">
-                            يُستخدم فقط لإرسال رمز استرداد حسابك عند نسيان كلمة المرور.
-                          </p>
-                        </div>
-                      )}
-                    </div>
-
                     {error && (
                       <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
                         {error}
@@ -720,20 +642,13 @@ export function AuthModal({
                         </div>
 
                         <div>
-                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <div className="mb-1.5">
                             <label
                               htmlFor="login-password"
                               className="text-[13px] font-semibold text-[#080B12]"
                             >
                               كلمة المرور
                             </label>
-                            <button
-                              type="button"
-                              onClick={() => switchMode('forgot')}
-                              className="whitespace-nowrap text-[12.5px] font-medium text-[#1D63ED] hover:underline"
-                            >
-                              نسيت كلمة المرور؟
-                            </button>
                           </div>
                           <div className="relative" dir="ltr">
                             <input
@@ -778,8 +693,7 @@ export function AuthModal({
                     )}
                   </form>
                 )}
-              </div>
-            )}
+            </div>
           </div>
         </main>
       </div>

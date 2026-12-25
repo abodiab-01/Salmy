@@ -105,47 +105,6 @@ export function isAdminNumber(numioNumber: string | null | undefined): boolean {
   return normalizeNumioNumber(numioNumber) === getAdminNumber();
 }
 
-export function maskEmailAddress(email: string): string {
-  const [localPart = '', domain = ''] = email.split('@');
-  if (!domain) return '***';
-  if (localPart.length <= 2) {
-    return `${localPart[0] ?? '*'}***@${domain}`;
-  }
-  return `${localPart.slice(0, 2)}***${localPart.slice(-1)}@${domain}`;
-}
-
-export async function sendResetCodeEmail(
-  toEmail: string,
-  numioNumber: string,
-  code: string
-): Promise<boolean> {
-  const apiKey = process.env.RESEND_API_KEY?.trim();
-  const from = process.env.EMAIL_FROM?.trim();
-  if (!apiKey || !from) {
-    return false;
-  }
-
-  const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from,
-      to: [toEmail],
-      subject: 'رمز استرداد حساب Numio',
-      text: `رمز التحقق لاستعادة كلمة المرور لرقم ${numioNumber} هو: ${code}\nصالح لمدة 10 دقائق.`,
-    }),
-  });
-
-  if (!response.ok) {
-    console.error('Failed to send reset email via provider:', response.status);
-    return false;
-  }
-  return true;
-}
-
 /**
  * Creates a cryptographically signed, HMAC-indexed, AES-256-GCM encrypted user session.
  * Also sets a hardened HttpOnly cookie when req & res are provided while returning the token

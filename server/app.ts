@@ -5,15 +5,11 @@ import type { CallMeta, RealtimeHub } from './realtimeTypes.ts';
 import {
   createSession,
   hashPassword,
-  hashToken,
   isAdminNumber,
-  maskEmailAddress,
   normalizeNumioNumber,
   requireAuth,
   revokeOtherUserSessions,
   revokeSessionByHash,
-  sendResetCodeEmail,
-  timingSafeHashEquals,
   verifyPassword,
 } from './auth.ts';
 import {
@@ -50,9 +46,6 @@ import {
   writeAdminAuditLog,
 } from './db.ts';
 
-
-const MAX_RESET_ATTEMPTS = 5;
-const RESET_TTL_MINUTES = 10;
 
 const MISSING_DB_MESSAGE =
   'لم يتم إعداد DATABASE_URL بعد. أضف رابط قاعدة بيانات Neon في Secrets ثم أعد المحاولة.';
@@ -99,22 +92,6 @@ const totpCodeSchema = z.object({
     .string()
     .transform((v) => v.replace(/\D/g, ''))
     .refine((v) => /^\d{6}$/.test(v), 'أدخل رمز المصادقة الثنائية المكون من 6 أرقام.'),
-});
-
-const lookupSchema = z.object({
-  numioNumber: numioNumberSchema,
-});
-
-const resetPasswordSchema = z.object({
-  numioNumber: numioNumberSchema,
-  code: z
-    .string()
-    .transform((v) => v.replace(/\D/g, ''))
-    .refine((v) => /^\d{6}$/.test(v), 'رمز التحقق يجب أن يتكون من 6 أرقام.'),
-  newPassword: z
-    .string()
-    .min(6, 'كلمة المرور الجديدة يجب أن تتكون من 6 أحرف على الأقل.')
-    .max(128),
 });
 
 const updateAccountSchema = z
@@ -751,7 +728,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
       if (!userRow.password_hash) {
         res.status(401).json({
-          error: 'لم يتم تعيين كلمة مرور لهذا الرقم. يمكنك استخدام "نسيت كلمة المرور" إذا كان مربوطاً ببريد.',
+          error: 'لم يتم تعيين كلمة مرور لهذا الرقم.',
         });
         return;
       }
@@ -798,188 +775,6 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر تسجيل الدخول حالياً.');
-    }
-  });
-
-  // Forgot Password Step 1: check if number exists and whether an email is linked
-  app.post('/api/auth/forgot/lookup', async (req: Request, res: Response) => {
-    const parsed = lookupSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'رقم غير صالح.' });
-      return;
-    }
-
-    if (!isDatabaseConfigured()) {
-      res.status(503).json({ error: MISSING_DB_MESSAGE });
-      return;
-    }
-
-    try {
-      await ensureSchema();
-      const sql = getSql();
-
-      const rows = await sql`
-        SELECT email FROM users WHERE numio_number = ${parsed.data.numioNumber} LIMIT 1
-      `;
-
-      if (rows.length === 0) {
-        res.status(404).json({
-          found: false,
-          hasEmail: false,
-          error: 'هذا الرقم غير مسجل في Numio.',
-        });
-        return;
-      }
-
-      const email = rows[0].email ? String(rows[0].email) : null;
-      if (!email) {
-        res.json({
-          found: true,
-          hasEmail: false,
-        });
-        return;
-      }
-
-      res.json({
-        found: true,
-        hasEmail: true,
-        maskedEmail: maskEmailAddress(email),
-      });
-    } catch (err) {
-      handleDbError(res, err, 'تعذر التحقق من الرقم حالياً.');
-    }
-  });
-
-  // Forgot Password Step 2: create hashed 6-digit code in DB & send via Resend if configured
-  app.post('/api/auth/forgot/send-code', async (req: Request, res: Response) => {
-    const parsed = lookupSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'رقم غير صالح.' });
-      return;
-    }
-
-    if (!isDatabaseConfigured()) {
-      res.status(503).json({ error: MISSING_DB_MESSAGE });
-      return;
-    }
-
-    try {
-      await ensureSchema();
-      const sql = getSql();
-
-      const rows = await sql`
-        SELECT id, email FROM users WHERE numio_number = ${parsed.data.numioNumber} LIMIT 1
-      `;
-
-      if (rows.length === 0 || !rows[0].email) {
-        res.status(400).json({
-          error: 'هذا الرقم غير مربوط ببريد إلكتروني ولا يمكن استرداده.',
-        });
-        return;
-      }
-
-      const userId = String(rows[0].id);
-      const email = String(rows[0].email);
-      const code = crypto.randomInt(100_000, 1_000_000).toString();
-      const codeHash = hashToken(code);
-      const expiresAt = new Date(Date.now() + RESET_TTL_MINUTES * 60 * 1000).toISOString();
-
-      await sql`
-        UPDATE password_reset_codes
-        SET used_at = NOW()
-        WHERE user_id = ${userId} AND used_at IS NULL
-      `;
-
-      await sql`
-        INSERT INTO password_reset_codes (id, user_id, code_hash, expires_at)
-        VALUES (${crypto.randomUUID()}, ${userId}, ${codeHash}, ${expiresAt})
-      `;
-
-      const delivered = await sendResetCodeEmail(email, parsed.data.numioNumber, code);
-
-      res.json({
-        ok: true,
-        maskedEmail: maskEmailAddress(email),
-        expiresInMinutes: RESET_TTL_MINUTES,
-        deliveryConfigured: delivered,
-      });
-    } catch (err) {
-      handleDbError(res, err, 'تعذر إنشاء كود التحقق حالياً.');
-    }
-  });
-
-  // Forgot Password Step 3: verify code & set new password
-  app.post('/api/auth/forgot/reset', async (req: Request, res: Response) => {
-    const parsed = resetPasswordSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'بيانات غير صالحة.' });
-      return;
-    }
-
-    if (!isDatabaseConfigured()) {
-      res.status(503).json({ error: MISSING_DB_MESSAGE });
-      return;
-    }
-
-    const { numioNumber, code, newPassword } = parsed.data;
-
-    try {
-      await ensureSchema();
-      const sql = getSql();
-
-      const users = await sql`
-        SELECT id FROM users WHERE numio_number = ${numioNumber} LIMIT 1
-      `;
-      if (users.length === 0) {
-        res.status(400).json({ error: 'بيانات التحقق غير صحيحة.' });
-        return;
-      }
-
-      const userId = String(users[0].id);
-      const codes = await sql`
-        SELECT id, code_hash, attempts
-        FROM password_reset_codes
-        WHERE user_id = ${userId}
-          AND used_at IS NULL
-          AND expires_at > NOW()
-        ORDER BY created_at DESC
-        LIMIT 1
-      `;
-
-      if (codes.length === 0) {
-        res.status(400).json({ error: 'انتهت صلاحية كود التحقق، اطلب كوداً جديداً.' });
-        return;
-      }
-
-      const codeRow = codes[0];
-      const attempts = Number(codeRow.attempts ?? 0);
-      if (attempts >= MAX_RESET_ATTEMPTS) {
-        await sql`
-          UPDATE password_reset_codes SET used_at = NOW() WHERE id = ${String(codeRow.id)}
-        `;
-        res.status(429).json({ error: 'تجاوزت عدد المحاولات المسموح بها، اطلب كوداً جديداً.' });
-        return;
-      }
-
-      const providedHash = hashToken(code);
-      if (!timingSafeHashEquals(providedHash, String(codeRow.code_hash))) {
-        await sql`
-          UPDATE password_reset_codes
-          SET attempts = attempts + 1
-          WHERE id = ${String(codeRow.id)}
-        `;
-        res.status(400).json({ error: 'كود التحقق غير صحيح.' });
-        return;
-      }
-
-      const newHash = await hashPassword(newPassword);
-      await sql`UPDATE users SET password_hash = ${newHash} WHERE id = ${userId}`;
-      await sql`UPDATE password_reset_codes SET used_at = NOW() WHERE id = ${String(codeRow.id)}`;
-      await sql`DELETE FROM sessions WHERE user_id = ${userId}`;
-
-      res.json({ ok: true });
-    } catch (err) {
-      handleDbError(res, err, 'تعذر تحديث كلمة المرور حالياً.');
     }
   });
 

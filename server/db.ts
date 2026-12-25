@@ -308,7 +308,7 @@ export async function generateUniqueNumioNumber(): Promise<{
   throw new DatabaseQueryError('Unable to allocate unique Numio number');
 }
 
-const EXPECTED_SCHEMA_TABLES = 13;
+const EXPECTED_SCHEMA_TABLES = 12;
 const EXPECTED_MIGRATED_COLUMNS = 27;
 
 export async function ensureSchema(): Promise<void> {
@@ -326,7 +326,7 @@ export async function ensureSchema(): Promise<void> {
         (SELECT COUNT(*)::int FROM information_schema.tables
          WHERE table_schema = 'public'
            AND table_name IN (
-             'users','sessions','password_reset_codes','app_settings',
+             'users','sessions','app_settings',
              'admin_credentials','admin_sessions','threads','contacts',
              'message_attachments','messages','blocked_users','call_logs','admin_audit_logs'
            )) AS table_count,
@@ -421,21 +421,6 @@ export async function ensureSchema(): Promise<void> {
       sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ`,
       sql`CREATE INDEX IF NOT EXISTS sessions_user_id_idx ON sessions(user_id)`,
       sql`CREATE INDEX IF NOT EXISTS sessions_expires_at_idx ON sessions(expires_at)`,
-      sql`
-        CREATE TABLE IF NOT EXISTS password_reset_codes (
-          id UUID PRIMARY KEY,
-          user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          code_hash TEXT NOT NULL,
-          expires_at TIMESTAMPTZ NOT NULL,
-          attempts INT NOT NULL DEFAULT 0,
-          used_at TIMESTAMPTZ,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `,
-      sql`
-        CREATE INDEX IF NOT EXISTS password_reset_codes_user_idx
-        ON password_reset_codes(user_id, created_at DESC)
-      `,
       sql`
         CREATE TABLE IF NOT EXISTS app_settings (
           key TEXT PRIMARY KEY,

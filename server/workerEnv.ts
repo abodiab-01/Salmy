@@ -7,8 +7,6 @@ export interface WorkerEnv {
   ADMIN_NUMBER?: string;
   ADMIN_ACCOUNT_PASSWORD?: string;
   ADMIN_PASSCODE?: string;
-  EMAIL_FROM?: string;
-  RESEND_API_KEY?: string;
   TURN_URL?: string;
   TURN_USERNAME?: string;
   TURN_CREDENTIAL?: string;
@@ -21,8 +19,6 @@ const SYNCED_ENV_KEYS: ReadonlyArray<keyof WorkerEnv> = [
   'ADMIN_NUMBER',
   'ADMIN_ACCOUNT_PASSWORD',
   'ADMIN_PASSCODE',
-  'EMAIL_FROM',
-  'RESEND_API_KEY',
   'TURN_URL',
   'TURN_USERNAME',
   'TURN_CREDENTIAL',
