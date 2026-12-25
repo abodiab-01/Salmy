@@ -231,7 +231,7 @@ export function CallsView({
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="ابحث بالاسم أو رقم Numio..."
+                placeholder="ابحث بالاسم أو رقم Salmy..."
                 className="h-10 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pl-9 pr-10 text-[13.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
               />
               {search && (

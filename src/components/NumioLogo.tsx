@@ -45,22 +45,16 @@ export function NumioLogo({ size = 'md', variant = 'dark' }: NumioLogoProps) {
           fillOpacity="0.16"
         />
         <path
-          d="M14.5 24.2V13.8C14.5 12.97 15.46 12.51 16.1 13.04L23.9 19.56V13.8"
+          d="M23.5 14.3C22.4 13.1 20.6 12.6 18.8 13C16.9 13.4 15.8 14.6 16 16.1C16.2 17.5 17.6 18.1 19.9 18.5C22.3 18.9 24.1 19.7 24.3 21.5C24.5 23.2 22.9 24.6 20.4 24.8C18.2 25 16.2 24.3 15 23"
           stroke="white"
           strokeWidth="2.8"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        <path
-          d="M23.9 19.56V23.2"
-          stroke="white"
-          strokeWidth="2.8"
-          strokeLinecap="round"
-        />
         <circle cx="26.5" cy="12.5" r="2.1" fill="#A8CCFF" />
       </svg>
       <span className={`font-brand font-bold tracking-[-0.03em] ${wordmarkColor} ${textSize}`}>
-        Numio
+        Salmy
       </span>
     </span>
   );

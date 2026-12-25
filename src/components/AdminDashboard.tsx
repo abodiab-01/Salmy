@@ -644,7 +644,7 @@ export function AdminDashboard({
 
       if (wantsNumberChange) {
         if (!/^\d{1,20}$/.test(cleanNewNumber)) {
-          showToast('رقم Numio الجديد يجب أن يحتوي على أرقام (0-9) فقط (خانة واحدة على الأقل).', 'err');
+          showToast('رقم Salmy الجديد يجب أن يحتوي على أرقام (0-9) فقط (خانة واحدة على الأقل).', 'err');
           setUserActionBusy(false);
           return;
         }
@@ -847,7 +847,7 @@ export function AdminDashboard({
             <Shield className="h-4 w-4" aria-hidden="true" />
           </span>
           <div className="leading-tight">
-            <p className="text-[13.5px] font-bold text-white">إدارة Numio</p>
+            <p className="text-[13.5px] font-bold text-white">إدارة Salmy</p>
             <p className="text-[10.5px] text-[#94A3B8]">لوحة التحكم التنفيذية</p>
           </div>
         </div>
@@ -2183,7 +2183,7 @@ export function AdminDashboard({
                     {
                       key: 'registrationOpen' as const,
                       title: 'فتح التسجيل الجديد',
-                      desc: 'السماح للمستخدمين الجدد بإنشاء أرقام Numio.',
+                      desc: 'السماح للمستخدمين الجدد بإنشاء أرقام Salmy.',
                     },
                     {
                       key: 'requirePasswordOnSignup' as const,
@@ -2384,7 +2384,7 @@ export function AdminDashboard({
                 {!selectedUser.isAdmin && (
                   <div>
                     <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
-                      رقم Numio (أرقام 0-9)
+                      رقم Salmy (أرقام 0-9)
                     </label>
                     <div className="flex items-center gap-2">
                       <input
@@ -2673,7 +2673,7 @@ export function AdminDashboard({
                     required
                     value={createDisplayName}
                     onChange={(e) => setCreateDisplayName(e.target.value)}
-                    placeholder="مثال: الدعم الفني أو Numio Official"
+                    placeholder="مثال: الدعم الفني أو Salmy Official"
                     maxLength={50}
                     className="h-10 w-full rounded-lg border border-[#DCE2EA] px-3 text-[13.5px] font-medium focus:border-[#1D63ED] focus:outline-none"
                   />

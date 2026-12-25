@@ -268,7 +268,7 @@ export function ContactsView({
     if (blockingManual) return;
     const clean = toEnglishDigits(blockNumberInput).replace(/\D/g, '');
     if (!/^\d{1,20}$/.test(clean)) {
-      setBlockError('أدخل رقم Numio صحيحاً (أرقام 0-9).');
+      setBlockError('أدخل رقم Salmy صحيحاً (أرقام 0-9).');
       return;
     }
     setBlockError('');
@@ -563,7 +563,7 @@ export function ContactsView({
               placeholder={
                 filter === 'blocked'
                   ? 'ابحث في المحظورين...'
-                  : 'ابحث بالاسم أو رقم Numio...'
+                  : 'ابحث بالاسم أو رقم Salmy...'
               }
               aria-label="ابحث في جهات إتصالك"
               className="h-10 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pl-9 pr-10 text-[13.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
@@ -692,7 +692,7 @@ export function ContactsView({
                     setBlockError('');
                   }}
                   placeholder="01188265411"
-                  aria-label="رقم Numio المراد حظره"
+                  aria-label="رقم Salmy المراد حظره"
                   className="h-10 flex-1 rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[13.5px] font-medium tracking-[0.04em] text-[#0D1117] tabular-nums focus:border-[#DC2626] focus:outline-none focus:ring-2 focus:ring-[#DC2626]/20"
                 />
                 <button
@@ -857,9 +857,9 @@ export function ContactsView({
                 </p>
                 <p className="mx-auto mt-1 max-w-[38ch] text-[13px] text-[#64748B]">
                   {contacts.length === 0
-                    ? 'اضغط زر + بالأسفل لإدخال رقم Numio أو مسح رمز QR للتواصل السريع والمكالمات.'
+                    ? 'اضغط زر + بالأسفل لإدخال رقم Salmy أو مسح رمز QR للتواصل السريع والمكالمات.'
                     : filter === 'online' && !normalizedQuery
-                      ? 'ستظهر هنا الجهات المتصلة فور دخولها إلى Numio.'
+                      ? 'ستظهر هنا الجهات المتصلة فور دخولها إلى Salmy.'
                       : 'جرّب البحث باسم أو رقم آخر.'}
                 </p>
               </div>

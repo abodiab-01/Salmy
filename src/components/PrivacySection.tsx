@@ -42,7 +42,7 @@ const CALL_PRIVACY_OPTIONS: ReadonlyArray<{
   {
     value: 'everyone',
     label: 'الجميع',
-    description: 'السماح لأي مستخدم في Numio بالاتصال بك.',
+    description: 'السماح لأي مستخدم في Salmy بالاتصال بك.',
     icon: Globe,
   },
 ];

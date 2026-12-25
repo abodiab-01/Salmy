@@ -72,7 +72,7 @@ export function CreateGroupModal({
   useEffect(() => {
     if (!createdGroup?.inviteCode) return;
     let active = true;
-    QRCode.toDataURL(`numio://group/${createdGroup.inviteCode}`, {
+    QRCode.toDataURL(`salmy://group/${createdGroup.inviteCode}`, {
       width: 480,
       margin: 2,
       errorCorrectionLevel: 'M',
@@ -120,7 +120,7 @@ export function CreateGroupModal({
     setError('');
     const digits = toEnglishDigits(manualNumber).replace(/\D/g, '');
     if (!digits) {
-      setError('أدخل رقم Numio صحيحاً.');
+      setError('أدخل رقم Salmy صحيحاً.');
       return;
     }
     if (digits === ownNumioNumber) {
@@ -169,7 +169,7 @@ export function CreateGroupModal({
   const handleCopyInvite = async () => {
     if (!createdGroup?.inviteCode) return;
     try {
-      await navigator.clipboard.writeText(`numio://group/${createdGroup.inviteCode}`);
+      await navigator.clipboard.writeText(`salmy://group/${createdGroup.inviteCode}`);
       setCopiedCode(true);
       window.setTimeout(() => setCopiedCode(false), 1800);
     } catch {
@@ -181,7 +181,7 @@ export function CreateGroupModal({
     if (!qrDataUrl || !createdGroup) return;
     const link = document.createElement('a');
     link.href = qrDataUrl;
-    link.download = `numio-group-${createdGroup.id.slice(0, 12)}.png`;
+    link.download = `salmy-group-${createdGroup.id.slice(0, 12)}.png`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -210,7 +210,7 @@ export function CreateGroupModal({
               <p className="text-[11.5px] text-[#64748B]">
                 {createdGroup
                   ? 'تم إنشاء رمز QR فريد لدعوة الأعضاء إلى المجموعة'
-                  : 'اختر اسماً وأضف الأعضاء من جهات الاتصال أو عبر رقم Numio'}
+                  : 'اختر اسماً وأضف الأعضاء من جهات الاتصال أو عبر رقم Salmy'}
               </p>
             </div>
           </div>
@@ -247,7 +247,7 @@ export function CreateGroupModal({
                 dir="ltr"
                 className="font-id mt-3 truncate rounded-lg bg-white/[0.08] px-3 py-1.5 text-[11px] text-[#93C5FD]"
               >
-                numio://group/{createdGroup.inviteCode}
+                salmy://group/{createdGroup.inviteCode}
               </p>
             </div>
 

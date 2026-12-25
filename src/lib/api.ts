@@ -408,7 +408,7 @@ async function requestJson<T>(url: string, options: RequestInit = {}): Promise<T
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      'X-Requested-With': 'Numio',
+      'X-Requested-With': 'Salmy',
       ...(options.headers ?? {}),
     },
   });
@@ -592,7 +592,7 @@ export async function fetchAttachmentBlob(token: string, url: string): Promise<B
   const response = await fetch(url, {
     credentials: 'include',
     headers: {
-      'X-Requested-With': 'Numio',
+      'X-Requested-With': 'Salmy',
       ...buildAuthHeaders(token),
     },
   });

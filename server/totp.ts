@@ -68,7 +68,7 @@ export function generateTotpSecret(): string {
 }
 
 export function buildOtpAuthUri(numioNumber: string, secret: string): string {
-  const issuer = 'Numio';
+  const issuer = 'Salmy';
   const label = encodeURIComponent(`${issuer}:${numioNumber}`);
   const params = new URLSearchParams({
     secret,

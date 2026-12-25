@@ -63,7 +63,7 @@ const MISSING_DB_MESSAGE =
 const numioNumberSchema = z
   .string()
   .transform(normalizeNumioNumber)
-  .refine((val) => /^\d{11}$/.test(val), 'رقم Numio يجب أن يتكون من 11 رقماً.');
+  .refine((val) => /^\d{11}$/.test(val), 'رقم Salmy يجب أن يتكون من 11 رقماً.');
 
 const accountNumberSchema = z
   .string()
@@ -154,7 +154,7 @@ const createContactSchema = z
   })
   .refine(
     (data) => Boolean((data.numioNumber && data.numioNumber.trim()) || (data.identifier && data.identifier.trim())),
-    'أدخل رقم Numio أو اسم الحساب.'
+    'أدخل رقم Salmy أو اسم الحساب.'
   );
 
 const directThreadSchema = z.object({
@@ -807,8 +807,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         const peerDisplayName = row.peer_display_name ? String(row.peer_display_name).trim() : '';
         const nickname = row.peer_nickname ? String(row.peer_nickname).trim() : '';
         const peerName = peerIsNamed
-          ? peerDisplayName || peerNumioNumber || 'حساب Numio'
-          : nickname || peerNumioNumber || 'مستخدم Numio';
+          ? peerDisplayName || peerNumioNumber || 'حساب Salmy'
+          : nickname || peerNumioNumber || 'مستخدم Salmy';
         const rawStatus = String(row.status ?? 'missed');
         const status =
           rawStatus === 'completed' ||
@@ -892,7 +892,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         const peerNumioNumber = row.peer_numio_number ? String(row.peer_numio_number) : null;
         const peerNickname = row.peer_nickname ? String(row.peer_nickname).trim() : '';
         const peerDisplay = row.peer_display_name ? String(row.peer_display_name).trim() : '';
-        const peerName = peerNickname || peerDisplay || peerNumioNumber || 'مستخدم Numio';
+        const peerName = peerNickname || peerDisplay || peerNumioNumber || 'مستخدم Salmy';
         const payload = {
           callId: String(row.id),
           callType,
@@ -1480,7 +1480,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         `;
         if (peerRows.length === 0) {
           res.status(400).json({
-            error: 'أدخل رقم Numio صحيحاً (أرقام 0-9) أو اسماً رسمياً مطابقاً لحساب معتمد.',
+            error: 'أدخل رقم Salmy صحيحاً (أرقام 0-9) أو اسماً رسمياً مطابقاً لحساب معتمد.',
           });
           return;
         }
@@ -3564,7 +3564,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         SELECT 1 FROM users WHERE numio_number = ${finalNumber} LIMIT 1
       `;
       if (existing.length > 0) {
-        res.status(409).json({ error: 'رقم Numio هذا مستخدم بالفعل لحساب آخر.' });
+        res.status(409).json({ error: 'رقم Salmy هذا مستخدم بالفعل لحساب آخر.' });
         return;
       }
 
@@ -3643,7 +3643,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           ? String((err as { code?: unknown }).code)
           : '';
       if (pgCode === '23505') {
-        res.status(409).json({ error: 'رقم Numio أو البريد الإلكتروني مستخدم بالفعل.' });
+        res.status(409).json({ error: 'رقم Salmy أو البريد الإلكتروني مستخدم بالفعل.' });
         return;
       }
       handleDbError(res, err, 'تعذر إنشاء الحساب الجديد.');

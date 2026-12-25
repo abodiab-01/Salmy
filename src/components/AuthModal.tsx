@@ -149,7 +149,7 @@ export function AuthModal({
     if (submitting || loadingNumber) return;
 
     if (!/^\d{11}$/.test(generatedNumber)) {
-      setError('انتظر توليد رقم Numio أو اضغط تغيير الرقم.');
+      setError('انتظر توليد رقم Salmy أو اضغط تغيير الرقم.');
       return;
     }
 
@@ -184,7 +184,7 @@ export function AuthModal({
 
     const cleanNum = toEnglishDigits(loginNumber).replace(/\D/g, '');
     if (!/^\d{1,20}$/.test(cleanNum)) {
-      setError('يرجى إدخال رقم Numio صحيح (أرقام 0-9).');
+      setError('يرجى إدخال رقم Salmy صحيح (أرقام 0-9).');
       return;
     }
 
@@ -249,7 +249,7 @@ export function AuthModal({
           kicker: 'العودة إلى المساحة الخاصة',
           title: 'محادثاتك ومكالماتك في انتظارك.',
           description:
-            'سجّل دخولك برقم Numio وكلمة المرور للوصول الفوري إلى رسائلك وجهات اتصالك بمزامنة مباشرة.',
+            'سجّل دخولك برقم Salmy وكلمة المرور للوصول الفوري إلى رسائلك وجهات اتصالك بمزامنة مباشرة.',
         };
 
   return (
@@ -386,7 +386,7 @@ export function AuthModal({
                         احجز رقمك الشخصي
                       </h1>
                       <p className="mt-1.5 text-[14px] text-[#525D6A]">
-                        تم تخصيص رقم Numio فريد لك، ويمكنك تغييره قبل إنشاء الحساب.
+                        تم تخصيص رقم Salmy فريد لك، ويمكنك تغييره قبل إنشاء الحساب.
                       </p>
                     </div>
 
@@ -394,7 +394,7 @@ export function AuthModal({
                     <div className="numio-ticket-surface overflow-hidden rounded-xl border border-[#1E2738] p-5 text-white">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[12px] font-medium text-white/60">
-                          رقم Numio المخصص لك
+                          رقم Salmy المخصص لك
                         </span>
                         <button
                           type="button"
@@ -594,7 +594,7 @@ export function AuthModal({
                             مرحباً بعودتك
                           </h1>
                           <p className="mt-1.5 text-[14px] text-[#525D6A]">
-                            أدخل رقم Numio وكلمة المرور للوصول إلى حسابك.
+                            أدخل رقم Salmy وكلمة المرور للوصول إلى حسابك.
                           </p>
                         </div>
 
@@ -604,7 +604,7 @@ export function AuthModal({
                               htmlFor="login-numio-number"
                               className="text-[13px] font-semibold text-[#080B12]"
                             >
-                              رقم Numio
+                              رقم Salmy
                             </label>
                             <span
                               dir="ltr"

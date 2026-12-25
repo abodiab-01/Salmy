@@ -1,4 +1,4 @@
-// Pure Web Audio API sound engine for Numio notifications and call ringtones.
+// Pure Web Audio API sound engine for Salmy notifications and call ringtones.
 // Zero external MP3 dependencies — warm, clean, modern acoustic chimes.
 
 export type NotificationToneId =

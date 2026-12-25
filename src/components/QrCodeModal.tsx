@@ -26,7 +26,7 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
     let active = true;
     setError('');
 
-    const payload = `numio:${numioNumber}`;
+    const payload = `salmy:${numioNumber}`;
     QRCode.toDataURL(payload, {
       width: 560,
       margin: 2,
@@ -75,7 +75,7 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
     if (!dataUrl) return;
     const link = document.createElement('a');
     link.href = dataUrl;
-    link.download = `numio-${numioNumber}.png`;
+    link.download = `salmy-${numioNumber}.png`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

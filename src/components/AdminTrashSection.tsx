@@ -703,7 +703,7 @@ function buildTrashTextReport(groups: UserTrashGroup[], scopeLabel: string): str
   const totalCalls = groups.reduce((acc, g) => acc + g.calls.length, 0);
 
   lines.push(divider);
-  lines.push('تقرير أرشيف المهملات — Numio');
+  lines.push('تقرير أرشيف المهملات — Salmy');
   lines.push(`النطاق: ${scopeLabel}`);
   lines.push(`تاريخ التصدير: ${formatDateTime(new Date().toISOString())}`);
   lines.push(
@@ -895,21 +895,21 @@ export function AdminTrashSection({
     if (format === 'json') {
       triggerDownload(
         buildTrashJson(targetGroups, scopeLabel),
-        `numio-trash-${safeSlug}-${dateStamp}.json`,
+        `salmy-trash-${safeSlug}-${dateStamp}.json`,
         'application/json;charset=utf-8'
       );
       onToast('تم تحميل ملف JSON بنجاح.');
     } else if (format === 'csv') {
       triggerDownload(
         buildTrashCsv(targetGroups),
-        `numio-trash-${safeSlug}-${dateStamp}.csv`,
+        `salmy-trash-${safeSlug}-${dateStamp}.csv`,
         'text/csv;charset=utf-8'
       );
       onToast('تم تحميل جدول CSV بنجاح.');
     } else {
       triggerDownload(
         buildTrashTextReport(targetGroups, scopeLabel),
-        `numio-trash-${safeSlug}-${dateStamp}.txt`,
+        `salmy-trash-${safeSlug}-${dateStamp}.txt`,
         'text/plain;charset=utf-8'
       );
       onToast('تم تحميل التقرير النصي بنجاح.');
@@ -1143,7 +1143,7 @@ export function AdminTrashSection({
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
-            placeholder="ابحث بالاسم أو رقم Numio أو نص الرسالة أو اسم الملف..."
+            placeholder="ابحث بالاسم أو رقم Salmy أو نص الرسالة أو اسم الملف..."
             className="h-9.5 w-full rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pl-8 pr-9 text-[12.5px] text-[#0D1117] placeholder:text-[#94A3B8] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
           />
           {searchQuery && (
@@ -1620,7 +1620,7 @@ export function AdminTrashSection({
                                 </span>
                                 <span className="text-[13px] font-semibold text-[#0D1117]">
                                   {isIncoming ? 'واردة من' : 'صادرة إلى'}{' '}
-                                  {item.peerName || item.peerNumioNumber || 'مستخدم Numio'}
+                                  {item.peerName || item.peerNumioNumber || 'مستخدم Salmy'}
                                 </span>
                                 {item.peerNumioNumber && item.peerName !== item.peerNumioNumber && (
                                   <span dir="ltr" className="text-[11px] text-[#687382] tabular-nums">

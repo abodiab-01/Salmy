@@ -50,7 +50,7 @@ export function ChatPreview({ onReserveNumber, onStartLogin }: ChatPreviewProps)
   return (
     <div
       className="numio-ticket-surface relative w-full overflow-hidden rounded-2xl border border-white/14 p-6 text-white shadow-[0_32px_80px_-28px_rgba(0,0,0,0.8)] backdrop-blur-md sm:p-7"
-      aria-label="حجز رقم Numio فريد"
+      aria-label="حجز رقم Salmy فريد"
     >
       {/* Subtle architectural corner hairlines */}
       <div
@@ -61,7 +61,7 @@ export function ChatPreview({ onReserveNumber, onStartLogin }: ChatPreviewProps)
       <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-4">
         <div className="min-w-0">
           <p className="text-[12px] font-medium text-white/60">هوية رقمية متاحة الآن</p>
-          <p className="mt-0.5 text-[14px] font-semibold text-white">بطاقة رقم Numio</p>
+          <p className="mt-0.5 text-[14px] font-semibold text-white">بطاقة رقم Salmy</p>
         </div>
 
         <button

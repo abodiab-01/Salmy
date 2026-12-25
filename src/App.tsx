@@ -18,7 +18,7 @@ const NUMBER_SEGMENTS = [
     id: 'prefix',
     digits: '011',
     label: 'البادئة الرقمية',
-    detail: 'تميّز شبكة Numio وتمنحك هوية منظّمة بدلاً من كشف رقم هاتفك الشخصي.',
+    detail: 'تميّز شبكة Salmy وتمنحك هوية منظّمة بدلاً من كشف رقم هاتفك الشخصي.',
   },
   {
     id: 'routing',
@@ -41,7 +41,7 @@ const SECURITY_LINES = [
 ];
 
 const COMPARISON_ROWS = [
-  { label: 'الهوية', value: 'رقم Numio من 11 رقماً بدون شريحة SIM' },
+  { label: 'الهوية', value: 'رقم Salmy من 11 رقماً بدون شريحة SIM' },
   { label: 'البداية', value: 'حساب فارغ تماماً بلا محادثات تجريبية أو إعلانات' },
   { label: 'الوصول', value: 'الويب · الهاتف · سطح المكتب بمزامنة مباشرة' },
 ];
@@ -254,7 +254,7 @@ export default function App() {
           <a
             href="#top"
             className="shrink-0 whitespace-nowrap focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4"
-            aria-label="Numio الرئيسية"
+            aria-label="Salmy الرئيسية"
           >
             <NumioLogo size="sm" variant="light" />
           </a>
@@ -317,7 +317,7 @@ export default function App() {
           {!heroImgFailed && (
             <img
               src={HERO_MONOLITH_IMAGE}
-              alt="هاتف Numio على حجر بازلتي داكن بإضاءة زرقاء هادئة"
+              alt="هاتف Salmy على حجر بازلتي داكن بإضاءة زرقاء هادئة"
               referrerPolicy="no-referrer"
               onError={() => setHeroImgFailed(true)}
               className="absolute inset-0 h-full w-full object-cover object-left opacity-80 sm:opacity-90"
@@ -388,7 +388,7 @@ export default function App() {
                   هوية رقمية صُممت لتحل مكان شريحة الهاتف.
                 </h2>
                 <p className="mt-3 max-w-[50ch] text-[14.5px] leading-[1.8] text-[#525D6A]">
-                  كل رقم Numio يتكون من ثلاثة مقاطع واضحة يسهل قراءتها ومشاركتها. اضغط على أي
+                  كل رقم Salmy يتكون من ثلاثة مقاطع واضحة يسهل قراءتها ومشاركتها. اضغط على أي
                   مقطع لاستكشاف دوره.
                 </p>
               </div>
@@ -399,7 +399,7 @@ export default function App() {
                   dir="ltr"
                   className="grid grid-cols-3 gap-2 sm:gap-3"
                   role="tablist"
-                  aria-label="أقسام رقم Numio"
+                  aria-label="أقسام رقم Salmy"
                 >
                   {NUMBER_SEGMENTS.map((seg) => {
                     const active = seg.id === activeSegment;
@@ -538,12 +538,12 @@ export default function App() {
             {lifestyleFailed ? (
               <div className="flex aspect-[4/3] h-full w-full flex-col items-center justify-center gap-3 bg-[#EDEFF3] p-8 text-center lg:aspect-auto">
                 <Smartphone className="h-7 w-7 text-[#1D63ED]" aria-hidden="true" />
-                <p className="text-[14px] font-medium text-[#080B12]">Numio على جميع أجهزتك</p>
+                <p className="text-[14px] font-medium text-[#080B12]">Salmy على جميع أجهزتك</p>
               </div>
             ) : (
               <img
                 src={LIFESTYLE_IMAGE}
-                alt="استخدام هادئ لتطبيق Numio في مساحة معمارية مضاءة بنور النهار"
+                alt="استخدام هادئ لتطبيق Salmy في مساحة معمارية مضاءة بنور النهار"
                 referrerPolicy="no-referrer"
                 onError={() => setLifestyleFailed(true)}
                 className="aspect-[4/3] h-full w-full object-cover lg:aspect-auto"
@@ -619,7 +619,7 @@ export default function App() {
         <div className="flex w-full flex-col items-start justify-between gap-4 px-5 py-6 sm:flex-row sm:items-center sm:px-8 lg:px-12 xl:px-16">
           <div className="flex items-center gap-4">
             <NumioLogo size="sm" variant="light" />
-            <span className="font-id text-[12px] text-white/50">© 2026 Numio</span>
+            <span className="font-id text-[12px] text-white/50">© 2026 Salmy</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-6 text-[13px] font-medium text-white/65">

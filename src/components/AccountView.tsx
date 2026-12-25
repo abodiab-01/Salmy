@@ -50,7 +50,7 @@ export function AccountView({
     try {
       await navigator.clipboard.writeText(user.numioNumber);
       setCopiedNum(true);
-      onNotify('تم نسخ رقم Numio');
+      onNotify('تم نسخ رقم Salmy');
       window.setTimeout(() => setCopiedNum(false), 1600);
     } catch {
       onNotify('تعذر نسخ الرقم');
@@ -58,11 +58,11 @@ export function AccountView({
   };
 
   const handleShareNumber = async () => {
-    const shareText = `تواصل معي على Numio عبر رقمي: ${user.numioNumber}`;
+    const shareText = `تواصل معي على Salmy عبر رقمي: ${user.numioNumber}`;
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: 'رقمي على Numio',
+          title: 'رقمي على Salmy',
           text: shareText,
         });
         return;
@@ -93,7 +93,7 @@ export function AccountView({
           {/* Monogram, Fixed Laser-Etched Numio Number & Live Connection */}
           <div className="flex min-w-0 items-center gap-4">
             <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[#1D63ED] text-[22px] font-bold text-white shadow-[0_8px_22px_-8px_rgba(29,99,237,0.55)] sm:h-16 sm:w-16 sm:text-[24px]">
-              N
+              S
               <span
                 className={`absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-white dark:border-[#0F141F] ${
                   connected ? 'bg-[#10B981]' : 'bg-[#64748B]'
@@ -104,7 +104,7 @@ export function AccountView({
 
             <div className="min-w-0 flex-1">
               <p className="text-[11.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                رقم هويتك في Numio
+                رقم هويتك في Salmy
               </p>
               <div className="mt-1 flex flex-wrap items-center gap-2">
                 <h2

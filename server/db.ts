@@ -316,7 +316,7 @@ export async function generateUniqueNumioNumber(): Promise<{
       return { numioNumber: candidate, allowedPrefixes, verifiedUnique: true };
     }
   }
-  throw new DatabaseQueryError('Unable to allocate unique Numio number');
+  throw new DatabaseQueryError('Unable to allocate unique Salmy number');
 }
 
 const EXPECTED_SCHEMA_TABLES = 15;
@@ -381,7 +381,7 @@ export async function ensureSchema(): Promise<void> {
         CREATE TABLE IF NOT EXISTS users (
           id UUID PRIMARY KEY,
           numio_number TEXT UNIQUE,
-          display_name TEXT NOT NULL DEFAULT 'عضو Numio',
+          display_name TEXT NOT NULL DEFAULT 'عضو Salmy',
           email TEXT UNIQUE,
           password_hash TEXT,
           contact_method TEXT,
@@ -689,7 +689,7 @@ export async function ensureSchema(): Promise<void> {
           const passwordHash = buildInitialAdminHash();
           await sql`
             INSERT INTO users (id, numio_number, display_name, email, password_hash)
-            VALUES (${adminUserId}, ${rawAdminNumber}, 'إدارة Numio', NULL, ${passwordHash})
+            VALUES (${adminUserId}, ${rawAdminNumber}, 'إدارة Salmy', NULL, ${passwordHash})
           `;
         } else {
           const adminRow = existingAdmin[0];

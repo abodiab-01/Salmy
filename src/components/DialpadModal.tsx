@@ -392,10 +392,10 @@ export function DialpadModal({
                       : 'font-id text-[28px] font-medium text-white sm:text-[30px]'
                 }`}
                 aria-live="polite"
-                aria-label="رقم Numio المدخل"
+                aria-label="رقم Salmy المدخل"
               >
                 {digits.length === 0 ? (
-                  'أدخل رقم Numio (0-9)'
+                  'أدخل رقم Salmy (0-9)'
                 ) : digits.length === 11 ? (
                   <span>
                     <span className="text-[#60A5FA]">{formatDialDisplay(digits).slice(0, 3)}</span>
@@ -449,7 +449,7 @@ export function DialpadModal({
                 </p>
               ) : isOwnNumber ? (
                 <p className="text-[12px] font-medium text-[#FCA5A5]">
-                  هذا رقمك الشخصي في Numio
+                  هذا رقمك الشخصي في Salmy
                 </p>
               ) : matchedContact ? (
                 <p className="flex items-center gap-1.5 text-[12px] font-medium text-[#6EE7B7]">

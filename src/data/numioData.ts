@@ -6,7 +6,7 @@ export const CORE_FEATURES = [
   {
     index: '01.',
     title: 'هوية رقمية مستقلة',
-    description: 'رقم Numio من 11 رقماً يغنيك عن مشاركة شريحة هاتفك أو بريدك مع الغرباء.',
+    description: 'رقم Salmy من 11 رقماً يغنيك عن مشاركة شريحة هاتفك أو بريدك مع الغرباء.',
   },
   {
     index: '02.',
@@ -42,8 +42,8 @@ export interface InfoModalContent {
 
 export const INFO_MODAL_CONTENT: Record<InfoModalType, InfoModalContent> = {
   privacy: {
-    title: 'الخصوصية في Numio',
-    lead: 'صُمم Numio ليكون مساحة تواصل خاصة لا تعتمد على بيع بياناتك أو تتبع نشاطك.',
+    title: 'الخصوصية في Salmy',
+    lead: 'صُمم Salmy ليكون مساحة تواصل خاصة لا تعتمد على بيع بياناتك أو تتبع نشاطك.',
     items: [
       {
         heading: 'تشفير من طرف إلى طرف',
@@ -65,7 +65,7 @@ export const INFO_MODAL_CONTENT: Record<InfoModalType, InfoModalContent> = {
     items: [
       {
         heading: 'الاستخدام المسؤول',
-        body: 'يُستخدم Numio للتواصل الشخصي والمهني المشروع مع احترام خصوصية الآخرين.',
+        body: 'يُستخدم Salmy للتواصل الشخصي والمهني المشروع مع احترام خصوصية الآخرين.',
       },
       {
         heading: 'ملكية المحتوى',
@@ -79,7 +79,7 @@ export const INFO_MODAL_CONTENT: Record<InfoModalType, InfoModalContent> = {
   },
   help: {
     title: 'مركز المساعدة',
-    lead: 'إجابات سريعة على أكثر الأسئلة شيوعاً حول استخدام Numio.',
+    lead: 'إجابات سريعة على أكثر الأسئلة شيوعاً حول استخدام Salmy.',
     items: [
       {
         heading: 'كيف أربط جهازاً جديداً؟',
@@ -91,13 +91,13 @@ export const INFO_MODAL_CONTENT: Record<InfoModalType, InfoModalContent> = {
       },
       {
         heading: 'التواصل مع الدعم',
-        body: 'يمكنك مراسلة فريق الدعم عبر البريد support@numio.app على مدار أيام الأسبوع.',
+        body: 'يمكنك مراسلة فريق الدعم عبر البريد support@salmy.app على مدار أيام الأسبوع.',
       },
     ],
   },
   download: {
-    title: 'تحميل Numio',
-    lead: 'استخدم Numio على جميع أجهزتك بمزامنة فورية وواجهة واحدة متناسقة.',
+    title: 'تحميل Salmy',
+    lead: 'استخدم Salmy على جميع أجهزتك بمزامنة فورية وواجهة واحدة متناسقة.',
     items: [
       {
         heading: 'الهاتف المحمول',

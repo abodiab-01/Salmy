@@ -11,12 +11,12 @@ interface QrScannerModalProps {
 }
 
 /**
- * Strictly parses a Numio QR payload: accepts `numio:<11 digits>` or a bare 11-digit number.
+ * Strictly parses a Salmy QR payload: accepts `salmy:<digits>` (or legacy `numio:<digits>`) or bare digits.
  * Never executes, redirects, or renders arbitrary URLs from scanned QR codes.
  */
 function extractNumioNumber(raw: string): string | null {
   const trimmed = raw.trim();
-  const prefixed = trimmed.match(/^numio:(\d{1,20})$/i);
+  const prefixed = trimmed.match(/^(?:salmy|numio):(\d{1,20})$/i);
   if (prefixed) return prefixed[1];
 
   const digitsOnly = trimmed.replace(/\s+/g, '');
@@ -27,7 +27,9 @@ function extractNumioNumber(raw: string): string | null {
 
 function extractGroupInviteCode(raw: string): string | null {
   const trimmed = raw.trim();
-  const match = trimmed.match(/^(?:numio:\/\/group\/|numio-group:|numio:group:)([A-Za-z0-9_-]{8,64})$/i);
+  const match = trimmed.match(
+    /^(?:(?:salmy|numio):\/\/group\/|(?:salmy|numio)-group:|(?:salmy|numio):group:)([A-Za-z0-9_-]{8,64})$/i
+  );
   return match ? match[1] : null;
 }
 
@@ -75,13 +77,13 @@ export function QrScannerModal({
       }
 
       if (mode === 'group') {
-        setError('هذا الرمز ليس رمز دعوة لمجموعة Numio صالحة.');
+        setError('هذا الرمز ليس رمز دعوة لمجموعة Salmy صالحة.');
         return;
       }
 
       const number = extractNumioNumber(payload);
       if (!number) {
-        setError('هذا الرمز لا يحتوي على رقم Numio أو رمز مجموعة صالح.');
+        setError('هذا الرمز لا يحتوي على رقم Salmy أو رمز مجموعة صالح.');
         return;
       }
       handledRef.current = true;
@@ -251,7 +253,7 @@ export function QrScannerModal({
         <p className="mt-1.5 text-[13px] text-[#525D6A]">
           {mode === 'group'
             ? 'وجّه الكاميرا نحو رمز QR الخاص بالمجموعة أو اختر صورته لعرض تفاصيلها والانضمام.'
-            : 'وجّه الكاميرا نحو رمز QR الخاص برقم Numio أو مجموعة، أو اختر صورة من جهازك.'}
+            : 'وجّه الكاميرا نحو رمز QR الخاص برقم Salmy أو مجموعة، أو اختر صورة من جهازك.'}
         </p>
 
         {/* Camera viewfinder */}

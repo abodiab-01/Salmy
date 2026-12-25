@@ -115,7 +115,7 @@ export function GroupInfoModal({
   useEffect(() => {
     if (!group?.inviteCode) return;
     let active = true;
-    QRCode.toDataURL(`numio://group/${group.inviteCode}`, {
+    QRCode.toDataURL(`salmy://group/${group.inviteCode}`, {
       width: 480,
       margin: 2,
       errorCorrectionLevel: 'M',
@@ -163,7 +163,7 @@ export function GroupInfoModal({
     if (!group) return;
     const digits = toEnglishDigits(newMemberNum).replace(/\D/g, '');
     if (!digits) {
-      setError('أدخل رقم Numio صحيحاً.');
+      setError('أدخل رقم Salmy صحيحاً.');
       return;
     }
     setAddingMember(true);
@@ -264,7 +264,7 @@ export function GroupInfoModal({
   const handleCopyInvite = async () => {
     if (!group?.inviteCode) return;
     try {
-      await navigator.clipboard.writeText(`numio://group/${group.inviteCode}`);
+      await navigator.clipboard.writeText(`salmy://group/${group.inviteCode}`);
       setCopiedInvite(true);
       onNotify('تم نسخ رمز دعوة المجموعة');
       window.setTimeout(() => setCopiedInvite(false), 1800);
@@ -277,7 +277,7 @@ export function GroupInfoModal({
     if (!qrDataUrl || !group) return;
     const link = document.createElement('a');
     link.href = qrDataUrl;
-    link.download = `numio-group-${group.id.slice(0, 12)}.png`;
+    link.download = `salmy-group-${group.id.slice(0, 12)}.png`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -393,7 +393,7 @@ export function GroupInfoModal({
                     dir="ltr"
                     className="font-id mt-2 truncate rounded-lg bg-white/[0.08] px-3 py-1.5 text-[11px] text-[#93C5FD]"
                   >
-                    numio://group/{group.inviteCode}
+                    salmy://group/{group.inviteCode}
                   </p>
                 </div>
 
@@ -514,7 +514,7 @@ export function GroupInfoModal({
                       onChange={(e) =>
                         setNewMemberNum(toEnglishDigits(e.target.value).replace(/[^\d\s]/g, ''))
                       }
-                      placeholder="أضف رقم Numio..."
+                      placeholder="أضف رقم Salmy..."
                       className="font-id h-9.5 flex-1 rounded-xl border border-[#DCE2EA] bg-[#F8FAFC] px-3 text-left text-[12.5px] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
                     />
                     <button
@@ -580,7 +580,7 @@ export function GroupInfoModal({
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
                           <span className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#EFF4FF] text-[13px] font-bold text-[#1D63ED]">
-                            {member.label.slice(0, 1) || 'N'}
+                            {member.label.slice(0, 1) || 'S'}
                             {isOnline && (
                               <span
                                 className="absolute -bottom-0.5 -left-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]"

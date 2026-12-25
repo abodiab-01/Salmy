@@ -1153,7 +1153,7 @@ export function NumioAppShell({
           window.clearTimeout(callDismissTimerRef.current);
           callDismissTimerRef.current = null;
         }
-        const peerName = event.fromName || event.fromNumioNumber || 'مستخدم Numio';
+        const peerName = event.fromName || event.fromNumioNumber || 'مستخدم Salmy';
         startIncomingRingtone();
         const incomingSession: ActiveCallSession = {
           callId: event.callId,
@@ -1205,7 +1205,7 @@ export function NumioAppShell({
             : event.reason === 'busy'
               ? 'المستخدم مشغول في مكالمة أخرى'
               : event.reason === 'not_registered'
-                ? 'المكالمات المباشرة متاحة لأرقام Numio المسجلة فقط'
+                ? 'المكالمات المباشرة متاحة لأرقام Salmy المسجلة فقط'
                 : event.reason === 'disabled'
                   ? 'المكالمات متوقفة مؤقتاً من قبل الإدارة'
                   : event.reason === 'blocked'
@@ -1514,7 +1514,7 @@ export function NumioAppShell({
           peerNumber: null,
           peerAvatar: target.avatar,
           peerInitials: target.initials,
-          statusMessage: 'المكالمات الصوتية والمرئية متاحة مع أرقام Numio المسجلة فقط',
+          statusMessage: 'المكالمات الصوتية والمرئية متاحة مع أرقام Salmy المسجلة فقط',
           durationSec: 0,
           muted: false,
           cameraOff: false,
@@ -1788,7 +1788,7 @@ export function NumioAppShell({
   );
 
   useEffect(() => {
-    const baseTitle = 'Numio — رسائلك، بسرعة وببساطة';
+    const baseTitle = 'Salmy — رسائلك، بسرعة وببساطة';
     document.title = totalUnreadCount > 0 ? `(${totalUnreadCount}) ${baseTitle}` : baseTitle;
     return () => {
       document.title = baseTitle;
@@ -2180,7 +2180,7 @@ export function NumioAppShell({
     const isCompleteNumber = /^\d{1,20}$/.test(cleanNum) && /^[\d\s]+$/.test(rawInput);
 
     if (!isCompleteNumber && rawInput.length < 2) {
-      setAddContactError('أدخل رقم Numio (أرقام 0-9) أو اسم الحساب الرسمي.');
+      setAddContactError('أدخل رقم Salmy (أرقام 0-9) أو اسم الحساب الرسمي.');
       return;
     }
 
@@ -2636,7 +2636,7 @@ export function NumioAppShell({
   const handleDialpadCall = async (numioNumber: string) => {
     const resolved = await startOrResolveDirectThread(token, numioNumber, false);
     if (!resolved.registered || !resolved.peerUserId) {
-      throw new ApiError('هذا الرقم غير مسجل في Numio بعد.', 404);
+      throw new ApiError('هذا الرقم غير مسجل في Salmy بعد.', 404);
     }
     if (resolved.blockedByMe) {
       throw new ApiError('لا يمكنك الاتصال لأن هذا الرقم محظور. قم بإلغاء الحظر أولاً.', 403);
@@ -4146,7 +4146,7 @@ export function NumioAppShell({
                   htmlFor="modal-contact-number"
                   className="mb-1 block text-[12px] font-medium text-[#0D1117]"
                 >
-                  رقم Numio أو اسم الحساب
+                  رقم Salmy أو اسم الحساب
                 </label>
                 <div className="relative">
                   <input

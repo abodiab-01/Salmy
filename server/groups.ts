@@ -42,7 +42,7 @@ const addMemberSchema = z.object({
   numioNumber: z
     .string()
     .transform(normalizeNumioNumber)
-    .refine((v) => /^\d{1,20}$/.test(v), 'أدخل رقم Numio صحيحاً.'),
+    .refine((v) => /^\d{1,20}$/.test(v), 'أدخل رقم Salmy صحيحاً.'),
 });
 
 const updateMemberRoleSchema = z.object({
