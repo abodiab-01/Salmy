@@ -37,6 +37,7 @@ export interface ApiThread {
   subtitle: string;
   peerUserId?: string | null;
   peerNumioNumber?: string | null;
+  isNamedAccount?: boolean;
   pinnedMessageId?: string | null;
   unreadCount?: number;
   messages: ApiMessage[];
@@ -62,6 +63,7 @@ export interface ApiContact {
   id: string;
   numioNumber: string;
   nickname: string;
+  isNamedAccount?: boolean;
   peerUserId?: string | null;
   registered: boolean;
   createdAt: string;
@@ -77,6 +79,7 @@ export interface ApiUser {
   hasPassword: boolean;
   totpEnabled?: boolean;
   whoCanCall?: CallPrivacySetting;
+  isNamedAccount?: boolean;
   isAdmin?: boolean;
 }
 
@@ -123,6 +126,7 @@ export interface AdminUserItem {
   email: string | null;
   hasPassword: boolean;
   totpEnabled: boolean;
+  isNamedAccount?: boolean;
   isBanned: boolean;
   banReason: string | null;
   bannedAt: string | null;
@@ -552,9 +556,29 @@ export async function fetchContacts(token: string): Promise<ApiContact[]> {
   return data.contacts;
 }
 
+export interface ContactLookupResult {
+  found: boolean;
+  registered: boolean;
+  numioNumber?: string;
+  isNamedAccount: boolean;
+  officialName?: string | null;
+}
+
+export async function lookupContact(
+  token: string,
+  query: string
+): Promise<ContactLookupResult> {
+  return requestJson<ContactLookupResult>(
+    `/api/contacts/lookup?q=${encodeURIComponent(query.trim())}`,
+    {
+      headers: buildAuthHeaders(token),
+    }
+  );
+}
+
 export async function addContact(
   token: string,
-  payload: { numioNumber: string; nickname?: string }
+  payload: { numioNumber?: string; identifier?: string; nickname?: string }
 ): Promise<ApiContact> {
   const data = await requestJson<{ contact: ApiContact }>('/api/contacts', {
     method: 'POST',
@@ -590,6 +614,7 @@ export interface DirectThreadResolution {
   peerUserId: string | null;
   numioNumber: string;
   nickname: string;
+  isNamedAccount?: boolean;
   registered: boolean;
   blockedByMe: boolean;
   blockedByPeer: boolean;
@@ -731,6 +756,7 @@ export interface ApiCallLogItem {
   peerUserId: string | null;
   peerNumioNumber: string;
   peerName: string;
+  isNamedAccount?: boolean;
   threadId: string | null;
 }
 
@@ -786,6 +812,7 @@ export async function createAdminUser(
     mode: 'custom' | 'random';
     numioNumber?: string;
     displayName?: string;
+    isNamedAccount?: boolean;
     password: string;
     email?: string;
   }
@@ -804,13 +831,14 @@ export async function updateAdminUser(
   payload: {
     displayName?: string;
     newNumioNumber?: string;
+    isNamedAccount?: boolean;
     isBanned?: boolean;
     banReason?: string | null;
     disableTwoFactor?: boolean;
     newPassword?: string;
   }
-): Promise<{ ok: boolean; numioNumber?: string }> {
-  return requestJson<{ ok: boolean; numioNumber?: string }>(
+): Promise<{ ok: boolean; numioNumber?: string; isNamedAccount?: boolean }> {
+  return requestJson<{ ok: boolean; numioNumber?: string; isNamedAccount?: boolean }>(
     `/api/admin/users/${encodeURIComponent(userId)}`,
     {
       method: 'PATCH',

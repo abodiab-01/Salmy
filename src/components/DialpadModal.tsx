@@ -9,7 +9,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { ApiContact, ApiError } from '../lib/api';
+import { ApiContact, ApiError, ContactLookupResult } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
 
 interface DialpadModalProps {
@@ -19,6 +19,7 @@ interface DialpadModalProps {
   onlineUserIds: Set<string>;
   onClose: () => void;
   onOpenQrScanner: () => void;
+  onLookupNumber?: (numioNumber: string) => Promise<ContactLookupResult>;
   onSaveContact: (numioNumber: string, nickname?: string) => Promise<ApiContact>;
   onDirectMessage: (numioNumber: string) => Promise<void>;
   onCall: (numioNumber: string) => Promise<void>;
@@ -50,6 +51,7 @@ export function DialpadModal({
   onlineUserIds,
   onClose,
   onOpenQrScanner,
+  onLookupNumber,
   onSaveContact,
   onDirectMessage,
   onCall,
@@ -60,6 +62,7 @@ export function DialpadModal({
   const [busyAction, setBusyAction] = useState<'save' | 'message' | 'call' | null>(null);
   const [error, setError] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
+  const [lookupResult, setLookupResult] = useState<ContactLookupResult | null>(null);
 
   const backspaceHoldRef = useRef<number | null>(null);
   const nicknameInputRef = useRef<HTMLInputElement>(null);
@@ -89,10 +92,35 @@ export function DialpadModal({
 
   const isOwnNumber = digits.length === MAX_DIGITS && digits === ownNumioNumber;
   const isComplete = digits.length === MAX_DIGITS;
+  const isNamedPeer = Boolean(lookupResult?.isNamedAccount && lookupResult?.officialName);
   const isMatchedOnline = Boolean(
     matchedContact?.peerUserId && onlineUserIds.has(matchedContact.peerUserId)
   );
   const canAct = isComplete && !isOwnNumber && busyAction === null;
+
+  // Lookup complete numbers to detect official named accounts before saving
+  useEffect(() => {
+    if (!isOpen || !isComplete || isOwnNumber || !onLookupNumber) {
+      setLookupResult(null);
+      return;
+    }
+    let cancelled = false;
+    onLookupNumber(digits)
+      .then((res) => {
+        if (!cancelled) {
+          setLookupResult(res);
+          if (res.isNamedAccount) {
+            setSaveExpanded(false);
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLookupResult(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [digits, isComplete, isOpen, isOwnNumber, onLookupNumber]);
 
   const appendDigit = useCallback(
     (d: string) => {
@@ -217,9 +245,30 @@ export function DialpadModal({
 
   const handleSaveTrigger = () => {
     if (!canAct || matchedContact) return;
+    // Named accounts cannot be renamed by the other party — save directly with one click
+    if (isNamedPeer) {
+      void handleDirectNamedSave();
+      return;
+    }
     setError('');
     setSavedNotice(false);
     setSaveExpanded((prev) => !prev);
+  };
+
+  const handleDirectNamedSave = async () => {
+    if (!canAct || matchedContact) return;
+    setBusyAction('save');
+    setError('');
+    try {
+      await onSaveContact(digits);
+      setSaveExpanded(false);
+      setNickname('');
+      setSavedNotice(true);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'تعذر حفظ الحساب.');
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   const handleConfirmSave = async (e?: React.FormEvent) => {
@@ -228,7 +277,7 @@ export function DialpadModal({
     setBusyAction('save');
     setError('');
     try {
-      await onSaveContact(digits, nickname.trim() || undefined);
+      await onSaveContact(digits, isNamedPeer ? undefined : nickname.trim() || undefined);
       setSaveExpanded(false);
       setNickname('');
       setSavedNotice(true);
@@ -408,6 +457,15 @@ export function DialpadModal({
                     </strong>
                   </span>
                 </p>
+              ) : isNamedPeer ? (
+                <p className="flex items-center gap-1.5 text-[12.5px] font-medium text-[#93C5FD]">
+                  <span>
+                    حساب بالاسم:{' '}
+                    <strong className="font-semibold text-white">
+                      {lookupResult?.officialName}
+                    </strong>
+                  </span>
+                </p>
               ) : isComplete ? (
                 <p className="text-[12px] text-white/75">
                   جاهز للمراسلة المباشرة أو الاتصال أو الحفظ
@@ -424,8 +482,8 @@ export function DialpadModal({
         </div>
         <div className="pt-3" aria-hidden="true" />
 
-        {/* Inline Save Nickname Step */}
-        {saveExpanded && !matchedContact && isComplete && !isOwnNumber && (
+        {/* Inline Save Nickname Step (hidden for official named accounts) */}
+        {saveExpanded && !matchedContact && !isNamedPeer && isComplete && !isOwnNumber && (
           <form
             onSubmit={handleConfirmSave}
             className="mx-5 mb-3 rounded-2xl border border-[#DCE5F5] bg-[#F4F8FF] p-3"

@@ -320,7 +320,7 @@ export async function generateUniqueNumioNumber(): Promise<{
 }
 
 const EXPECTED_SCHEMA_TABLES = 13;
-const EXPECTED_MIGRATED_COLUMNS = 28;
+const EXPECTED_MIGRATED_COLUMNS = 29;
 
 export async function ensureSchema(): Promise<void> {
   const sql = getSql();
@@ -344,7 +344,7 @@ export async function ensureSchema(): Promise<void> {
         (SELECT COUNT(*)::int FROM information_schema.columns
          WHERE table_schema = 'public'
            AND (
-             (table_name = 'users' AND column_name IN ('numio_number','email','totp_enabled','totp_secret_encrypted','totp_pending_secret_encrypted','is_banned','ban_reason','banned_at','last_seen_at','who_can_call'))
+             (table_name = 'users' AND column_name IN ('numio_number','email','totp_enabled','totp_secret_encrypted','totp_pending_secret_encrypted','is_banned','ban_reason','banned_at','last_seen_at','who_can_call','is_named_account'))
              OR (table_name = 'sessions' AND column_name IN ('encrypted_payload','key_version','last_active_at','revoked_at'))
              OR (table_name = 'admin_sessions' AND column_name IN ('encrypted_payload','key_version','last_active_at','revoked_at'))
              OR (table_name = 'threads' AND column_name IN ('peer_user_id','peer_numio_number','pinned_message_id'))
@@ -401,6 +401,7 @@ export async function ensureSchema(): Promise<void> {
       sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at TIMESTAMPTZ`,
       sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ`,
       sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS who_can_call TEXT NOT NULL DEFAULT 'contacts'`,
+      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_named_account BOOLEAN NOT NULL DEFAULT FALSE`,
       sql`ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL`,
       sql`ALTER TABLE users ALTER COLUMN contact_method DROP NOT NULL`,
       sql`ALTER TABLE users ALTER COLUMN contact_value DROP NOT NULL`,

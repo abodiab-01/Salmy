@@ -447,7 +447,7 @@ export function CallsView({
                               >
                                 {getStatusLabel(entry)}
                               </span>
-                              {!isUnnamedNumber && entry.peerNumioNumber && (
+                              {!isUnnamedNumber && !entry.isNamedAccount && entry.peerNumioNumber && (
                                 <span
                                   dir="ltr"
                                   className="font-id hidden shrink-0 text-[11px] text-[#94A3B8] sm:inline"

@@ -50,6 +50,7 @@ import {
   fetchContacts,
   fetchIceServers,
   fetchUserThreads,
+  lookupContact,
   markAllThreadsRead,
   markThreadRead,
   markThreadUnread,
@@ -359,6 +360,11 @@ export function NumioAppShell({
   const [addContactOpen, setAddContactOpen] = useState(false);
   const [addContactError, setAddContactError] = useState('');
   const [lockContactNumber, setLockContactNumber] = useState(false);
+  const [lockContactName, setLockContactName] = useState(false);
+  const [matchedNamedAccount, setMatchedNamedAccount] = useState<{
+    numioNumber: string;
+    officialName: string;
+  } | null>(null);
   const [qrScannedNote, setQrScannedNote] = useState(false);
   const [dialpadOpen, setDialpadOpen] = useState(false);
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
@@ -1929,7 +1935,35 @@ export function NumioAppShell({
     }
   };
 
-  const handleOpenSaveContactModal = (numioNumber: string, suggestedName?: string) => {
+  const handleDirectSaveNamedContact = async (numioNumber: string) => {
+    if (addingContact) return;
+    setAddingContact(true);
+    setContactsError('');
+    setSendError('');
+    try {
+      const created = await addContact(token, { numioNumber });
+      setContacts((prev) => {
+        const withoutDup = prev.filter((c) => c.numioNumber !== created.numioNumber);
+        return [created, ...withoutDup];
+      });
+      void loadThreads(activeThreadId ?? undefined, true);
+      showActionToast(`تم حفظ «${created.nickname}» في جهات الاتصال`);
+    } catch (err) {
+      setSendError(err instanceof ApiError ? err.message : 'تعذر حفظ الحساب.');
+    } finally {
+      setAddingContact(false);
+    }
+  };
+
+  const handleOpenSaveContactModal = (
+    numioNumber: string,
+    suggestedName?: string,
+    isNamedAccount = false
+  ) => {
+    if (isNamedAccount) {
+      void handleDirectSaveNamedContact(numioNumber);
+      return;
+    }
     setNewContactNumber(numioNumber);
     const cleanSuggested =
       suggestedName && suggestedName !== numioNumber ? suggestedName : '';
@@ -1937,6 +1971,8 @@ export function NumioAppShell({
     setAddContactError('');
     setQrScannedNote(false);
     setLockContactNumber(true);
+    setLockContactName(false);
+    setMatchedNamedAccount(null);
     setAddContactOpen(true);
   };
 
@@ -2044,6 +2080,8 @@ export function NumioAppShell({
     setAddContactError('');
     setQrScannedNote(false);
     setLockContactNumber(false);
+    setLockContactName(false);
+    setMatchedNamedAccount(null);
     setAddContactOpen(true);
   };
 
@@ -2052,6 +2090,8 @@ export function NumioAppShell({
     setAddContactError('');
     setQrScannedNote(false);
     setLockContactNumber(false);
+    setLockContactName(false);
+    setMatchedNamedAccount(null);
   };
 
   const handleQrScanned = (scannedNumber: string) => {
@@ -2060,31 +2100,95 @@ export function NumioAppShell({
     setAddContactError('');
     setQrScannedNote(true);
     setLockContactNumber(true);
+    setLockContactName(false);
+    setMatchedNamedAccount(null);
     setAddContactOpen(true);
   };
+
+  // Detect official named accounts while typing a number or exact official name in Add Contact modal
+  useEffect(() => {
+    if (!addContactOpen) return;
+    const raw = newContactNumber.trim();
+    const digitsOnly = toEnglishDigits(raw).replace(/\D/g, '');
+    const isCompleteNum = /^\d{11}$/.test(digitsOnly) && /^[\d\s]+$/.test(raw);
+    const isNameCandidate = raw.length >= 2 && !/^[\d\s]+$/.test(raw);
+    if (!isCompleteNum && !isNameCandidate) {
+      setMatchedNamedAccount(null);
+      setLockContactName(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      lookupContact(token, isCompleteNum ? digitsOnly : raw)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.isNamedAccount && res.numioNumber && res.officialName) {
+            setMatchedNamedAccount({
+              numioNumber: res.numioNumber,
+              officialName: res.officialName,
+            });
+            setLockContactName(true);
+          } else {
+            setMatchedNamedAccount(null);
+            setLockContactName(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setMatchedNamedAccount(null);
+            setLockContactName(false);
+          }
+        });
+    }, 280);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [addContactOpen, newContactNumber, token]);
 
   const handleAddContact = async (e: React.FormEvent) => {
     e.preventDefault();
     if (addingContact) return;
-    const cleanNum = toEnglishDigits(newContactNumber).replace(/\D/g, '');
-    if (!/^\d{11}$/.test(cleanNum)) {
-      setAddContactError('أدخل رقم Numio صحيحاً مكوناً من 11 رقماً.');
+    const rawInput = newContactNumber.trim();
+    const cleanNum = toEnglishDigits(rawInput).replace(/\D/g, '');
+    const isCompleteNumber = /^\d{11}$/.test(cleanNum) && /^[\d\s]+$/.test(rawInput);
+
+    if (!isCompleteNumber && rawInput.length < 2) {
+      setAddContactError('أدخل رقم Numio مكوناً من 11 رقماً أو اسم الحساب الرسمي.');
       return;
     }
+
     setAddContactError('');
     setContactsError('');
     setAddingContact(true);
     try {
-      const created = await addContact(token, {
-        numioNumber: cleanNum,
-        nickname: newContactName.trim() || undefined,
+      const payload = matchedNamedAccount
+        ? { numioNumber: matchedNamedAccount.numioNumber }
+        : isCompleteNumber
+          ? {
+              numioNumber: cleanNum,
+              nickname: lockContactName ? undefined : newContactName.trim() || undefined,
+            }
+          : {
+              identifier: rawInput,
+            };
+      const created = await addContact(token, payload);
+      setContacts((prev) => {
+        const withoutDup = prev.filter((c) => c.numioNumber !== created.numioNumber);
+        return [created, ...withoutDup];
       });
-      setContacts((prev) => [created, ...prev]);
       setNewContactNumber('');
       setNewContactName('');
       setQrScannedNote(false);
       setLockContactNumber(false);
+      setLockContactName(false);
+      setMatchedNamedAccount(null);
       setAddContactOpen(false);
+      showActionToast(
+        created.isNamedAccount
+          ? `تم حفظ «${created.nickname}» في جهات الاتصال`
+          : 'تم حفظ جهة الاتصال'
+      );
       void loadThreads(activeThreadId ?? undefined, true);
     } catch (err) {
       setAddContactError(err instanceof ApiError ? err.message : 'تعذر إضافة جهة الاتصال.');
@@ -3088,20 +3192,30 @@ export function NumioAppShell({
                     activeThread.messages.some((m) => m.sender === 'them') && (
                       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E5E9F0] bg-[#FAFBFD] px-3.5 py-2 sm:px-4">
                         <p className="min-w-0 truncate text-[12px] text-[#475569]">
-                          رسالة من رقم غير مسجل في جهات اتصالك
+                          {activeThread.isNamedAccount
+                            ? `حساب بالاسم غير محفوظ: ${activeThread.name}`
+                            : 'رسالة من رقم غير مسجل في جهات اتصالك'}
                         </p>
                         <button
                           type="button"
+                          disabled={addingContact}
                           onClick={() =>
                             handleOpenSaveContactModal(
                               activeThread.peerNumioNumber!,
-                              activeThread.name
+                              activeThread.name,
+                              Boolean(activeThread.isNamedAccount)
                             )
                           }
-                          className="inline-flex h-7.5 shrink-0 items-center gap-1.5 rounded-lg bg-[#1D63ED] px-3 text-[12px] font-semibold text-white transition-colors hover:bg-[#1652C9]"
+                          className="inline-flex h-7.5 shrink-0 items-center gap-1.5 rounded-lg bg-[#1D63ED] px-3 text-[12px] font-semibold text-white transition-colors hover:bg-[#1652C9] disabled:opacity-60"
                         >
                           <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>حفظ إلى جهات الاتصال</span>
+                          <span>
+                            {activeThread.isNamedAccount
+                              ? addingContact
+                                ? 'جاري الحفظ...'
+                                : 'حفظ'
+                              : 'حفظ إلى جهات الاتصال'}
+                          </span>
                         </button>
                       </div>
                     )}
@@ -3561,10 +3675,16 @@ export function NumioAppShell({
                       {activeThread.name}
                     </h3>
                     <p
-                      className="mt-0.5 text-[12px] text-[#64748B] tabular-nums"
-                      dir={activeThread.peerNumioNumber ? 'ltr' : undefined}
+                      className={`mt-0.5 text-[12px] ${
+                        activeThread.isNamedAccount
+                          ? 'rounded bg-[#F5F3FF] px-2 py-0.5 font-medium text-[#6D28D9]'
+                          : 'text-[#64748B] tabular-nums'
+                      }`}
+                      dir={!activeThread.isNamedAccount && activeThread.peerNumioNumber ? 'ltr' : undefined}
                     >
-                      {activeThread.peerNumioNumber ?? activeThread.subtitle}
+                      {activeThread.isNamedAccount
+                        ? 'حساب بالاسم'
+                        : activeThread.peerNumioNumber ?? activeThread.subtitle}
                     </p>
 
                     <div className="mt-3 flex items-center gap-2">
@@ -3608,7 +3728,12 @@ export function NumioAppShell({
                       <button
                         type="button"
                         onClick={() =>
-                          void copyText(activeThread.peerNumioNumber!, setCopiedPeerNumber)
+                          void copyText(
+                            activeThread.isNamedAccount
+                              ? activeThread.name
+                              : activeThread.peerNumioNumber!,
+                            setCopiedPeerNumber
+                          )
                         }
                         className="mt-2.5 inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3 text-[11.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
                       >
@@ -3620,7 +3745,9 @@ export function NumioAppShell({
                         ) : (
                           <>
                             <Copy className="h-3 w-3" aria-hidden="true" />
-                            <span>نسخ الرقم</span>
+                            <span>
+                              {activeThread.isNamedAccount ? 'نسخ الاسم' : 'نسخ الرقم'}
+                            </span>
                           </>
                         )}
                       </button>
@@ -3907,28 +4034,25 @@ export function NumioAppShell({
                   htmlFor="modal-contact-number"
                   className="mb-1 block text-[12px] font-medium text-[#0D1117]"
                 >
-                  رقم الهاتف / Numio
+                  رقم Numio أو اسم الحساب
                 </label>
                 <div className="relative">
                   <input
                     id="modal-contact-number"
                     type="text"
-                    inputMode="numeric"
-                    dir="ltr"
+                    dir="auto"
                     readOnly={lockContactNumber}
                     tabIndex={lockContactNumber ? -1 : undefined}
                     value={newContactNumber}
                     onChange={(e) => {
                       if (lockContactNumber) return;
-                      setNewContactNumber(
-                        toEnglishDigits(e.target.value).replace(/[^\d\s]/g, '').slice(0, 14)
-                      );
+                      setNewContactNumber(e.target.value.slice(0, 60));
                       setQrScannedNote(false);
                       setAddContactError('');
                     }}
-                    placeholder="01188265411"
+                    placeholder="01188265411 أو اسم الحساب"
                     autoFocus={!lockContactNumber}
-                    className={`h-10 w-full rounded-lg border px-3 text-left text-[13.5px] font-medium tracking-[0.04em] tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8E99A8] ${
+                    className={`h-10 w-full rounded-lg border px-3 text-[13.5px] font-medium placeholder:font-normal placeholder:text-[#8E99A8] ${
                       lockContactNumber
                         ? 'cursor-not-allowed border-[#E4E8EE] bg-[#F5F7FA] pr-9 text-[#525D6A] select-none focus:outline-none'
                         : 'border-[#DCE2EA] bg-white text-[#0D1117] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20'
@@ -3954,24 +4078,38 @@ export function NumioAppShell({
                 )}
               </div>
 
-              <div>
-                <label
-                  htmlFor="modal-contact-name"
-                  className="mb-1 block text-[12px] font-medium text-[#0D1117]"
-                >
-                  الاسم (اختياري)
-                </label>
-                <input
-                  id="modal-contact-name"
-                  type="text"
-                  value={newContactName}
-                  onChange={(e) => setNewContactName(e.target.value)}
-                  placeholder="مثال: خالد"
-                  autoFocus={lockContactNumber}
-                  maxLength={50}
-                  className="h-10 w-full rounded-lg border border-[#DCE2EA] bg-white px-3 text-[13px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                />
-              </div>
+              {matchedNamedAccount ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-[#DCE6FA] bg-[#F4F8FF] px-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium text-[#1E40AF]">
+                      حساب بالاسم (لا يمكن تعديل الاسم)
+                    </p>
+                    <p className="truncate text-[14px] font-semibold text-[#0D1117]">
+                      {matchedNamedAccount.officialName}
+                    </p>
+                  </div>
+                  <Lock className="h-4 w-4 shrink-0 text-[#1D63ED]" aria-hidden="true" />
+                </div>
+              ) : (
+                <div>
+                  <label
+                    htmlFor="modal-contact-name"
+                    className="mb-1 block text-[12px] font-medium text-[#0D1117]"
+                  >
+                    الاسم (اختياري)
+                  </label>
+                  <input
+                    id="modal-contact-name"
+                    type="text"
+                    value={newContactName}
+                    onChange={(e) => setNewContactName(e.target.value)}
+                    placeholder="مثال: خالد"
+                    autoFocus={lockContactNumber}
+                    maxLength={50}
+                    className="h-10 w-full rounded-lg border border-[#DCE2EA] bg-white px-3 text-[13px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                  />
+                </div>
+              )}
 
               {!lockContactNumber && (
                 <button
@@ -3996,7 +4134,13 @@ export function NumioAppShell({
                 className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1D63ED] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9] disabled:bg-[#8FB2F6]"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>{addingContact ? 'جاري الحفظ...' : 'حفظ جهة الاتصال'}</span>
+                <span>
+                  {addingContact
+                    ? 'جاري الحفظ...'
+                    : matchedNamedAccount
+                      ? 'حفظ'
+                      : 'حفظ جهة الاتصال'}
+                </span>
               </button>
             </form>
           </div>
@@ -4207,6 +4351,7 @@ export function NumioAppShell({
         onlineUserIds={onlineUserIds}
         onClose={() => setDialpadOpen(false)}
         onOpenQrScanner={() => setQrScannerOpen(true)}
+        onLookupNumber={(num) => lookupContact(token, num)}
         onSaveContact={handleDialpadSaveContact}
         onDirectMessage={handleDialpadDirectMessage}
         onCall={handleDialpadCall}
@@ -4273,7 +4418,11 @@ export function NumioAppShell({
         onSaveContact={(t) => {
           setThreadMenuTarget(null);
           if (t.peerNumioNumber) {
-            handleOpenSaveContactModal(t.peerNumioNumber, t.name);
+            handleOpenSaveContactModal(
+              t.peerNumioNumber,
+              t.name,
+              Boolean(t.isNamedAccount)
+            );
           }
         }}
         onTogglePin={handleTogglePinThreadTop}

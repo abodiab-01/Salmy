@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  AtSign,
   Ban,
   Check,
   ChevronLeft,
@@ -19,6 +20,7 @@ import {
   Image as ImageIcon,
   KeyRound,
   LayoutDashboard,
+  Lock,
   LogOut,
   Menu,
   MessageSquare,
@@ -263,11 +265,13 @@ export function AdminDashboard({
   const [generatingEditNum, setGeneratingEditNum] = useState(false);
   const [editBanReason, setEditBanReason] = useState('');
   const [editNewPassword, setEditNewPassword] = useState('');
+  const [editIsNamedAccount, setEditIsNamedAccount] = useState(false);
   const [userActionBusy, setUserActionBusy] = useState(false);
 
   // Create new account modal
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createMode, setCreateMode] = useState<'custom' | 'random'>('custom');
+  const [createIsNamed, setCreateIsNamed] = useState(false);
   const [createNumber, setCreateNumber] = useState('');
   const [createDisplayName, setCreateDisplayName] = useState('');
   const [createEmail, setCreateEmail] = useState('');
@@ -532,6 +536,7 @@ export function AdminDashboard({
 
   const openCreateUserModal = () => {
     setCreateMode('custom');
+    setCreateIsNamed(false);
     setCreateNumber('');
     setCreateDisplayName('');
     setCreateEmail('');
@@ -555,11 +560,15 @@ export function AdminDashboard({
       setCreateError('رقم Numio يجب أن يتكون من 11 رقماً.');
       return;
     }
+    if (createIsNamed && createDisplayName.trim().length < 2) {
+      setCreateError('يرجى إدخال الاسم الرسمي للحساب (حرفين على الأقل).');
+      return;
+    }
     if (createPassword.length < 6) {
       setCreateError('كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.');
       return;
     }
-    if (createDisplayName.trim() && createDisplayName.trim().length < 2) {
+    if (!createIsNamed && createDisplayName.trim() && createDisplayName.trim().length < 2) {
       setCreateError('الاسم الظاهر يجب أن يتكون من حرفين على الأقل.');
       return;
     }
@@ -568,13 +577,18 @@ export function AdminDashboard({
     try {
       const created = await createAdminUser(authToken, {
         mode: createMode,
+        isNamedAccount: createIsNamed,
         ...(cleanNum ? { numioNumber: cleanNum } : {}),
         ...(createDisplayName.trim() ? { displayName: createDisplayName.trim() } : {}),
         ...(createEmail.trim() ? { email: createEmail.trim() } : {}),
         password: createPassword,
       });
       setCreateModalOpen(false);
-      showToast(`تم إنشاء الحساب ${created.numioNumber} بنجاح.`);
+      showToast(
+        created.isNamedAccount
+          ? `تم إنشاء الحساب بالاسم «${created.displayName}» بنجاح.`
+          : `تم إنشاء الحساب ${created.numioNumber} بنجاح.`
+      );
       void loadUsers();
       void loadOverview();
     } catch (err) {
@@ -600,16 +614,22 @@ export function AdminDashboard({
     setSelectedUser(u);
     setEditDisplayName(u.displayName);
     setEditNumioNumber(u.numioNumber);
+    setEditIsNamedAccount(Boolean(u.isNamedAccount));
     setEditBanReason(u.banReason ?? '');
     setEditNewPassword('');
   };
 
   const handleSaveUserProfile = async () => {
     if (!selectedUser || userActionBusy) return;
+    if (editIsNamedAccount && editDisplayName.trim().length < 2) {
+      showToast('يجب إدخال اسم رسمي لا يقل عن حرفين للحساب بالاسم.', 'err');
+      return;
+    }
     setUserActionBusy(true);
     try {
       const payload: Parameters<typeof updateAdminUser>[2] = {
         displayName: editDisplayName.trim(),
+        isNamedAccount: editIsNamedAccount,
       };
       const cleanNewNumber = toEnglishDigits(editNumioNumber).replace(/\D/g, '');
       const wantsNumberChange =
@@ -634,6 +654,7 @@ export function AdminDashboard({
       }
       const res = await updateAdminUser(authToken, selectedUser.id, payload);
       const updatedNumber = res.numioNumber ?? selectedUser.numioNumber;
+      const updatedIsNamed = res.isNamedAccount ?? editIsNamedAccount;
       const oldNum = selectedUser.numioNumber;
       showToast(
         wantsNumberChange
@@ -642,11 +663,13 @@ export function AdminDashboard({
       );
       setEditNewPassword('');
       setEditNumioNumber(updatedNumber);
+      setEditIsNamedAccount(updatedIsNamed);
       setSelectedUser((prev) =>
         prev
           ? {
               ...prev,
               numioNumber: updatedNumber,
+              isNamedAccount: updatedIsNamed,
               displayName:
                 wantsNumberChange &&
                 editDisplayName.trim() === oldNum &&
@@ -1317,6 +1340,7 @@ export function AdminDashboard({
                     {[
                       { id: 'all', label: 'الكل' },
                       { id: 'active', label: 'نشط' },
+                      { id: 'named', label: 'بالاسم' },
                       { id: 'banned', label: 'محظور' },
                       { id: 'email', label: 'بريد مربوط' },
                       { id: '2fa', label: '2FA' },
@@ -1377,6 +1401,12 @@ export function AdminDashboard({
                               <div>
                                 <p className="font-semibold text-[#0D1117]">
                                   {u.displayName}
+                                  {u.isNamedAccount && (
+                                    <span className="mr-1.5 inline-flex items-center gap-0.5 rounded bg-[#F5F3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#6D28D9]">
+                                      <AtSign className="h-2.5 w-2.5" aria-hidden="true" />
+                                      بالاسم
+                                    </span>
+                                  )}
                                   {u.isAdmin && (
                                     <span className="mr-1.5 rounded bg-[#EEF4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D63ED]">
                                       أدمن
@@ -2380,7 +2410,7 @@ export function AdminDashboard({
                 )}
                 <div>
                   <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
-                    الاسم الظاهر
+                    {editIsNamedAccount ? 'الاسم الرسمي (مقفل للآخرين)' : 'الاسم الظاهر'}
                   </label>
                   <input
                     type="text"
@@ -2389,6 +2419,23 @@ export function AdminDashboard({
                     className="h-9.5 w-full rounded-lg border border-[#DCE2EA] px-3 text-[13px] focus:border-[#1D63ED] focus:outline-none"
                   />
                 </div>
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#E4E8EE] bg-[#FAFBFD] p-3">
+                  <input
+                    type="checkbox"
+                    checked={editIsNamedAccount}
+                    onChange={(e) => setEditIsNamedAccount(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-[#CBD5E1] accent-[#1D63ED]"
+                  />
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#0D1117]">
+                      <Lock className="h-3.5 w-3.5 text-[#1D63ED]" aria-hidden="true" />
+                      <span>استخدام الاسم بدلاً من الرقم</span>
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[#687382]">
+                      يظهر هذا الاسم للطرف الآخر بدلاً من الرقم، ولا يملك الطرف الآخر إلا زر «حفظ» دون إمكانية تعديل الاسم.
+                    </p>
+                  </div>
+                </label>
                 <div>
                   <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
                     تعيين كلمة مرور جديدة (اختياري)
@@ -2535,47 +2582,114 @@ export function AdminDashboard({
               </button>
             </div>
 
-            <form onSubmit={(e) => void handleCreateUserSubmit(e)} className="space-y-4 p-5">
+            <form onSubmit={(e) => void handleCreateUserSubmit(e)} className="max-h-[82vh] space-y-4 overflow-y-auto p-5">
+              {/* Account Identity Type: Number vs Name */}
+              <div>
+                <label className="mb-1.5 block text-[12px] font-semibold text-[#0D1117]">
+                  طريقة الظهور للآخرين
+                </label>
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#F1F5F9] p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateIsNamed(false);
+                      setCreateError('');
+                    }}
+                    className={`flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition-colors ${
+                      !createIsNamed
+                        ? 'bg-white text-[#0D1117] shadow-xs'
+                        : 'text-[#525D6A] hover:text-[#0D1117]'
+                    }`}
+                  >
+                    <Hash className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>حساب برقم</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateIsNamed(true);
+                      setCreateError('');
+                    }}
+                    className={`flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition-colors ${
+                      createIsNamed
+                        ? 'bg-white text-[#1D63ED] shadow-xs'
+                        : 'text-[#525D6A] hover:text-[#0D1117]'
+                    }`}
+                  >
+                    <AtSign className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>حساب بالاسم</span>
+                  </button>
+                </div>
+                {createIsNamed && (
+                  <p className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-[#DCE6FA] bg-[#F4F8FF] px-2.5 py-2 text-[11.5px] leading-relaxed text-[#1E40AF]">
+                    <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      يُخصّص لهذا الحساب رقم داخلي، ولكن عند إضافته أو مراسلته يظهر الاسم الرسمي بدلاً من الرقم، ويظهر للطرف الآخر زر «حفظ» فقط دون تعديل الاسم.
+                    </span>
+                  </p>
+                )}
+              </div>
+
+              {/* Official Name first when Named Account */}
+              {createIsNamed && (
+                <div>
+                  <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
+                    الاسم الرسمي للحساب <span className="text-[#DC2626]">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={createDisplayName}
+                    onChange={(e) => setCreateDisplayName(e.target.value)}
+                    placeholder="مثال: الدعم الفني أو Numio Official"
+                    maxLength={50}
+                    className="h-10 w-full rounded-lg border border-[#DCE2EA] px-3 text-[13.5px] font-medium focus:border-[#1D63ED] focus:outline-none"
+                  />
+                </div>
+              )}
+
               {/* Mode Toggle */}
-              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#F1F5F9] p-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreateMode('custom');
-                    setCreateError('');
-                  }}
-                  className={`flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition-colors ${
-                    createMode === 'custom'
-                      ? 'bg-white text-[#0D1117] shadow-xs'
-                      : 'text-[#525D6A] hover:text-[#0D1117]'
-                  }`}
-                >
-                  <Hash className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>رقم فوري (مخصص)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreateMode('random');
-                    setCreateError('');
-                    if (!createNumber) void handleGenerateCreateNumber();
-                  }}
-                  className={`flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition-colors ${
-                    createMode === 'random'
-                      ? 'bg-white text-[#0D1117] shadow-xs'
-                      : 'text-[#525D6A] hover:text-[#0D1117]'
-                  }`}
-                >
-                  <Dices className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>توليد عشوائي</span>
-                </button>
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
+                  تعيين الرقم الداخلي (11 رقماً)
+                </label>
+                <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#F1F5F9] p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateMode('custom');
+                      setCreateError('');
+                    }}
+                    className={`flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition-colors ${
+                      createMode === 'custom'
+                        ? 'bg-white text-[#0D1117] shadow-xs'
+                        : 'text-[#525D6A] hover:text-[#0D1117]'
+                    }`}
+                  >
+                    <Hash className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>كتابة يدوياً</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateMode('random');
+                      setCreateError('');
+                      if (!createNumber) void handleGenerateCreateNumber();
+                    }}
+                    className={`flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition-colors ${
+                      createMode === 'random'
+                        ? 'bg-white text-[#0D1117] shadow-xs'
+                        : 'text-[#525D6A] hover:text-[#0D1117]'
+                    }`}
+                  >
+                    <Dices className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>توليد عشوائي</span>
+                  </button>
+                </div>
               </div>
 
               {/* Numio Number */}
               <div>
-                <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
-                  رقم Numio (11 رقماً)
-                </label>
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
@@ -2626,21 +2740,23 @@ export function AdminDashboard({
                 </div>
               </div>
 
-              {/* Display Name */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
-                    الاسم الظاهر (اختياري)
-                  </label>
-                  <input
-                    type="text"
-                    value={createDisplayName}
-                    onChange={(e) => setCreateDisplayName(e.target.value)}
-                    placeholder="افتراضياً: نفس الرقم"
-                    maxLength={50}
-                    className="h-9.5 w-full rounded-lg border border-[#DCE2EA] px-3 text-[13px] focus:border-[#1D63ED] focus:outline-none"
-                  />
-                </div>
+              {/* Display Name (only shown here when regular account) & Email */}
+              <div className={`grid grid-cols-1 gap-3 ${createIsNamed ? '' : 'sm:grid-cols-2'}`}>
+                {!createIsNamed && (
+                  <div>
+                    <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
+                      الاسم الظاهر (اختياري)
+                    </label>
+                    <input
+                      type="text"
+                      value={createDisplayName}
+                      onChange={(e) => setCreateDisplayName(e.target.value)}
+                      placeholder="افتراضياً: نفس الرقم"
+                      maxLength={50}
+                      className="h-9.5 w-full rounded-lg border border-[#DCE2EA] px-3 text-[13px] focus:border-[#1D63ED] focus:outline-none"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
                     البريد الإلكتروني (اختياري)

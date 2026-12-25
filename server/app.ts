@@ -130,10 +130,16 @@ const updateAccountSchema = z
     'يرجى إدخال قيمة واحدة على الأقل للتحديث.'
   );
 
-const createContactSchema = z.object({
-  numioNumber: numioNumberSchema,
-  nickname: z.string().trim().max(50, 'الاسم طويل جداً.').optional(),
-});
+const createContactSchema = z
+  .object({
+    numioNumber: z.string().trim().max(24).optional(),
+    identifier: z.string().trim().max(60).optional(),
+    nickname: z.string().trim().max(50, 'الاسم طويل جداً.').optional(),
+  })
+  .refine(
+    (data) => Boolean((data.numioNumber && data.numioNumber.trim()) || (data.identifier && data.identifier.trim())),
+    'أدخل رقم Numio أو اسم الحساب.'
+  );
 
 const directThreadSchema = z.object({
   numioNumber: numioNumberSchema,
@@ -185,6 +191,7 @@ interface ThreadRow {
   subtitle: string;
   peer_user_id: string | null;
   peer_numio_number: string | null;
+  peer_is_named?: boolean;
   pinned_message_id: string | null;
   sort_order: number;
 }
@@ -281,14 +288,22 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
   const threadRows = (await sql`
           SELECT t.id,
                  CASE
-                   WHEN t.peer_numio_number IS NOT NULL THEN COALESCE(NULLIF(BTRIM(c.nickname), ''), t.peer_numio_number)
+                   WHEN t.peer_numio_number IS NOT NULL AND COALESCE(u.is_named_account, FALSE) = TRUE
+                     THEN COALESCE(NULLIF(BTRIM(u.display_name), ''), t.peer_numio_number)
+                   WHEN t.peer_numio_number IS NOT NULL
+                     THEN COALESCE(NULLIF(BTRIM(c.nickname), ''), t.peer_numio_number)
                    ELSE t.name
                  END AS name,
                  t.initials,
                  t.avatar,
-                 t.subtitle,
+                 CASE
+                   WHEN t.peer_numio_number IS NOT NULL AND COALESCE(u.is_named_account, FALSE) = TRUE
+                     THEN 'حساب بالاسم'
+                   ELSE t.subtitle
+                 END AS subtitle,
                  COALESCE(t.peer_user_id, u.id) AS peer_user_id,
                  t.peer_numio_number,
+                 COALESCE(u.is_named_account, FALSE) AS peer_is_named,
                  t.pinned_message_id,
                  t.sort_order
           FROM threads t
@@ -402,6 +417,7 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
       subtitle: String(thread.subtitle),
       peerUserId,
       peerNumioNumber: peerNum,
+      isNamedAccount: Boolean(thread.peer_is_named),
       pinnedMessageId,
       unreadCount,
       messages,
@@ -541,6 +557,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
                cl.duration_sec,
                cl.created_at,
                u.numio_number AS peer_numio_number,
+               u.display_name AS peer_display_name,
+               COALESCE(u.is_named_account, FALSE) AS peer_is_named,
                c.nickname AS peer_nickname
         FROM call_logs cl
         LEFT JOIN users u
@@ -564,8 +582,12 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         const isOutgoing = callerId === userId;
         const peerUserId = isOutgoing ? calleeId || null : callerId || null;
         const peerNumioNumber = row.peer_numio_number ? String(row.peer_numio_number) : '';
+        const peerIsNamed = Boolean(row.peer_is_named);
+        const peerDisplayName = row.peer_display_name ? String(row.peer_display_name).trim() : '';
         const nickname = row.peer_nickname ? String(row.peer_nickname).trim() : '';
-        const peerName = nickname || peerNumioNumber || 'مستخدم Numio';
+        const peerName = peerIsNamed
+          ? peerDisplayName || peerNumioNumber || 'حساب Numio'
+          : nickname || peerNumioNumber || 'مستخدم Numio';
         const rawStatus = String(row.status ?? 'missed');
         const status =
           rawStatus === 'completed' ||
@@ -589,6 +611,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           peerUserId,
           peerNumioNumber,
           peerName,
+          isNamedAccount: peerIsNamed,
           threadId: peerNumioNumber ? `${userId}-num-${peerNumioNumber}` : null,
         };
       });
@@ -823,7 +846,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const sql = getSql();
 
       const rows = await sql`
-        SELECT id, numio_number, display_name, email, password_hash, totp_enabled, totp_secret_encrypted, who_can_call, is_banned, ban_reason
+        SELECT id, numio_number, display_name, email, password_hash, totp_enabled, totp_secret_encrypted, who_can_call, is_named_account, is_banned, ban_reason
         FROM users
         WHERE numio_number = ${numioNumber}
         LIMIT 1
@@ -885,6 +908,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           hasPassword: true,
           totpEnabled,
           whoCanCall: normalizeCallPrivacy(userRow.who_can_call),
+          isNamedAccount: Boolean(userRow.is_named_account),
           isAdmin: isAdminNumber(String(userRow.numio_number)),
         },
       });
@@ -905,7 +929,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const sql = getSql();
       const userId = req.user!.id;
 
-      if (parsed.data.displayName) {
+      if (parsed.data.displayName && !req.user!.isNamedAccount) {
         await sql`UPDATE users SET display_name = ${parsed.data.displayName} WHERE id = ${userId}`;
       }
 
@@ -933,7 +957,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
 
       const updatedRows = await sql`
-        SELECT id, numio_number, display_name, email, password_hash, totp_enabled, who_can_call
+        SELECT id, numio_number, display_name, email, password_hash, totp_enabled, who_can_call, is_named_account
         FROM users WHERE id = ${userId} LIMIT 1
       `;
       const row = updatedRows[0];
@@ -947,6 +971,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           hasPassword: Boolean(row.password_hash),
           totpEnabled: Boolean(row.totp_enabled),
           whoCanCall: normalizeCallPrivacy(row.who_can_call),
+          isNamedAccount: Boolean(row.is_named_account),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -1084,13 +1109,75 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
   });
 
+  // Lookup a Numio number OR exact official name of an admin-created named account
+  app.get('/api/contacts/lookup', requireAuth, async (req: Request, res: Response) => {
+    const raw = String(req.query.q ?? '').trim().slice(0, 60);
+    if (!raw) {
+      res.status(400).json({ error: 'أدخل رقماً أو اسماً للبحث.' });
+      return;
+    }
+
+    try {
+      const sql = getSql();
+      const digitsOnly = normalizeNumioNumber(raw);
+      const isNumberLookup = /^\d{11}$/.test(digitsOnly) && /^[\d\s]+$/.test(raw);
+
+      if (isNumberLookup) {
+        const rows = await sql`
+          SELECT id, numio_number, display_name, COALESCE(is_named_account, FALSE) AS is_named_account
+          FROM users
+          WHERE numio_number = ${digitsOnly}
+          LIMIT 1
+        `;
+        if (rows.length === 0) {
+          res.json({ found: false, registered: false, isNamedAccount: false });
+          return;
+        }
+        const peer = rows[0];
+        const isNamed = Boolean(peer.is_named_account);
+        res.json({
+          found: true,
+          registered: true,
+          numioNumber: String(peer.numio_number),
+          isNamedAccount: isNamed,
+          officialName: isNamed ? String(peer.display_name ?? '').trim() : null,
+        });
+        return;
+      }
+
+      const rows = await sql`
+        SELECT id, numio_number, display_name, is_named_account
+        FROM users
+        WHERE is_named_account = TRUE
+          AND LOWER(BTRIM(display_name)) = LOWER(BTRIM(${raw}))
+        LIMIT 1
+      `;
+      if (rows.length === 0) {
+        res.json({ found: false, registered: false, isNamedAccount: false });
+        return;
+      }
+      const peer = rows[0];
+      res.json({
+        found: true,
+        registered: true,
+        numioNumber: String(peer.numio_number),
+        isNamedAccount: true,
+        officialName: String(peer.display_name ?? '').trim(),
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر التحقق من الحساب حالياً.');
+    }
+  });
+
   // Contacts endpoints (authenticated, strictly scoped to owner_user_id)
   app.get('/api/contacts', requireAuth, async (req: Request, res: Response) => {
     try {
       const sql = getSql();
       const rows = await sql`
         SELECT c.id, c.contact_numio_number, c.nickname, c.contact_user_id, c.created_at,
-               u.id AS live_user_id
+               u.id AS live_user_id,
+               u.display_name AS peer_display_name,
+               COALESCE(u.is_named_account, FALSE) AS peer_is_named
         FROM contacts c
         LEFT JOIN users u ON u.numio_number = c.contact_numio_number
         WHERE c.owner_user_id = ${req.user!.id}
@@ -1098,18 +1185,23 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       `;
 
       res.json({
-        contacts: rows.map((row) => ({
-          id: String(row.id),
-          numioNumber: String(row.contact_numio_number),
-          nickname: String(row.nickname),
-          peerUserId: row.live_user_id
-            ? String(row.live_user_id)
-            : row.contact_user_id
-              ? String(row.contact_user_id)
-              : null,
-          registered: Boolean(row.live_user_id || row.contact_user_id),
-          createdAt: String(row.created_at),
-        })),
+        contacts: rows.map((row) => {
+          const isNamed = Boolean(row.peer_is_named);
+          const officialName = row.peer_display_name ? String(row.peer_display_name).trim() : '';
+          return {
+            id: String(row.id),
+            numioNumber: String(row.contact_numio_number),
+            nickname: isNamed && officialName ? officialName : String(row.nickname),
+            isNamedAccount: isNamed,
+            peerUserId: row.live_user_id
+              ? String(row.live_user_id)
+              : row.contact_user_id
+                ? String(row.contact_user_id)
+                : null,
+            registered: Boolean(row.live_user_id || row.contact_user_id),
+            createdAt: String(row.created_at),
+          };
+        }),
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحميل جهات الاتصال.');
@@ -1123,34 +1215,79 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       return;
     }
 
-    const { numioNumber, nickname } = parsed.data;
-    if (numioNumber === req.user!.numioNumber) {
-      res.status(400).json({ error: 'لا يمكنك إضافة رقمك الشخصي إلى جهات الاتصال.' });
-      return;
-    }
+    const rawInput = (parsed.data.identifier ?? parsed.data.numioNumber ?? '').trim();
+    const { nickname } = parsed.data;
 
     try {
       const sql = getSql();
-      const peerRows = await sql`
-        SELECT id FROM users WHERE numio_number = ${numioNumber} LIMIT 1
-      `;
-      const peerId = peerRows[0]?.id ? String(peerRows[0].id) : null;
-      const finalName = nickname && nickname.length > 0 ? nickname : numioNumber;
+      const digitsOnly = normalizeNumioNumber(rawInput);
+      const isDirectNumber = /^\d{11}$/.test(digitsOnly) && /^[\d\s]+$/.test(rawInput);
+
+      let resolvedNumber = '';
+      let peerRow: Record<string, unknown> | null = null;
+
+      if (isDirectNumber) {
+        resolvedNumber = digitsOnly;
+        const peerRows = await sql`
+          SELECT id, numio_number, display_name, COALESCE(is_named_account, FALSE) AS is_named_account
+          FROM users
+          WHERE numio_number = ${resolvedNumber}
+          LIMIT 1
+        `;
+        peerRow = (peerRows[0] as Record<string, unknown>) ?? null;
+      } else {
+        // Resolve exact official name of an admin-created named account
+        const peerRows = await sql`
+          SELECT id, numio_number, display_name, is_named_account
+          FROM users
+          WHERE is_named_account = TRUE
+            AND LOWER(BTRIM(display_name)) = LOWER(BTRIM(${rawInput}))
+          LIMIT 1
+        `;
+        if (peerRows.length === 0) {
+          res.status(400).json({
+            error: 'أدخل رقم Numio مكوناً من 11 رقماً أو اسماً رسمياً مطابقاً لحساب معتمد.',
+          });
+          return;
+        }
+        peerRow = peerRows[0] as Record<string, unknown>;
+        resolvedNumber = String(peerRow.numio_number);
+      }
+
+      if (resolvedNumber === req.user!.numioNumber) {
+        res.status(400).json({ error: 'لا يمكنك إضافة حسابك الشخصي إلى جهات الاتصال.' });
+        return;
+      }
+
+      const peerId = peerRow?.id ? String(peerRow.id) : null;
+      const isNamedAccount = Boolean(peerRow?.is_named_account);
+      const officialName = peerRow?.display_name ? String(peerRow.display_name).trim() : '';
+
+      // Server strictly locks the official name for named accounts (cannot be overridden by other party)
+      const finalName = isNamedAccount
+        ? officialName || resolvedNumber
+        : nickname && nickname.length > 0
+          ? nickname
+          : resolvedNumber;
 
       const existing = await sql`
         SELECT id FROM contacts
-        WHERE owner_user_id = ${req.user!.id} AND contact_numio_number = ${numioNumber}
+        WHERE owner_user_id = ${req.user!.id} AND contact_numio_number = ${resolvedNumber}
         LIMIT 1
       `;
       if (existing.length > 0) {
-        res.status(409).json({ error: 'هذا الرقم مضاف بالفعل إلى جهات اتصالك.' });
+        res.status(409).json({
+          error: isNamedAccount
+            ? 'هذا الحساب مضاف بالفعل إلى جهات اتصالك.'
+            : 'هذا الرقم مضاف بالفعل إلى جهات اتصالك.',
+        });
         return;
       }
 
       const id = crypto.randomUUID();
       const inserted = await sql`
         INSERT INTO contacts (id, owner_user_id, contact_user_id, contact_numio_number, nickname)
-        VALUES (${id}, ${req.user!.id}, ${peerId}, ${numioNumber}, ${finalName})
+        VALUES (${id}, ${req.user!.id}, ${peerId}, ${resolvedNumber}, ${finalName})
         RETURNING id, contact_numio_number, nickname, created_at
       `;
       const row = inserted[0];
@@ -1160,6 +1297,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           id: String(row.id),
           numioNumber: String(row.contact_numio_number),
           nickname: String(row.nickname),
+          isNamedAccount,
+          peerUserId: peerId,
           registered: Boolean(peerId),
           createdAt: String(row.created_at),
         },
@@ -1203,7 +1342,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     try {
       const sql = getSql();
       const contactRows = await sql`
-        SELECT c.id, c.contact_numio_number, c.nickname, u.id AS peer_id
+        SELECT c.id, c.contact_numio_number, c.nickname,
+               u.id AS peer_id,
+               u.display_name AS peer_display_name,
+               COALESCE(u.is_named_account, FALSE) AS peer_is_named
         FROM contacts c
         LEFT JOIN users u ON u.numio_number = c.contact_numio_number
         WHERE c.id = ${contactId} AND c.owner_user_id = ${req.user!.id}
@@ -1217,17 +1359,24 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
       const contact = contactRows[0];
       const peerNumber = String(contact.contact_numio_number);
-      const nickname = String(contact.nickname);
+      const peerIsNamed = Boolean(contact.peer_is_named);
+      const peerDisplayName = contact.peer_display_name
+        ? String(contact.peer_display_name).trim()
+        : '';
+      const nickname =
+        peerIsNamed && peerDisplayName ? peerDisplayName : String(contact.nickname);
+      const peerSubtitle = peerIsNamed ? 'حساب بالاسم' : peerNumber;
       const peerId = contact.peer_id ? String(contact.peer_id) : null;
       const threadId = `${req.user!.id}-num-${peerNumber}`;
       const initials = nickname.trim().slice(0, 1) || 'N';
 
       await sql`
         INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
-        VALUES (${threadId}, ${req.user!.id}, ${peerId}, ${peerNumber}, ${nickname}, ${initials}, '', ${peerNumber}, 0)
+        VALUES (${threadId}, ${req.user!.id}, ${peerId}, ${peerNumber}, ${nickname}, ${initials}, '', ${peerSubtitle}, 0)
         ON CONFLICT (id) DO UPDATE
         SET name = EXCLUDED.name,
             initials = EXCLUDED.initials,
+            subtitle = EXCLUDED.subtitle,
             peer_user_id = COALESCE(EXCLUDED.peer_user_id, threads.peer_user_id)
       `;
 
@@ -1254,7 +1403,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     try {
       const sql = getSql();
       const [peerRows, contactRows, blockedByMeRows] = await Promise.all([
-        sql`SELECT id FROM users WHERE numio_number = ${peerNumber} LIMIT 1`,
+        sql`
+          SELECT id, display_name, COALESCE(is_named_account, FALSE) AS is_named_account
+          FROM users WHERE numio_number = ${peerNumber} LIMIT 1
+        `,
         sql`
           SELECT nickname FROM contacts
           WHERE owner_user_id = ${req.user!.id} AND contact_numio_number = ${peerNumber}
@@ -1268,9 +1420,16 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       ]);
 
       const peerUserId = peerRows[0]?.id ? String(peerRows[0].id) : null;
+      const peerIsNamed = Boolean(peerRows[0]?.is_named_account);
+      const peerOfficialName = peerRows[0]?.display_name
+        ? String(peerRows[0].display_name).trim()
+        : '';
       const registered = Boolean(peerUserId);
       const savedNickname = contactRows[0]?.nickname ? String(contactRows[0].nickname).trim() : '';
-      const nickname = savedNickname || peerNumber;
+      const nickname = peerIsNamed
+        ? peerOfficialName || peerNumber
+        : savedNickname || peerNumber;
+      const peerSubtitle = peerIsNamed ? 'حساب بالاسم' : peerNumber;
       const blockedByMe = blockedByMeRows.length > 0;
 
       let blockedByPeer = false;
@@ -1290,10 +1449,11 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         const initials = nickname.trim().slice(0, 1) || 'N';
         await sql`
           INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
-          VALUES (${candidateThreadId}, ${req.user!.id}, ${peerUserId}, ${peerNumber}, ${nickname}, ${initials}, '', ${peerNumber}, 0)
+          VALUES (${candidateThreadId}, ${req.user!.id}, ${peerUserId}, ${peerNumber}, ${nickname}, ${initials}, '', ${peerSubtitle}, 0)
           ON CONFLICT (id) DO UPDATE
           SET name = EXCLUDED.name,
               initials = EXCLUDED.initials,
+              subtitle = EXCLUDED.subtitle,
               peer_user_id = COALESCE(EXCLUDED.peer_user_id, threads.peer_user_id)
         `;
         threadId = candidateThreadId;
@@ -1311,6 +1471,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         peerUserId,
         numioNumber: peerNumber,
         nickname,
+        isNamedAccount: peerIsNamed,
         registered,
         blockedByMe,
         blockedByPeer,
@@ -1584,9 +1745,16 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           const senderNumber = req.user!.numioNumber;
           const peerThreadId = `${peerUserId}-num-${senderNumber}`;
           const peerMsgId = crypto.randomUUID();
+          const senderLabel = req.user!.isNamedAccount
+            ? req.user!.displayName.trim() || senderNumber
+            : senderNumber;
+          const senderInitials = req.user!.isNamedAccount
+            ? senderLabel.slice(0, 1) || 'N'
+            : 'N';
+          const senderSubtitle = req.user!.isNamedAccount ? 'حساب بالاسم' : senderNumber;
           await sql`
             INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
-            VALUES (${peerThreadId}, ${peerUserId}, ${req.user!.id}, ${senderNumber}, ${senderNumber}, 'N', '', ${senderNumber}, 0)
+            VALUES (${peerThreadId}, ${peerUserId}, ${req.user!.id}, ${senderNumber}, ${senderLabel}, ${senderInitials}, '', ${senderSubtitle}, 0)
             ON CONFLICT (id) DO NOTHING
           `;
           await sql`
@@ -1758,9 +1926,16 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           const senderNumber = req.user!.numioNumber;
           const peerThreadId = `${validPeerId}-num-${senderNumber}`;
           const peerMsgId = crypto.randomUUID();
+          const senderLabel = req.user!.isNamedAccount
+            ? req.user!.displayName.trim() || senderNumber
+            : senderNumber;
+          const senderInitials = req.user!.isNamedAccount
+            ? senderLabel.slice(0, 1) || 'N'
+            : 'N';
+          const senderSubtitle = req.user!.isNamedAccount ? 'حساب بالاسم' : senderNumber;
           await sql`
             INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
-            VALUES (${peerThreadId}, ${validPeerId}, ${req.user!.id}, ${senderNumber}, ${senderNumber}, 'N', '', ${senderNumber}, 0)
+            VALUES (${peerThreadId}, ${validPeerId}, ${req.user!.id}, ${senderNumber}, ${senderLabel}, ${senderInitials}, '', ${senderSubtitle}, 0)
             ON CONFLICT (id) DO NOTHING
           `;
           await sql`
@@ -2712,6 +2887,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           u.is_banned,
           u.ban_reason,
           u.banned_at,
+          COALESCE(u.is_named_account, FALSE) AS is_named_account,
           u.created_at,
           (SELECT COUNT(*)::int FROM sessions s WHERE s.user_id = u.id AND s.revoked_at IS NULL AND s.expires_at > NOW()) AS active_sessions,
           (SELECT COUNT(*)::int FROM messages m WHERE m.user_id = u.id AND m.sender = 'me') AS sent_messages,
@@ -2726,6 +2902,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             OR (${status} = 'active' AND u.is_banned = FALSE)
             OR (${status} = 'with_email' AND u.email IS NOT NULL)
             OR (${status} = 'with_2fa' AND u.totp_enabled = TRUE)
+            OR (${status} = 'named' AND COALESCE(u.is_named_account, FALSE) = TRUE)
           )
         ORDER BY u.created_at DESC
         LIMIT ${limit} OFFSET ${offset}
@@ -2740,6 +2917,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             OR (${status} = 'active' AND u.is_banned = FALSE)
             OR (${status} = 'with_email' AND u.email IS NOT NULL)
             OR (${status} = 'with_2fa' AND u.totp_enabled = TRUE)
+            OR (${status} = 'named' AND COALESCE(u.is_named_account, FALSE) = TRUE)
           )
       `;
 
@@ -2752,6 +2930,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           email: r.email ? String(r.email) : null,
           hasPassword: Boolean(r.has_password),
           totpEnabled: Boolean(r.totp_enabled),
+          isNamedAccount: Boolean(r.is_named_account),
           isBanned: Boolean(r.is_banned),
           banReason: r.ban_reason ? String(r.ban_reason) : null,
           bannedAt: r.banned_at ? String(r.banned_at) : null,
@@ -2788,6 +2967,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         mode: z.enum(['custom', 'random']).default('custom'),
         numioNumber: numioNumberSchema.optional(),
         displayName: z.string().trim().min(2, 'الاسم يجب أن يتكون من حرفين على الأقل.').max(50).optional(),
+        isNamedAccount: z.boolean().default(false),
         password: z
           .string()
           .min(6, 'كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.')
@@ -2804,6 +2984,11 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'بيانات غير صالحة.' });
+      return;
+    }
+
+    if (parsed.data.isNamedAccount && (!parsed.data.displayName || parsed.data.displayName.trim().length < 2)) {
+      res.status(400).json({ error: 'يجب إدخال اسم رسمي للحساب (حرفين على الأقل).' });
       return;
     }
 
@@ -2834,6 +3019,20 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         return;
       }
 
+      if (parsed.data.isNamedAccount && parsed.data.displayName) {
+        const cleanOfficial = parsed.data.displayName.trim();
+        const nameTaken = await sql`
+          SELECT 1 FROM users
+          WHERE is_named_account = TRUE
+            AND LOWER(BTRIM(display_name)) = LOWER(BTRIM(${cleanOfficial}))
+          LIMIT 1
+        `;
+        if (nameTaken.length > 0) {
+          res.status(409).json({ error: 'يوجد حساب بالاسم بنفس هذا الاسم الرسمي بالفعل.' });
+          return;
+        }
+      }
+
       const normalizedEmail = parsed.data.email ? parsed.data.email.trim().toLowerCase() : null;
       if (normalizedEmail) {
         const emailExists = await sql`
@@ -2847,19 +3046,21 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
       const userId = crypto.randomUUID();
       const displayName = parsed.data.displayName?.trim() || finalNumber;
+      const isNamedAccount = Boolean(parsed.data.isNamedAccount);
       const passwordHash = await hashPassword(parsed.data.password);
 
       await sql`
-        INSERT INTO users (id, numio_number, display_name, email, password_hash)
-        VALUES (${userId}, ${finalNumber}, ${displayName}, ${normalizedEmail}, ${passwordHash})
+        INSERT INTO users (id, numio_number, display_name, email, password_hash, is_named_account)
+        VALUES (${userId}, ${finalNumber}, ${displayName}, ${normalizedEmail}, ${passwordHash}, ${isNamedAccount})
       `;
 
       await writeAdminAuditLog({
         actorLabel: adminActorLabel(req),
-        action: 'إنشاء حساب مستخدم',
+        action: isNamedAccount ? 'إنشاء حساب بالاسم' : 'إنشاء حساب مستخدم',
         target: finalNumber,
-        details:
-          parsed.data.mode === 'random'
+        details: isNamedAccount
+          ? `اسم رسمي: ${displayName} · ${parsed.data.mode === 'random' ? 'رقم عشوائي' : 'رقم مخصص'}`
+          : parsed.data.mode === 'random'
             ? `توليد عشوائي · ${displayName}`
             : `رقم فوري · ${displayName}`,
       });
@@ -2872,6 +3073,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           email: normalizedEmail,
           hasPassword: true,
           totpEnabled: false,
+          isNamedAccount,
           isBanned: false,
           banReason: null,
           bannedAt: null,
@@ -2908,6 +3110,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       .object({
         displayName: z.string().trim().min(2).max(50).optional(),
         newNumioNumber: numioNumberSchema.optional(),
+        isNamedAccount: z.boolean().optional(),
         isBanned: z.boolean().optional(),
         banReason: z.string().trim().max(200).nullable().optional(),
         disableTwoFactor: z.boolean().optional(),
@@ -2923,7 +3126,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     try {
       const sql = getSql();
       const targetRows = await sql`
-        SELECT id, numio_number, display_name FROM users WHERE id = ${userId} LIMIT 1
+        SELECT id, numio_number, display_name, COALESCE(is_named_account, FALSE) AS is_named_account
+        FROM users WHERE id = ${userId} LIMIT 1
       `;
       if (targetRows.length === 0) {
         res.status(404).json({ error: 'المستخدم غير موجود.' });
@@ -2931,7 +3135,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
       const oldNumber = String(targetRows[0].numio_number ?? '');
       const oldDisplayName = String(targetRows[0].display_name ?? '');
+      const oldIsNamed = Boolean(targetRows[0].is_named_account);
       let effectiveNumber = oldNumber;
+      let effectiveDisplayName = oldDisplayName;
+      let effectiveIsNamed = oldIsNamed;
       let numberChanged = false;
 
       if (parsed.data.isBanned === true && isAdminNumber(oldNumber)) {
@@ -3007,14 +3214,66 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         numberChanged = true;
       }
 
+      if (typeof parsed.data.isNamedAccount === 'boolean') {
+        effectiveIsNamed = parsed.data.isNamedAccount;
+      }
+
       if (parsed.data.displayName) {
         const nextName =
           numberChanged && parsed.data.displayName === oldNumber && oldDisplayName === oldNumber
             ? effectiveNumber
             : parsed.data.displayName;
-        await sql`UPDATE users SET display_name = ${nextName} WHERE id = ${userId}`;
+        effectiveDisplayName = nextName;
       } else if (numberChanged && oldDisplayName === oldNumber) {
-        await sql`UPDATE users SET display_name = ${effectiveNumber} WHERE id = ${userId}`;
+        effectiveDisplayName = effectiveNumber;
+      }
+
+      if (effectiveIsNamed && (!effectiveDisplayName.trim() || effectiveDisplayName.trim().length < 2)) {
+        res.status(400).json({ error: 'يجب تحديد اسم رسمي لا يقل عن حرفين للحساب بالاسم.' });
+        return;
+      }
+
+      if (effectiveIsNamed && (effectiveDisplayName !== oldDisplayName || effectiveIsNamed !== oldIsNamed)) {
+        const nameTaken = await sql`
+          SELECT 1 FROM users
+          WHERE is_named_account = TRUE
+            AND id <> ${userId}
+            AND LOWER(BTRIM(display_name)) = LOWER(BTRIM(${effectiveDisplayName}))
+          LIMIT 1
+        `;
+        if (nameTaken.length > 0) {
+          res.status(409).json({ error: 'يوجد حساب بالاسم بنفس هذا الاسم الرسمي بالفعل.' });
+          return;
+        }
+      }
+
+      if (effectiveDisplayName !== oldDisplayName) {
+        await sql`UPDATE users SET display_name = ${effectiveDisplayName} WHERE id = ${userId}`;
+      }
+      if (effectiveIsNamed !== oldIsNamed) {
+        await sql`UPDATE users SET is_named_account = ${effectiveIsNamed} WHERE id = ${userId}`;
+      }
+
+      if (effectiveIsNamed && (effectiveDisplayName !== oldDisplayName || effectiveIsNamed !== oldIsNamed || numberChanged)) {
+        const initials = effectiveDisplayName.trim().slice(0, 1) || 'N';
+        await sql`
+          UPDATE contacts
+          SET nickname = ${effectiveDisplayName}
+          WHERE contact_user_id = ${userId} OR contact_numio_number = ${effectiveNumber}
+        `;
+        await sql`
+          UPDATE threads
+          SET name = ${effectiveDisplayName},
+              initials = ${initials},
+              subtitle = 'حساب بالاسم'
+          WHERE peer_user_id = ${userId} OR peer_numio_number = ${effectiveNumber}
+        `;
+      } else if (!effectiveIsNamed && oldIsNamed) {
+        await sql`
+          UPDATE threads
+          SET subtitle = COALESCE(peer_numio_number, subtitle)
+          WHERE peer_user_id = ${userId} OR peer_numio_number = ${effectiveNumber}
+        `;
       }
 
       if (typeof parsed.data.isBanned === 'boolean') {
@@ -3071,7 +3330,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           : (parsed.data.banReason ?? parsed.data.displayName ?? null),
       });
 
-      res.json({ ok: true, numioNumber: effectiveNumber });
+      res.json({ ok: true, numioNumber: effectiveNumber, isNamedAccount: effectiveIsNamed });
     } catch (err) {
       const pgCode =
         typeof err === 'object' && err !== null && 'code' in err

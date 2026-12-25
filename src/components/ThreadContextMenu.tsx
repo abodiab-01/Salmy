@@ -99,8 +99,13 @@ export function ThreadContextMenu({
             >
               {thread.name}
             </p>
-            <p className="truncate text-[11.5px] text-[#64748B]" dir={thread.peerNumioNumber ? 'ltr' : undefined}>
-              {thread.peerNumioNumber || thread.subtitle}
+            <p
+              className="truncate text-[11.5px] text-[#64748B]"
+              dir={!thread.isNamedAccount && thread.peerNumioNumber ? 'ltr' : undefined}
+            >
+              {thread.isNamedAccount
+                ? 'حساب بالاسم'
+                : thread.peerNumioNumber || thread.subtitle}
             </p>
           </div>
         </div>
@@ -114,7 +119,9 @@ export function ThreadContextMenu({
               className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#EFF4FF]"
             >
               <UserPlus className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>إضافة إلى جهات الاتصال</span>
+              <span>
+                {thread.isNamedAccount ? 'حفظ' : 'إضافة إلى جهات الاتصال'}
+              </span>
             </button>
           )}
 

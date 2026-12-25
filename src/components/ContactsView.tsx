@@ -371,13 +371,24 @@ export function ContactsView({
                 : contact.nickname}
             </p>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0 text-[12px] text-[#64748B]">
-              {!isNumberAsName && !isTyping && !lastSeenText && (
+              {contact.isNamedAccount ? (
                 <>
-                  <span className="font-id" dir="ltr">
-                    {formatNumioNumber(contact.numioNumber)}
+                  <span className="rounded bg-[#F5F3FF] px-1.5 py-0.5 text-[10.5px] font-medium text-[#6D28D9]">
+                    حساب بالاسم
                   </span>
-                  <span aria-hidden="true">·</span>
+                  {(isTyping || isOnline || lastSeenText) && <span aria-hidden="true">·</span>}
                 </>
+              ) : (
+                !isNumberAsName &&
+                !isTyping &&
+                !lastSeenText && (
+                  <>
+                    <span className="font-id" dir="ltr">
+                      {formatNumioNumber(contact.numioNumber)}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )
               )}
               <span
                 className={
@@ -480,7 +491,10 @@ export function ContactsView({
                   role="menuitem"
                   onClick={() => {
                     setOpenMenuId(null);
-                    void handleCopyNumber(contact.numioNumber, contact.id);
+                    void handleCopyNumber(
+                      contact.isNamedAccount ? contact.nickname : contact.numioNumber,
+                      contact.id
+                    );
                   }}
                   className="flex w-full items-center gap-2.5 px-3 py-2.5 text-right text-[12.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F8FAFC]"
                 >
@@ -489,7 +503,9 @@ export function ContactsView({
                   ) : (
                     <Copy className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
                   )}
-                  <span>{isCopied ? 'تم النسخ' : 'نسخ الرقم'}</span>
+                  <span>
+                    {isCopied ? 'تم النسخ' : contact.isNamedAccount ? 'نسخ الاسم' : 'نسخ الرقم'}
+                  </span>
                 </button>
                 <button
                   type="button"
