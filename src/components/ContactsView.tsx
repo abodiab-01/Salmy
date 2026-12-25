@@ -267,8 +267,8 @@ export function ContactsView({
     e.preventDefault();
     if (blockingManual) return;
     const clean = toEnglishDigits(blockNumberInput).replace(/\D/g, '');
-    if (!/^\d{11}$/.test(clean)) {
-      setBlockError('أدخل رقم Numio صحيحاً مكوناً من 11 رقماً.');
+    if (!/^\d{1,20}$/.test(clean)) {
+      setBlockError('أدخل رقم Numio صحيحاً (أرقام 0-9).');
       return;
     }
     setBlockError('');
@@ -687,7 +687,7 @@ export function ContactsView({
                     setBlockNumberInput(
                       toEnglishDigits(e.target.value)
                         .replace(/[^\d\s]/g, '')
-                        .slice(0, 14)
+                        .slice(0, 24)
                     );
                     setBlockError('');
                   }}

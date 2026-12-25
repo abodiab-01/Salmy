@@ -14,11 +14,11 @@ interface QrScannerModalProps {
  */
 function extractNumioNumber(raw: string): string | null {
   const trimmed = raw.trim();
-  const prefixed = trimmed.match(/^numio:(\d{11})$/i);
+  const prefixed = trimmed.match(/^numio:(\d{1,20})$/i);
   if (prefixed) return prefixed[1];
 
   const digitsOnly = trimmed.replace(/\s+/g, '');
-  if (/^\d{11}$/.test(digitsOnly)) return digitsOnly;
+  if (/^\d{1,20}$/.test(digitsOnly)) return digitsOnly;
 
   return null;
 }
@@ -53,7 +53,7 @@ export function QrScannerModal({ isOpen, onScan, onClose }: QrScannerModalProps)
       if (handledRef.current) return;
       const number = extractNumioNumber(payload);
       if (!number) {
-        setError('هذا الرمز لا يحتوي على رقم Numio صالح (مكون من 11 رقماً).');
+        setError('هذا الرمز لا يحتوي على رقم Numio صالح.');
         return;
       }
       handledRef.current = true;

@@ -25,8 +25,9 @@ interface AccountViewProps {
   onNotify: (message: string) => void;
 }
 
-function splitNumioGroups(num: string): [string, string, string] {
-  const digits = num.replace(/\D/g, '').padEnd(11, '•').slice(0, 11);
+function splitNumioGroups(num: string): [string, string, string] | null {
+  const digits = num.replace(/\D/g, '');
+  if (digits.length !== 11) return null;
   return [digits.slice(0, 3), digits.slice(3, 7), digits.slice(7, 11)];
 }
 
@@ -74,7 +75,7 @@ export function AccountView({
     }
   };
 
-  const [g1, g2, g3] = splitNumioGroups(user.numioNumber);
+  const groups = splitNumioGroups(user.numioNumber);
 
   return (
     <div className="h-full w-full overflow-y-auto bg-[#F4F5F7] pb-24">
@@ -107,11 +108,17 @@ export function AccountView({
                   dir="ltr"
                   className="font-id flex flex-wrap items-center justify-end gap-2 text-[22px] font-semibold tracking-[0.05em] sm:text-[27px] md:justify-end"
                 >
-                  <span className="text-[#1D63ED] dark:text-[#60A5FA]">{g1}</span>
-                  <span className="h-4 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
-                  <span className="text-[#0D1117] dark:text-white">{g2}</span>
-                  <span className="h-4 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
-                  <span className="text-[#0D1117] dark:text-white">{g3}</span>
+                  {groups ? (
+                    <>
+                      <span className="text-[#1D63ED] dark:text-[#60A5FA]">{groups[0]}</span>
+                      <span className="h-4 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
+                      <span className="text-[#0D1117] dark:text-white">{groups[1]}</span>
+                      <span className="h-4 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
+                      <span className="text-[#0D1117] dark:text-white">{groups[2]}</span>
+                    </>
+                  ) : (
+                    <span className="text-[#1D63ED] dark:text-[#60A5FA]">{user.numioNumber}</span>
+                  )}
                 </h2>
                 {user.isVerified && <VerifiedBadge size="md" />}
               </div>

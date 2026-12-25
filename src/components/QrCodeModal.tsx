@@ -10,8 +10,9 @@ interface QrCodeModalProps {
   onClose: () => void;
 }
 
-function splitNumio(raw: string): [string, string, string] {
-  const clean = raw.replace(/\D/g, '').padEnd(11, '•').slice(0, 11);
+function splitNumio(raw: string): [string, string, string] | null {
+  const clean = raw.replace(/\D/g, '');
+  if (clean.length !== 11) return null;
   return [clean.slice(0, 3), clean.slice(3, 7), clean.slice(7, 11)];
 }
 
@@ -58,7 +59,7 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
 
   if (!isOpen) return null;
 
-  const [g1, g2, g3] = splitNumio(numioNumber);
+  const groups = splitNumio(numioNumber);
 
   const handleCopy = async () => {
     try {
@@ -143,11 +144,17 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
                 displayName && displayName !== numioNumber ? 'mt-1' : 'mt-4'
               } font-id flex items-center justify-center gap-2 text-[20px] font-medium tracking-[0.06em]`}
             >
-              <span className="text-[#60A5FA]">{g1}</span>
-              <span className="h-4 w-px bg-white/20" aria-hidden="true" />
-              <span className="text-white">{g2}</span>
-              <span className="h-4 w-px bg-white/20" aria-hidden="true" />
-              <span className="text-white">{g3}</span>
+              {groups ? (
+                <>
+                  <span className="text-[#60A5FA]">{groups[0]}</span>
+                  <span className="h-4 w-px bg-white/20" aria-hidden="true" />
+                  <span className="text-white">{groups[1]}</span>
+                  <span className="h-4 w-px bg-white/20" aria-hidden="true" />
+                  <span className="text-white">{groups[2]}</span>
+                </>
+              ) : (
+                <span className="text-[#60A5FA]">{numioNumber}</span>
+              )}
             </div>
           </div>
 

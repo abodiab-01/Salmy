@@ -183,8 +183,8 @@ export function AuthModal({
     if (submitting) return;
 
     const cleanNum = toEnglishDigits(loginNumber).replace(/\D/g, '');
-    if (!/^\d{11}$/.test(cleanNum)) {
-      setError('يرجى إدخال رقم Numio صحيح مكون من 11 رقماً.');
+    if (!/^\d{1,20}$/.test(cleanNum)) {
+      setError('يرجى إدخال رقم Numio صحيح (أرقام 0-9).');
       return;
     }
 
@@ -610,7 +610,7 @@ export function AuthModal({
                               dir="ltr"
                               className="font-id text-[11.5px] text-[#687382]"
                             >
-                              {cleanLoginDigits.length}/11
+                              {cleanLoginDigits.length > 0 ? `${cleanLoginDigits.length} خانة` : '0-9'}
                             </span>
                           </div>
                           <input
@@ -623,7 +623,7 @@ export function AuthModal({
                               setLoginNumber(
                                 toEnglishDigits(e.target.value)
                                   .replace(/[^\d\s]/g, '')
-                                  .slice(0, 14)
+                                  .slice(0, 24)
                               );
                               setError('');
                             }}
@@ -636,7 +636,7 @@ export function AuthModal({
                               <span
                                 key={idx}
                                 className={`h-[2px] flex-1 transition-colors duration-150 ${
-                                  idx < cleanLoginDigits.length ? 'bg-[#1D63ED]' : 'bg-[#E4E8EE]'
+                                  idx < Math.min(cleanLoginDigits.length, 11) ? 'bg-[#1D63ED]' : 'bg-[#E4E8EE]'
                                 }`}
                               />
                             ))}

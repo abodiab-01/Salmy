@@ -2112,7 +2112,7 @@ export function NumioAppShell({
     if (!addContactOpen) return;
     const raw = newContactNumber.trim();
     const digitsOnly = toEnglishDigits(raw).replace(/\D/g, '');
-    const isCompleteNum = /^\d{11}$/.test(digitsOnly) && /^[\d\s]+$/.test(raw);
+    const isCompleteNum = /^\d{1,20}$/.test(digitsOnly) && /^[\d\s]+$/.test(raw);
     const isNameCandidate = raw.length >= 2 && !/^[\d\s]+$/.test(raw);
     if (!isCompleteNum && !isNameCandidate) {
       setMatchedNamedAccount(null);
@@ -2154,10 +2154,10 @@ export function NumioAppShell({
     if (addingContact) return;
     const rawInput = newContactNumber.trim();
     const cleanNum = toEnglishDigits(rawInput).replace(/\D/g, '');
-    const isCompleteNumber = /^\d{11}$/.test(cleanNum) && /^[\d\s]+$/.test(rawInput);
+    const isCompleteNumber = /^\d{1,20}$/.test(cleanNum) && /^[\d\s]+$/.test(rawInput);
 
     if (!isCompleteNumber && rawInput.length < 2) {
-      setAddContactError('أدخل رقم Numio مكوناً من 11 رقماً أو اسم الحساب الرسمي.');
+      setAddContactError('أدخل رقم Numio (أرقام 0-9) أو اسم الحساب الرسمي.');
       return;
     }
 

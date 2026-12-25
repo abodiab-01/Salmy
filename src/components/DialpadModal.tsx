@@ -26,15 +26,17 @@ interface DialpadModalProps {
   onCall: (numioNumber: string) => Promise<void>;
 }
 
-const MAX_DIGITS = 11;
+const MAX_DIGITS = 20;
+const METER_SLOTS = 11;
 
 const KEYPAD_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 
 function formatDialDisplay(digits: string): string {
   if (!digits) return '';
-  if (digits.length <= 3) return digits;
-  if (digits.length <= 7) return `${digits.slice(0, 3)} ${digits.slice(3)}`;
-  return `${digits.slice(0, 3)} ${digits.slice(3, 7)} ${digits.slice(7, 11)}`;
+  if (digits.length === 11) {
+    return `${digits.slice(0, 3)} ${digits.slice(3, 7)} ${digits.slice(7, 11)}`;
+  }
+  return digits;
 }
 
 function triggerTapHaptic(): void {
@@ -87,39 +89,42 @@ export function DialpadModal({
   }, [saveExpanded]);
 
   const matchedContact = useMemo(() => {
-    if (digits.length !== MAX_DIGITS) return null;
+    if (digits.length === 0) return null;
     return contacts.find((c) => c.numioNumber === digits) ?? null;
   }, [contacts, digits]);
 
-  const isOwnNumber = digits.length === MAX_DIGITS && digits === ownNumioNumber;
-  const isComplete = digits.length === MAX_DIGITS;
+  const isOwnNumber = digits.length > 0 && digits === ownNumioNumber;
+  const isComplete = digits.length >= 1;
   const isNamedPeer = Boolean(lookupResult?.isNamedAccount && lookupResult?.officialName);
   const isMatchedOnline = Boolean(
     matchedContact?.peerUserId && onlineUserIds.has(matchedContact.peerUserId)
   );
   const canAct = isComplete && !isOwnNumber && busyAction === null;
 
-  // Lookup complete numbers to detect official named accounts before saving
+  // Lookup entered numbers to detect official named or verified accounts before saving
   useEffect(() => {
     if (!isOpen || !isComplete || isOwnNumber || !onLookupNumber) {
       setLookupResult(null);
       return;
     }
     let cancelled = false;
-    onLookupNumber(digits)
-      .then((res) => {
-        if (!cancelled) {
-          setLookupResult(res);
-          if (res.isNamedAccount) {
-            setSaveExpanded(false);
+    const timer = window.setTimeout(() => {
+      onLookupNumber(digits)
+        .then((res) => {
+          if (!cancelled) {
+            setLookupResult(res);
+            if (res.isNamedAccount) {
+              setSaveExpanded(false);
+            }
           }
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setLookupResult(null);
-      });
+        })
+        .catch(() => {
+          if (!cancelled) setLookupResult(null);
+        });
+    }, 240);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [digits, isComplete, isOpen, isOwnNumber, onLookupNumber]);
 
@@ -390,20 +395,22 @@ export function DialpadModal({
                 aria-label="رقم Numio المدخل"
               >
                 {digits.length === 0 ? (
-                  'أدخل رقم Numio (11 رقماً)'
-                ) : (
+                  'أدخل رقم Numio (0-9)'
+                ) : digits.length === 11 ? (
                   <span>
                     <span className="text-[#60A5FA]">{formatDialDisplay(digits).slice(0, 3)}</span>
                     <span>{formatDialDisplay(digits).slice(3)}</span>
                   </span>
+                ) : (
+                  <span className="text-white">{digits}</span>
                 )}
               </div>
 
-              {/* 11-slot minimal progress meter */}
+              {/* Minimal progress meter */}
               <div className="mt-3 flex items-center justify-between gap-3">
                 <div className="flex flex-1 items-center gap-1" dir="ltr" aria-hidden="true">
-                  {Array.from({ length: MAX_DIGITS }).map((_, idx) => {
-                    const filled = idx < digits.length;
+                  {Array.from({ length: METER_SLOTS }).map((_, idx) => {
+                    const filled = idx < Math.min(digits.length, METER_SLOTS);
                     return (
                       <span
                         key={idx}
@@ -424,7 +431,7 @@ export function DialpadModal({
                   dir="ltr"
                   className="font-id shrink-0 text-[11px] font-medium text-white/60"
                 >
-                  {digits.length}/{MAX_DIGITS}
+                  {digits.length > 0 ? `${digits.length} خانة` : '0-9'}
                 </span>
               </div>
             </div>

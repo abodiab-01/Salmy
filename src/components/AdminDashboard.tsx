@@ -556,12 +556,12 @@ export function AdminDashboard({
     setCreateError('');
 
     const cleanNum = toEnglishDigits(createNumber).replace(/\D/g, '');
-    if (createMode === 'custom' && !/^\d{11}$/.test(cleanNum)) {
-      setCreateError('يرجى إدخال رقم Numio مكون من 11 رقماً.');
+    if (createMode === 'custom' && !/^\d{1,20}$/.test(cleanNum)) {
+      setCreateError('يرجى إدخال رقم يحتوي على أرقام (0-9) فقط — خانة واحدة على الأقل.');
       return;
     }
-    if (cleanNum && !/^\d{11}$/.test(cleanNum)) {
-      setCreateError('رقم Numio يجب أن يتكون من 11 رقماً.');
+    if (cleanNum && !/^\d{1,20}$/.test(cleanNum)) {
+      setCreateError('الرقم يجب أن يحتوي على أرقام (0-9) فقط بحد أقصى 20 خانة.');
       return;
     }
     if (createIsNamed && createDisplayName.trim().length < 2) {
@@ -643,8 +643,8 @@ export function AdminDashboard({
         !selectedUser.isAdmin && cleanNewNumber !== selectedUser.numioNumber;
 
       if (wantsNumberChange) {
-        if (!/^\d{11}$/.test(cleanNewNumber)) {
-          showToast('رقم Numio الجديد يجب أن يتكون من 11 رقماً.', 'err');
+        if (!/^\d{1,20}$/.test(cleanNewNumber)) {
+          showToast('رقم Numio الجديد يجب أن يحتوي على أرقام (0-9) فقط (خانة واحدة على الأقل).', 'err');
           setUserActionBusy(false);
           return;
         }
@@ -2384,21 +2384,21 @@ export function AdminDashboard({
                 {!selectedUser.isAdmin && (
                   <div>
                     <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
-                      رقم Numio (11 رقماً)
+                      رقم Numio (أرقام 0-9)
                     </label>
                     <div className="flex items-center gap-2">
                       <input
                         type="text"
                         dir="ltr"
                         inputMode="numeric"
-                        maxLength={11}
+                        maxLength={20}
                         value={editNumioNumber}
                         onChange={(e) =>
                           setEditNumioNumber(
-                            toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 11)
+                            toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 20)
                           )
                         }
-                        placeholder="01XXXXXXXXX"
+                        placeholder="مثال: 1 أو 550 أو 01234567890"
                         className="h-9.5 flex-1 rounded-lg border border-[#DCE2EA] px-3 text-left text-[13px] font-medium tracking-wider tabular-nums focus:border-[#1D63ED] focus:outline-none"
                       />
                       <button
@@ -2683,7 +2683,9 @@ export function AdminDashboard({
               {/* Mode Toggle */}
               <div>
                 <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
-                  تعيين الرقم الداخلي (11 رقماً)
+                  {createMode === 'random'
+                    ? 'تعيين الرقم الداخلي (11 رقماً عشوائياً)'
+                    : 'تعيين الرقم الداخلي (أي رقم 0-9)'}
                 </label>
                 <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#F1F5F9] p-1">
                   <button
@@ -2727,16 +2729,20 @@ export function AdminDashboard({
                     type="text"
                     dir="ltr"
                     inputMode="numeric"
-                    maxLength={11}
+                    maxLength={createMode === 'random' ? 11 : 20}
                     readOnly={createMode === 'random'}
                     value={createNumber}
                     onChange={(e) =>
                       setCreateNumber(
-                        toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 11)
+                        toEnglishDigits(e.target.value)
+                          .replace(/\D/g, '')
+                          .slice(0, createMode === 'random' ? 11 : 20)
                       )
                     }
                     placeholder={
-                      createMode === 'random' ? 'اضغط توليد عشوائي' : 'مثال: 01234567890'
+                      createMode === 'random'
+                        ? 'اضغط توليد عشوائي'
+                        : 'مثال: 1 أو 550 أو 01234567890'
                     }
                     className={`h-10 flex-1 rounded-lg border border-[#DCE2EA] px-3 text-left text-[13.5px] font-semibold tracking-wider tabular-nums focus:border-[#1D63ED] focus:outline-none ${
                       createMode === 'random' ? 'bg-[#F8FAFC] text-[#1D4ED8]' : 'bg-white text-[#0D1117]'

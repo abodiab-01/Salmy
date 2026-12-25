@@ -57,6 +57,14 @@ const numioNumberSchema = z
   .transform(normalizeNumioNumber)
   .refine((val) => /^\d{11}$/.test(val), 'رقم Numio يجب أن يتكون من 11 رقماً.');
 
+const accountNumberSchema = z
+  .string()
+  .transform(normalizeNumioNumber)
+  .refine(
+    (val) => /^\d{1,20}$/.test(val),
+    'يجب إدخال أرقام فقط (0-9) بطول خانة واحدة على الأقل.'
+  );
+
 const adminPasscodeSchema = z.object({
   passcode: z.string().min(6, 'كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.').max(128),
 });
@@ -92,7 +100,7 @@ const signupSchema = z.object({
 });
 
 const loginSchema = z.object({
-  numioNumber: numioNumberSchema,
+  numioNumber: accountNumberSchema,
   password: z.string().min(1, 'يرجى إدخال كلمة المرور.').max(128),
   totpCode: z.string().max(16).optional(),
 });
@@ -142,7 +150,7 @@ const createContactSchema = z
   );
 
 const directThreadSchema = z.object({
-  numioNumber: numioNumberSchema,
+  numioNumber: accountNumberSchema,
   ensureThread: z.boolean().optional(),
 });
 
@@ -1127,7 +1135,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     try {
       const sql = getSql();
       const digitsOnly = normalizeNumioNumber(raw);
-      const isNumberLookup = /^\d{11}$/.test(digitsOnly) && /^[\d\s]+$/.test(raw);
+      const isNumberLookup = /^\d{1,20}$/.test(digitsOnly) && /^[\d\s]+$/.test(raw);
 
       if (isNumberLookup) {
         const rows = await sql`
@@ -1235,7 +1243,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     try {
       const sql = getSql();
       const digitsOnly = normalizeNumioNumber(rawInput);
-      const isDirectNumber = /^\d{11}$/.test(digitsOnly) && /^[\d\s]+$/.test(rawInput);
+      const isDirectNumber = /^\d{1,20}$/.test(digitsOnly) && /^[\d\s]+$/.test(rawInput);
 
       let resolvedNumber = '';
       let peerRow: Record<string, unknown> | null = null;
@@ -1263,7 +1271,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         `;
         if (peerRows.length === 0) {
           res.status(400).json({
-            error: 'أدخل رقم Numio مكوناً من 11 رقماً أو اسماً رسمياً مطابقاً لحساب معتمد.',
+            error: 'أدخل رقم Numio صحيحاً (أرقام 0-9) أو اسماً رسمياً مطابقاً لحساب معتمد.',
           });
           return;
         }
@@ -2538,7 +2546,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
   app.post('/api/blocks', requireAuth, async (req: Request, res: Response) => {
     const parsed = z
       .object({
-        numioNumber: numioNumberSchema,
+        numioNumber: accountNumberSchema,
         label: z.string().trim().max(50).optional(),
       })
       .safeParse(req.body);
@@ -2591,7 +2599,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   app.delete('/api/blocks/:numioNumber', requireAuth, async (req: Request, res: Response) => {
     const cleanNum = normalizeNumioNumber(String(req.params.numioNumber ?? ''));
-    if (!/^\d{11}$/.test(cleanNum)) {
+    if (!/^\d{1,20}$/.test(cleanNum)) {
       res.status(400).json({ error: 'رقم غير صالح.' });
       return;
     }
@@ -2990,7 +2998,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     const parsed = z
       .object({
         mode: z.enum(['custom', 'random']).default('custom'),
-        numioNumber: numioNumberSchema.optional(),
+        numioNumber: accountNumberSchema.optional(),
         displayName: z.string().trim().min(2, 'الاسم يجب أن يتكون من حرفين على الأقل.').max(50).optional(),
         isNamedAccount: z.boolean().default(false),
         isVerified: z.boolean().default(false),
@@ -3027,8 +3035,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         finalNumber = generated.numioNumber;
       }
 
-      if (!finalNumber || !/^\d{11}$/.test(finalNumber)) {
-        res.status(400).json({ error: 'يرجى إدخال رقم Numio مكون من 11 رقماً أو اختيار التوليد العشوائي.' });
+      if (!finalNumber || !/^\d{1,20}$/.test(finalNumber)) {
+        res.status(400).json({ error: 'يرجى إدخال رقم (0-9) بطول خانة واحدة على الأقل أو اختيار التوليد العشوائي.' });
         return;
       }
 
@@ -3137,7 +3145,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     const parsed = z
       .object({
         displayName: z.string().trim().min(2).max(50).optional(),
-        newNumioNumber: numioNumberSchema.optional(),
+        newNumioNumber: accountNumberSchema.optional(),
         isNamedAccount: z.boolean().optional(),
         isVerified: z.boolean().optional(),
         isBanned: z.boolean().optional(),
