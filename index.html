@@ -6,6 +6,20 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content"
     />
+    <meta name="theme-color" content="#FFFFFF" />
+    <script>
+      (function () {
+        try {
+          var m = localStorage.getItem('numio_theme_v1') || 'light';
+          var d = m === 'dark' || (m === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.classList.toggle('dark', d);
+          document.documentElement.dataset.theme = d ? 'dark' : 'light';
+          document.documentElement.style.colorScheme = d ? 'dark' : 'light';
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', d ? '#0F141F' : '#FFFFFF');
+        } catch (e) {}
+      })();
+    </script>
     <title>Numio — رسائلك، بسرعة وببساطة</title>
     <meta
       name="description"

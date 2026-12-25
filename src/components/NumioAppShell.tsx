@@ -2602,26 +2602,30 @@ export function NumioAppShell({
 
   return (
     <div className="fixed inset-x-0 top-[var(--app-vv-top,0px)] flex h-[var(--app-vv-height,100dvh)] w-full flex-col overflow-hidden overscroll-none bg-[#F6F8FB] text-[#0D1117]">
-      {/* Unified Obsidian Top Command Bar */}
+      {/* Unified Top Command Bar */}
       <header
-        className={`shrink-0 border-b border-white/10 bg-[#080B12] text-white ${
+        className={`numio-unified-bar shrink-0 border-b shadow-[0_1px_0_rgba(13,17,23,0.03)] ${
           hideBottomBarOnMobileThread ? 'hidden lg:block' : 'block'
         }`}
       >
         <div className="flex h-14 w-full items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3">
-            <NumioLogo size="sm" variant="light" />
-            <span aria-hidden="true" className="h-4 w-px bg-white/18" />
-            <h1 className="truncate text-[14px] font-semibold text-white/92">{tabTitle}</h1>
+            <NumioLogo size="sm" variant="dark" />
+            <span aria-hidden="true" className="h-4 w-px bg-[#DCE0E7] dark:bg-white/15" />
+            <h1 className="truncate text-[14px] font-semibold text-[#0D1117] dark:text-[#F1F5F9]">
+              {tabTitle}
+            </h1>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
             <span
-              className="font-id hidden items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.04] px-3 py-1 text-[12px] font-medium tracking-[0.04em] sm:inline-flex"
+              className="font-id hidden items-center gap-1.5 rounded-lg border border-[#E4E8EE] bg-[#F4F6FA] px-3 py-1 text-[12px] font-medium tracking-[0.04em] dark:border-white/12 dark:bg-white/[0.06] sm:inline-flex"
               dir="ltr"
             >
-              <span className="text-[#60A5FA]">{user.numioNumber.slice(0, 3)}</span>
-              <span className="text-white/85">
+              <span className="text-[#1D63ED] dark:text-[#60A5FA]">
+                {user.numioNumber.slice(0, 3)}
+              </span>
+              <span className="text-[#0D1117] dark:text-white/85">
                 {user.numioNumber.slice(3, 7)} {user.numioNumber.slice(7)}
               </span>
             </span>
@@ -2965,9 +2969,9 @@ export function NumioAppShell({
             >
               {activeThread ? (
                 <>
-                  {/* Conversation Top Bar with Voice & Video Call buttons right beside peer name */}
+                  {/* Conversation Top Bar with unified surface */}
                   <div
-                    className={`flex shrink-0 items-center justify-between gap-2 border-b border-[#E5E9F0] bg-white/95 px-3.5 backdrop-blur-md sm:px-5 ${
+                    className={`numio-unified-bar flex shrink-0 items-center justify-between gap-2 border-b px-3.5 sm:px-5 ${
                       keyboardOpen ? 'h-12 sm:h-13.5' : 'h-13.5'
                     }`}
                   >
@@ -3742,14 +3746,14 @@ export function NumioAppShell({
         )}
       </main>
 
-      {/* Compact Architectural Bottom Navigation Bar */}
+      {/* Unified Elevated Bottom Navigation Bar */}
       <nav
-        className={`fixed bottom-0 left-0 right-0 z-40 w-full border-t border-[#DCE0E7] bg-white/95 backdrop-blur-md ${
+        className={`numio-unified-bar fixed bottom-0 left-0 right-0 z-40 w-full border-t shadow-[0_-4px_20px_-14px_rgba(13,17,23,0.16)] pb-[env(safe-area-inset-bottom)] ${
           hideBottomBarOnMobileThread ? 'hidden lg:block' : 'block'
         }`}
         aria-label="التنقل السفلي"
       >
-        <div className="mx-auto grid h-14 w-full max-w-[780px] grid-cols-4 items-stretch px-1 sm:px-3">
+        <div className="mx-auto grid h-15 w-full max-w-[780px] grid-cols-4 items-center gap-1 px-2 sm:px-3">
           <button
             type="button"
             onClick={() => {
@@ -3757,25 +3761,29 @@ export function NumioAppShell({
               setMobileThreadOpen(false);
             }}
             aria-current={activeTab === 'chats' ? 'page' : undefined}
-            className={`relative -mt-px flex flex-col items-center justify-center gap-0.5 border-t-2 px-1.5 transition-colors duration-150 sm:flex-row sm:gap-2 ${
+            className={`group flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 transition-all duration-150 sm:h-10 sm:flex-row sm:gap-2 ${
               activeTab === 'chats'
-                ? 'border-[#1D63ED] text-[#080B12]'
-                : 'border-transparent text-[#64748B] hover:text-[#080B12]'
+                ? 'bg-[#EEF4FF] text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]'
+                : 'text-[#64748B] hover:bg-[#F4F6FA] hover:text-[#080B12] dark:text-[#94A3B8] dark:hover:bg-white/[0.05] dark:hover:text-[#F1F5F9]'
             }`}
           >
             <span className="relative inline-flex">
               <MessageSquare
-                className={`h-[18px] w-[18px] ${activeTab === 'chats' ? 'text-[#1D63ED]' : ''}`}
-                strokeWidth={activeTab === 'chats' ? 2.2 : 1.75}
+                className="h-[18px] w-[18px]"
+                strokeWidth={activeTab === 'chats' ? 2.25 : 1.75}
                 aria-hidden="true"
               />
               {totalUnreadCount > 0 && (
-                <span className="font-id absolute -left-2 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#1D63ED] px-1 text-[9.5px] font-bold text-white">
+                <span className="font-id absolute -left-2 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#1D63ED] px-1 text-[9.5px] font-bold text-white shadow-xs">
                   {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
                 </span>
               )}
             </span>
-            <span className={`whitespace-nowrap text-[10.5px] sm:text-[12.5px] ${activeTab === 'chats' ? 'font-bold' : 'font-medium'}`}>
+            <span
+              className={`whitespace-nowrap text-[10.5px] sm:text-[12.5px] ${
+                activeTab === 'chats' ? 'font-bold' : 'font-medium'
+              }`}
+            >
               الدردشات
             </span>
           </button>
@@ -3787,25 +3795,29 @@ export function NumioAppShell({
               setUnseenMissedCalls(0);
             }}
             aria-current={activeTab === 'calls' ? 'page' : undefined}
-            className={`relative -mt-px flex flex-col items-center justify-center gap-0.5 border-t-2 px-1.5 transition-colors duration-150 sm:flex-row sm:gap-2 ${
+            className={`group flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 transition-all duration-150 sm:h-10 sm:flex-row sm:gap-2 ${
               activeTab === 'calls'
-                ? 'border-[#1D63ED] text-[#080B12]'
-                : 'border-transparent text-[#64748B] hover:text-[#080B12]'
+                ? 'bg-[#EEF4FF] text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]'
+                : 'text-[#64748B] hover:bg-[#F4F6FA] hover:text-[#080B12] dark:text-[#94A3B8] dark:hover:bg-white/[0.05] dark:hover:text-[#F1F5F9]'
             }`}
           >
             <span className="relative inline-flex">
               <Phone
-                className={`h-[18px] w-[18px] ${activeTab === 'calls' ? 'text-[#1D63ED]' : ''}`}
-                strokeWidth={activeTab === 'calls' ? 2.2 : 1.75}
+                className="h-[18px] w-[18px]"
+                strokeWidth={activeTab === 'calls' ? 2.25 : 1.75}
                 aria-hidden="true"
               />
               {unseenMissedCalls > 0 && (
-                <span className="font-id absolute -left-2 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#DC2626] px-1 text-[9.5px] font-bold text-white">
+                <span className="font-id absolute -left-2 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#DC2626] px-1 text-[9.5px] font-bold text-white shadow-xs">
                   {unseenMissedCalls > 99 ? '99+' : unseenMissedCalls}
                 </span>
               )}
             </span>
-            <span className={`whitespace-nowrap text-[10.5px] sm:text-[12.5px] ${activeTab === 'calls' ? 'font-bold' : 'font-medium'}`}>
+            <span
+              className={`whitespace-nowrap text-[10.5px] sm:text-[12.5px] ${
+                activeTab === 'calls' ? 'font-bold' : 'font-medium'
+              }`}
+            >
               المكالمات
             </span>
           </button>
@@ -3814,18 +3826,22 @@ export function NumioAppShell({
             type="button"
             onClick={() => setActiveTab('contacts')}
             aria-current={activeTab === 'contacts' ? 'page' : undefined}
-            className={`relative -mt-px flex flex-col items-center justify-center gap-0.5 border-t-2 px-1.5 transition-colors duration-150 sm:flex-row sm:gap-2 ${
+            className={`group flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 transition-all duration-150 sm:h-10 sm:flex-row sm:gap-2 ${
               activeTab === 'contacts'
-                ? 'border-[#1D63ED] text-[#080B12]'
-                : 'border-transparent text-[#64748B] hover:text-[#080B12]'
+                ? 'bg-[#EEF4FF] text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]'
+                : 'text-[#64748B] hover:bg-[#F4F6FA] hover:text-[#080B12] dark:text-[#94A3B8] dark:hover:bg-white/[0.05] dark:hover:text-[#F1F5F9]'
             }`}
           >
             <Users
-              className={`h-[18px] w-[18px] ${activeTab === 'contacts' ? 'text-[#1D63ED]' : ''}`}
-              strokeWidth={activeTab === 'contacts' ? 2.2 : 1.75}
+              className="h-[18px] w-[18px]"
+              strokeWidth={activeTab === 'contacts' ? 2.25 : 1.75}
               aria-hidden="true"
             />
-            <span className={`whitespace-nowrap text-[10.5px] sm:text-[12.5px] ${activeTab === 'contacts' ? 'font-bold' : 'font-medium'}`}>
+            <span
+              className={`whitespace-nowrap text-[10.5px] sm:text-[12.5px] ${
+                activeTab === 'contacts' ? 'font-bold' : 'font-medium'
+              }`}
+            >
               جهات إتصالي
             </span>
           </button>
@@ -3834,18 +3850,22 @@ export function NumioAppShell({
             type="button"
             onClick={() => setActiveTab('account')}
             aria-current={activeTab === 'account' ? 'page' : undefined}
-            className={`relative -mt-px flex flex-col items-center justify-center gap-0.5 border-t-2 px-1.5 transition-colors duration-150 sm:flex-row sm:gap-2 ${
+            className={`group flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 transition-all duration-150 sm:h-10 sm:flex-row sm:gap-2 ${
               activeTab === 'account'
-                ? 'border-[#1D63ED] text-[#080B12]'
-                : 'border-transparent text-[#64748B] hover:text-[#080B12]'
+                ? 'bg-[#EEF4FF] text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]'
+                : 'text-[#64748B] hover:bg-[#F4F6FA] hover:text-[#080B12] dark:text-[#94A3B8] dark:hover:bg-white/[0.05] dark:hover:text-[#F1F5F9]'
             }`}
           >
             <UserRound
-              className={`h-[18px] w-[18px] ${activeTab === 'account' ? 'text-[#1D63ED]' : ''}`}
-              strokeWidth={activeTab === 'account' ? 2.2 : 1.75}
+              className="h-[18px] w-[18px]"
+              strokeWidth={activeTab === 'account' ? 2.25 : 1.75}
               aria-hidden="true"
             />
-            <span className={`whitespace-nowrap text-[10.5px] sm:text-[12.5px] ${activeTab === 'account' ? 'font-bold' : 'font-medium'}`}>
+            <span
+              className={`whitespace-nowrap text-[10.5px] sm:text-[12.5px] ${
+                activeTab === 'account' ? 'font-bold' : 'font-medium'
+              }`}
+            >
               حسابي
             </span>
           </button>

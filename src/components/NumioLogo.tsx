@@ -9,7 +9,8 @@ export function NumioLogo({ size = 'md', variant = 'dark' }: NumioLogoProps) {
   const gradientId = useId();
   const iconSize = size === 'sm' ? 'h-7 w-7' : 'h-9 w-9';
   const textSize = size === 'sm' ? 'text-[17px]' : 'text-[20px]';
-  const wordmarkColor = variant === 'light' ? 'text-white' : 'text-[#0D1117]';
+  const wordmarkColor =
+    variant === 'light' ? 'text-white' : 'text-[#0D1117] dark:text-[#F1F5F9]';
 
   return (
     <span className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0" dir="ltr">

@@ -11,6 +11,7 @@ import { ApiUser } from '../lib/api';
 import { SoundSettingsSection } from './SoundSettingsSection';
 import { SecuritySection } from './SecuritySection';
 import { PrivacySection } from './PrivacySection';
+import { AppearanceSection } from './AppearanceSection';
 
 interface AccountViewProps {
   token: string;
@@ -76,24 +77,20 @@ export function AccountView({
 
   return (
     <div className="h-full w-full overflow-y-auto bg-[#F4F5F7] pb-24">
-      {/* Full-Width Obsidian Identity Banner */}
-      <header className="relative w-full overflow-hidden border-b border-white/10 bg-[#080B12] text-white">
+      {/* Unified Identity Banner */}
+      <header className="numio-unified-bar relative w-full overflow-hidden border-b">
         <div
-          className="numio-obsidian-grid pointer-events-none absolute inset-0 opacity-35"
-          aria-hidden="true"
-        />
-        <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-l from-transparent via-[#3B82FF]/50 to-transparent"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-l from-transparent via-[#1D63ED]/40 to-transparent"
           aria-hidden="true"
         />
 
         <div className="relative flex w-full flex-col gap-6 px-4 py-7 sm:px-8 sm:py-9 md:flex-row md:items-center md:justify-between lg:px-12">
           {/* Monogram, Fixed Laser-Etched Numio Number & Live Connection */}
           <div className="flex min-w-0 items-center gap-4">
-            <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-white/18 bg-[#1D63ED] text-[22px] font-bold text-white sm:h-16 sm:w-16 sm:text-[24px]">
+            <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[#1D63ED] text-[22px] font-bold text-white shadow-[0_8px_22px_-8px_rgba(29,99,237,0.55)] sm:h-16 sm:w-16 sm:text-[24px]">
               N
               <span
-                className={`absolute -bottom-1 -right-1 h-3.5 w-3.5 rounded-full border-2 border-[#080B12] ${
+                className={`absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-white dark:border-[#0F141F] ${
                   connected ? 'bg-[#10B981]' : 'bg-[#64748B]'
                 }`}
                 aria-hidden="true"
@@ -101,26 +98,30 @@ export function AccountView({
             </div>
 
             <div className="min-w-0 flex-1">
-              <p className="text-[11.5px] font-medium text-white/55">رقم هويتك في Numio</p>
+              <p className="text-[11.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                رقم هويتك في Numio
+              </p>
               <h2
                 dir="ltr"
-                className="font-id mt-1 flex flex-wrap items-center justify-end gap-2 text-[22px] font-medium tracking-[0.05em] sm:text-[27px] md:justify-end"
+                className="font-id mt-1 flex flex-wrap items-center justify-end gap-2 text-[22px] font-semibold tracking-[0.05em] sm:text-[27px] md:justify-end"
               >
-                <span className="text-[#60A5FA]">{g1}</span>
-                <span className="h-4 w-px bg-white/20" aria-hidden="true" />
-                <span className="text-white">{g2}</span>
-                <span className="h-4 w-px bg-white/20" aria-hidden="true" />
-                <span className="text-white">{g3}</span>
+                <span className="text-[#1D63ED] dark:text-[#60A5FA]">{g1}</span>
+                <span className="h-4 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
+                <span className="text-[#0D1117] dark:text-white">{g2}</span>
+                <span className="h-4 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
+                <span className="text-[#0D1117] dark:text-white">{g3}</span>
               </h2>
 
               <p
                 className={`mt-1.5 inline-flex items-center gap-1.5 text-[12px] font-medium ${
-                  connected ? 'text-[#6EE7B7]' : 'text-white/60'
+                  connected
+                    ? 'text-[#059669] dark:text-[#6EE7B7]'
+                    : 'text-[#64748B] dark:text-white/60'
                 }`}
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    connected ? 'bg-[#10B981]' : 'animate-pulse bg-white/40'
+                    connected ? 'bg-[#10B981]' : 'animate-pulse bg-[#94A3B8]'
                   }`}
                   aria-hidden="true"
                 />
@@ -136,8 +137,8 @@ export function AccountView({
               onClick={() => void handleCopyNumber()}
               className={`inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border px-4 text-[12.5px] font-medium transition-colors ${
                 copiedNum
-                  ? 'border-[#10B981]/40 bg-[#10B981]/15 text-[#6EE7B7]'
-                  : 'border-white/16 bg-white/[0.05] text-white hover:border-white/30 hover:bg-white/[0.1]'
+                  ? 'border-[#10B981]/40 bg-[#10B981]/10 text-[#059669] dark:text-[#6EE7B7]'
+                  : 'border-[#DCE0E7] bg-[#F4F6FA] text-[#0D1117] hover:border-[#1D63ED]/40 hover:bg-[#EEF4FF] dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/[0.12]'
               }`}
             >
               {copiedNum ? (
@@ -165,7 +166,7 @@ export function AccountView({
             <button
               type="button"
               onClick={() => void handleShareNumber()}
-              className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/16 bg-white/[0.05] px-4 text-[12.5px] font-medium text-white transition-colors hover:border-white/30 hover:bg-white/[0.1]"
+              className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#DCE0E7] bg-[#F4F6FA] px-4 text-[12.5px] font-medium text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EEF4FF] dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/[0.12]"
             >
               <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>مشاركة</span>
@@ -191,6 +192,10 @@ export function AccountView({
             onUserUpdated={onUserUpdated}
             onNotify={onNotify}
           />
+        </div>
+
+        <div className="w-full px-4 py-6 sm:px-8 lg:px-12 [&>section]:mt-0">
+          <AppearanceSection onNotify={onNotify} />
         </div>
 
         <div className="w-full px-4 py-6 sm:px-8 lg:px-12 [&>section]:mt-0">

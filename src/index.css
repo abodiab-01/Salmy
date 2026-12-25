@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-sans: "IBM Plex Sans Arabic", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
@@ -175,6 +176,199 @@
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #b6c2d2;
+}
+
+/* Unified Top / Bottom / Chat Header / Composer Bar */
+.numio-unified-bar {
+  background-color: rgba(255, 255, 255, 0.94);
+  border-color: #E2E8F0;
+  color: #0D1117;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.dark .numio-unified-bar {
+  background-color: rgba(15, 20, 31, 0.94);
+  border-color: rgba(148, 163, 184, 0.14);
+  color: #F1F5F9;
+}
+
+/* Global cohesive Dark Mode system (covers all tabs, modals, menus, and admin panel) */
+.dark,
+.dark body {
+  background-color: #0B0F19;
+  color: #F1F5F9;
+}
+
+.dark .numio-chat-canvas {
+  background-color: #0A0E17;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.dark .numio-bubble-in {
+  background-color: #151C2B;
+  border-color: rgba(148, 163, 184, 0.14);
+  color: #F1F5F9;
+  box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.35);
+}
+
+.dark .bg-white:not([class*="dark:bg-"]):not([data-theme-preview] *) {
+  background-color: #0F141F;
+}
+
+.dark .bg-white\/95:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-white\/90:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-white\/80:not([class*="dark:bg-"]):not([data-theme-preview] *) {
+  background-color: rgba(15, 20, 31, 0.92);
+}
+
+.dark .bg-\[\#F4F5F7\]:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-\[\#F4F6FA\]:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-\[\#F5F7FA\]:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-\[\#F6F8FB\]:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-\[\#F8FAFC\]:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-\[\#FAFBFD\]:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-\[\#F1F5F9\]:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-\[\#F3F5F8\]:not([class*="dark:bg-"]):not([data-theme-preview] *) {
+  background-color: #151C2B;
+}
+
+.dark .bg-\[\#E9EEF5\]:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-\[\#E2E6EC\]:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-\[\#DCE3ED\]:not([class*="dark:bg-"]):not([data-theme-preview] *) {
+  background-color: #1E293B;
+}
+
+.dark .bg-\[\#EFF4FF\]:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-\[\#EEF4FF\]:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-\[\#F4F8FF\]:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-\[\#F5F8FF\]:not([class*="dark:bg-"]):not([data-theme-preview] *),
+.dark .bg-\[\#EBF2FF\]:not([class*="dark:bg-"]):not([data-theme-preview] *) {
+  background-color: rgba(29, 99, 237, 0.16);
+}
+
+.dark .bg-\[\#FFF5F4\]:not([class*="dark:bg-"]),
+.dark .bg-\[\#FFF6F5\]:not([class*="dark:bg-"]),
+.dark .bg-\[\#FFF2F0\]:not([class*="dark:bg-"]),
+.dark .bg-\[\#FEF2F2\]:not([class*="dark:bg-"]),
+.dark .bg-\[\#FEE8E6\]:not([class*="dark:bg-"]),
+.dark .bg-\[\#FFFAFA\]:not([class*="dark:bg-"]) {
+  background-color: rgba(192, 54, 44, 0.16);
+}
+
+.dark .bg-\[\#EEF6F0\]:not([class*="dark:bg-"]),
+.dark .bg-\[\#ECFDF5\]:not([class*="dark:bg-"]) {
+  background-color: rgba(16, 185, 129, 0.16);
+}
+
+.dark .bg-\[\#FFF5E8\]:not([class*="dark:bg-"]),
+.dark .bg-\[\#FFFBF2\]:not([class*="dark:bg-"]),
+.dark .bg-\[\#FEF3C7\]:not([class*="dark:bg-"]) {
+  background-color: rgba(245, 158, 11, 0.16);
+}
+
+.dark .bg-\[\#F5F3FF\]:not([class*="dark:bg-"]),
+.dark .bg-\[\#F3E8FF\]:not([class*="dark:bg-"]) {
+  background-color: rgba(124, 58, 237, 0.18);
+}
+
+.dark .bg-\[\#ECFEFF\]:not([class*="dark:bg-"]),
+.dark .bg-\[\#F2FCFD\]:not([class*="dark:bg-"]),
+.dark .bg-\[\#E0F2FE\]:not([class*="dark:bg-"]) {
+  background-color: rgba(14, 116, 144, 0.2);
+}
+
+/* Keep switch knobs crisp white against dark tracks */
+.dark button[role="switch"] > span.bg-white {
+  background-color: #F8FAFC;
+}
+
+/* Keep dark-filled action buttons & icon badges distinct against dark canvas */
+.dark button.bg-\[\#080B12\]:not([class*="dark:bg-"]),
+.dark button.bg-\[\#0D1117\]:not([class*="dark:bg-"]) {
+  background-color: #1E293B;
+  border-color: rgba(148, 163, 184, 0.2);
+  color: #F8FAFC;
+}
+
+.dark span.bg-\[\#080B12\]:not([class*="dark:bg-"]),
+.dark span.bg-\[\#0D1117\]:not([class*="dark:bg-"]) {
+  background-color: #1E293B;
+  color: #F8FAFC;
+}
+
+/* Hairline borders */
+.dark .border-\[\#E4E8EE\]:not([class*="dark:border-"]):not([data-theme-preview] *),
+.dark .border-\[\#E5E9F0\]:not([class*="dark:border-"]):not([data-theme-preview] *),
+.dark .border-\[\#E6EAF0\]:not([class*="dark:border-"]):not([data-theme-preview] *),
+.dark .border-\[\#EEF1F5\]:not([class*="dark:border-"]):not([data-theme-preview] *),
+.dark .border-\[\#DCE0E7\]:not([class*="dark:border-"]):not([data-theme-preview]):not([data-theme-preview] *),
+.dark .border-\[\#DCE2EA\]:not([class*="dark:border-"]):not([data-theme-preview] *),
+.dark .border-\[\#CFD6E0\]:not([class*="dark:border-"]):not([data-theme-preview] *),
+.dark .border-\[\#CBD2DC\]:not([class*="dark:border-"]):not([data-theme-preview] *),
+.dark .border-\[\#CBD5E1\]:not([class*="dark:border-"]):not([data-theme-preview] *) {
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+.dark .divide-\[\#EEF1F5\] > :not(:first-child),
+.dark .divide-\[\#E6EAF0\] > :not(:first-child),
+.dark .divide-\[\#DCE0E7\] > :not(:first-child) {
+  border-color: rgba(148, 163, 184, 0.14);
+}
+
+.dark .ring-\[\#E6EAF0\],
+.dark .ring-\[\#E4E8EE\] {
+  --tw-ring-color: rgba(148, 163, 184, 0.18);
+}
+
+/* Typography contrast */
+.dark .text-\[\#0D1117\]:not([class*="dark:text-"]),
+.dark .text-\[\#080B12\]:not([class*="dark:text-"]) {
+  color: #F1F5F9;
+}
+
+.dark .text-\[\#525D6A\]:not([class*="dark:text-"]),
+.dark .text-\[\#687382\]:not([class*="dark:text-"]),
+.dark .text-\[\#64748B\]:not([class*="dark:text-"]),
+.dark .text-\[\#475569\]:not([class*="dark:text-"]),
+.dark .text-\[\#334155\]:not([class*="dark:text-"]) {
+  color: #94A3B8;
+}
+
+.dark .text-\[\#7A8699\]:not([class*="dark:text-"]),
+.dark .text-\[\#7D8896\]:not([class*="dark:text-"]),
+.dark .text-\[\#8E99A8\]:not([class*="dark:text-"]) {
+  color: #64748B;
+}
+
+.dark input,
+.dark textarea,
+.dark select {
+  color: #F1F5F9;
+}
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: #64748B;
+}
+
+/* Hover states on dark surfaces */
+.dark .hover\:bg-\[\#F5F7FA\]:not([class*="dark:hover:bg-"]):hover,
+.dark .hover\:bg-\[\#F8FAFC\]:not([class*="dark:hover:bg-"]):hover,
+.dark .hover\:bg-\[\#FAFBFD\]:not([class*="dark:hover:bg-"]):hover,
+.dark .hover\:bg-\[\#F1F5F9\]:not([class*="dark:hover:bg-"]):hover,
+.dark .hover\:bg-\[\#F3F5F8\]:not([class*="dark:hover:bg-"]):hover,
+.dark .hover\:bg-\[\#F4F6FA\]:not([class*="dark:hover:bg-"]):hover {
+  background-color: #1A2234;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
 }
 
 @media (prefers-reduced-motion: reduce) {

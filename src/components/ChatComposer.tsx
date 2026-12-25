@@ -503,7 +503,7 @@ export function ChatComposer({
 
   return (
     <div
-      className={`shrink-0 border-t border-[#E5E9F0] bg-white px-3 sm:px-5 ${
+      className={`numio-unified-bar shrink-0 border-t px-3 sm:px-5 ${
         compact ? 'py-1.5' : 'pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]'
       }`}
     >
