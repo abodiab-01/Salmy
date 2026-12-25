@@ -3326,6 +3326,46 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
   });
 
+  app.get('/api/admin/attachments/:id/preview', requireAdmin, async (req: Request, res: Response) => {
+    const attId = String(req.params.id ?? '').trim();
+    if (!UUID_REGEX.test(attId)) {
+      res.status(400).json({ error: 'معرّف المرفق غير صالح.' });
+      return;
+    }
+
+    try {
+      const sql = getSql();
+      const rows = (await sql`
+        SELECT kind, original_name, mime_type, content_base64
+        FROM message_attachments
+        WHERE id = ${attId}
+        LIMIT 1
+      `) as Array<Record<string, unknown>>;
+
+      if (rows.length === 0) {
+        res.status(404).json({ error: 'المرفق غير موجود أو تم حذفه من التخزين.' });
+        return;
+      }
+
+      const row = rows[0];
+      const kind = String(row.kind);
+      const fileName = String(row.original_name);
+      const mimeType = String(row.mime_type);
+      const bytes = Buffer.from(String(row.content_base64), 'base64');
+      const forceDownload = String(req.query.download ?? '') === '1';
+      const inline = !forceDownload && (kind === 'image' || kind === 'audio');
+
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Content-Length', String(bytes.length));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.setHeader('Content-Disposition', buildSafeContentDisposition(fileName, inline));
+      res.end(bytes);
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تحميل معاينة المرفق.');
+    }
+  });
+
   app.delete('/api/admin/attachments/:id', requireAdmin, async (req: Request, res: Response) => {
     const attId = String(req.params.id ?? '').trim();
     if (!UUID_REGEX.test(attId)) {

@@ -2254,6 +2254,7 @@ export function AdminDashboard({
 
           {activeTab === 'trash' && (
             <AdminTrashSection
+              authToken={authToken}
               items={trashItems}
               users={trashUsers}
               counts={trashCounts}
@@ -2264,6 +2265,7 @@ export function AdminDashboard({
               onOwnerFilterChange={setTrashOwnerFilter}
               onTypeFilterChange={setTrashTypeFilter}
               onSearchQueryChange={setTrashSearch}
+              onRefresh={() => void loadTrash()}
               onDeleteItem={async (id) => {
                 await deleteAdminTrashItem(authToken, id);
                 showToast('تم حذف العنصر نهائياً من المهملات.');

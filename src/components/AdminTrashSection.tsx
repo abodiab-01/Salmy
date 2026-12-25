@@ -1,26 +1,30 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   Download,
   FileAudio,
   FileCode2,
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
+  Maximize2,
   MessageSquare,
   MessagesSquare,
   Phone,
   PhoneIncoming,
   PhoneOutgoing,
+  RefreshCw,
   Search,
   Trash2,
-  User,
   Users,
   Video,
   X,
 } from 'lucide-react';
 import {
+  AdminTrashAttachmentMeta,
   AdminTrashItem,
   AdminTrashItemType,
   AdminTrashThreadMessage,
@@ -36,6 +40,7 @@ interface ConfirmRequest {
 }
 
 interface AdminTrashSectionProps {
+  authToken: string;
   items: AdminTrashItem[];
   users: AdminTrashUserSummary[];
   counts: {
@@ -52,6 +57,7 @@ interface AdminTrashSectionProps {
   onOwnerFilterChange: (owner: string) => void;
   onTypeFilterChange: (type: 'all' | AdminTrashItemType) => void;
   onSearchQueryChange: (q: string) => void;
+  onRefresh: () => void;
   onDeleteItem: (id: string) => Promise<void>;
   onClearUser: (ownerNumioNumber: string) => Promise<number>;
   onClearAll: () => Promise<number>;
@@ -60,6 +66,108 @@ interface AdminTrashSectionProps {
 }
 
 type ExportFormat = 'txt' | 'csv' | 'json';
+
+interface LightboxMedia {
+  url: string;
+  name: string;
+  sizeBytes?: number;
+  ownerLabel: string;
+  peerLabel: string;
+  timestamp: string;
+  attachmentId: string;
+}
+
+interface DeletedImageEntry {
+  key: string;
+  attachment: AdminTrashAttachmentMeta;
+  ownerLabel: string;
+  ownerNumioNumber: string;
+  peerLabel: string;
+  timestamp: string;
+  caption: string;
+}
+
+// Simple in-memory object URL cache per attachment ID so scrolling/toggling never re-fetches
+const attachmentBlobCache = new Map<string, string>();
+const attachmentFailedSet = new Set<string>();
+
+function useAdminAttachmentUrl(attachmentId: string | undefined, authToken: string) {
+  const [url, setUrl] = useState<string | null>(() =>
+    attachmentId ? attachmentBlobCache.get(attachmentId) ?? null : null
+  );
+  const [failed, setFailed] = useState<boolean>(() =>
+    attachmentId ? attachmentFailedSet.has(attachmentId) : false
+  );
+  const [loading, setLoading] = useState<boolean>(
+    () => Boolean(attachmentId) && !attachmentBlobCache.has(attachmentId ?? '') && !attachmentFailedSet.has(attachmentId ?? '')
+  );
+
+  useEffect(() => {
+    if (!attachmentId) {
+      setUrl(null);
+      setFailed(false);
+      setLoading(false);
+      return;
+    }
+
+    const cached = attachmentBlobCache.get(attachmentId);
+    if (cached) {
+      setUrl(cached);
+      setFailed(false);
+      setLoading(false);
+      return;
+    }
+    if (attachmentFailedSet.has(attachmentId)) {
+      setUrl(null);
+      setFailed(true);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setFailed(false);
+
+    const headers: Record<string, string> = {};
+    if (authToken && authToken.length >= 32) {
+      headers.Authorization = `Bearer ${authToken}`;
+    }
+
+    fetch(`/api/admin/attachments/${encodeURIComponent(attachmentId)}/preview`, {
+      credentials: 'include',
+      headers,
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error('not found');
+        const blob = await res.blob();
+        if (blob.size === 0) throw new Error('empty');
+        return URL.createObjectURL(blob);
+      })
+      .then((objectUrl) => {
+        if (cancelled) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        attachmentBlobCache.set(attachmentId, objectUrl);
+        setUrl(objectUrl);
+        setFailed(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        attachmentFailedSet.add(attachmentId);
+        setFailed(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [attachmentId, authToken]);
+
+  return { url, failed, loading };
+}
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -88,6 +196,27 @@ function formatDateTime(iso: string | null | undefined): string {
   });
 }
 
+function formatShortTime(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('ar-EG', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function getInitials(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return 'N';
+  if (/^\d+$/.test(trimmed)) return trimmed.slice(-2);
+  const parts = trimmed.split(/\s+/);
+  if (parts.length >= 2) return `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`;
+  return trimmed.slice(0, 2);
+}
+
 function itemTypeLabel(type: AdminTrashItemType): string {
   if (type === 'thread') return 'محادثة';
   if (type === 'call') return 'مكالمة';
@@ -97,18 +226,18 @@ function itemTypeLabel(type: AdminTrashItemType): string {
 function callStatusText(status: string | undefined): { text: string; tone: string } {
   switch (status) {
     case 'completed':
-      return { text: 'مكتملة', tone: 'bg-[#EEF6F0] text-[#17693E]' };
+      return { text: 'مكتملة', tone: 'bg-[#EEF6F0] text-[#17693E] border-[#CBE5D3]' };
     case 'missed':
-      return { text: 'فائتة', tone: 'bg-[#FFF5E8] text-[#9A5800]' };
+      return { text: 'فائتة', tone: 'bg-[#FFF5E8] text-[#9A5800] border-[#F3D9B3]' };
     case 'declined':
     case 'rejected':
-      return { text: 'مرفوضة', tone: 'bg-[#FFF2F0] text-[#B42318]' };
+      return { text: 'مرفوضة', tone: 'bg-[#FFF2F0] text-[#B42318] border-[#F0C7C3]' };
     case 'cancelled':
-      return { text: 'ملغاة', tone: 'bg-[#F3F5F8] text-[#525D6A]' };
+      return { text: 'ملغاة', tone: 'bg-[#F3F5F8] text-[#525D6A] border-[#E4E8EE]' };
     case 'busy':
-      return { text: 'مشغول', tone: 'bg-[#F3F5F8] text-[#525D6A]' };
+      return { text: 'مشغول', tone: 'bg-[#F3F5F8] text-[#525D6A] border-[#E4E8EE]' };
     default:
-      return { text: status || 'غير معروفة', tone: 'bg-[#F3F5F8] text-[#525D6A]' };
+      return { text: status || 'غير معروفة', tone: 'bg-[#F3F5F8] text-[#525D6A] border-[#E4E8EE]' };
   }
 }
 
@@ -129,6 +258,199 @@ function csvCell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : String(value);
   const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function downloadFromObjectUrl(url: string, fileName: string): void {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName || 'attachment';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+function TrashAttachmentView({
+  attachment,
+  authToken,
+  ownerLabel,
+  peerLabel,
+  timestamp,
+  compact = false,
+  onOpenLightbox,
+}: {
+  attachment: AdminTrashAttachmentMeta;
+  authToken: string;
+  ownerLabel: string;
+  peerLabel: string;
+  timestamp: string;
+  compact?: boolean;
+  onOpenLightbox: (media: LightboxMedia) => void;
+}) {
+  const { url, failed, loading } = useAdminAttachmentUrl(attachment.id, authToken);
+
+  if (attachment.kind === 'image') {
+    return (
+      <div className="mt-2">
+        {loading ? (
+          <div
+            className={`flex items-center justify-center rounded-xl border border-[#DCE2EA] bg-[#F1F5F9] text-[#687382] ${
+              compact ? 'h-32 w-44' : 'h-44 w-60'
+            }`}
+          >
+            <div className="flex flex-col items-center gap-1.5 text-[11px]">
+              <ImageIcon className="h-5 w-5 animate-pulse" aria-hidden="true" />
+              <span>جاري عرض الصورة...</span>
+            </div>
+          </div>
+        ) : failed || !url ? (
+          <div className="inline-flex items-center gap-2 rounded-xl border border-dashed border-[#DCE2EA] bg-[#F8FAFC] px-3 py-2 text-[11.5px] text-[#687382]">
+            <ImageIcon className="h-4 w-4 shrink-0 text-[#94A3B8]" aria-hidden="true" />
+            <span>{attachment.name || 'صورة'} — غير متاحة في التخزين</span>
+          </div>
+        ) : (
+          <div className="group relative inline-block overflow-hidden rounded-xl border border-[#DCE2EA] bg-[#0D1117]/5 shadow-xs">
+            <button
+              type="button"
+              onClick={() =>
+                onOpenLightbox({
+                  url,
+                  name: attachment.name || 'image',
+                  sizeBytes: attachment.sizeBytes,
+                  ownerLabel,
+                  peerLabel,
+                  timestamp,
+                  attachmentId: attachment.id,
+                })
+              }
+              className="block cursor-zoom-in overflow-hidden focus:outline-none focus:ring-2 focus:ring-[#1D63ED]"
+              aria-label={`تكبير الصورة ${attachment.name}`}
+            >
+              <img
+                src={url}
+                alt={attachment.name || 'صورة محذوفة'}
+                className={`block object-cover transition-transform duration-200 group-hover:scale-[1.03] ${
+                  compact ? 'max-h-44 max-w-[230px]' : 'max-h-60 max-w-[320px]'
+                }`}
+              />
+            </button>
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-[#0D1117]/75 via-[#0D1117]/35 to-transparent px-2.5 py-2 text-[10.5px] text-white opacity-95">
+              <span className="truncate" dir="auto">
+                {attachment.name || 'صورة'}
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded bg-white/20 px-1.5 py-0.5 backdrop-blur-xs">
+                <Maximize2 className="h-2.5 w-2.5" aria-hidden="true" />
+                {attachment.sizeBytes ? formatBytes(attachment.sizeBytes) : 'عرض'}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (attachment.kind === 'audio') {
+    return (
+      <div className="mt-2 max-w-[340px] rounded-xl border border-[#DCE2EA] bg-white p-2.5 shadow-2xs">
+        <div className="mb-1.5 flex items-center justify-between gap-2 text-[11.5px] text-[#475569]">
+          <span className="inline-flex items-center gap-1.5 font-medium text-[#0D1117]">
+            <FileAudio className="h-3.5 w-3.5 text-[#1D63ED]" aria-hidden="true" />
+            <span>رسالة صوتية</span>
+          </span>
+          <span className="tabular-nums text-[#687382]" dir="ltr">
+            {attachment.durationSec ? formatDuration(attachment.durationSec) : formatBytes(attachment.sizeBytes)}
+          </span>
+        </div>
+        {loading ? (
+          <div className="h-8 rounded-lg bg-[#F1F5F9]" />
+        ) : failed || !url ? (
+          <p className="text-[11px] text-[#94A3B8]">الملف الصوتي غير متاح في التخزين</p>
+        ) : (
+          <audio controls preload="metadata" src={url} className="h-9 w-full" />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-2 inline-flex max-w-full items-center gap-2.5 rounded-xl border border-[#DCE2EA] bg-white px-3 py-2 shadow-2xs">
+      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#EFF4FF] text-[#1D63ED]">
+        <FileText className="h-4 w-4" aria-hidden="true" />
+      </span>
+      <div className="min-w-0">
+        <p className="truncate text-[12px] font-semibold text-[#0D1117]" dir="auto">
+          {attachment.name || 'ملف'}
+        </p>
+        <p className="text-[10.5px] text-[#687382] tabular-nums" dir="ltr">
+          {formatBytes(attachment.sizeBytes)}
+        </p>
+      </div>
+      {url && !failed ? (
+        <button
+          type="button"
+          onClick={() => downloadFromObjectUrl(url, attachment.name || 'file')}
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-[#EFF4FF] px-2 text-[11px] font-semibold text-[#1D63ED] hover:bg-[#DFEAFE]"
+        >
+          <Download className="h-3 w-3" aria-hidden="true" />
+          <span>تحميل</span>
+        </button>
+      ) : loading ? (
+        <span className="text-[10.5px] text-[#94A3B8]">...</span>
+      ) : (
+        <span className="text-[10.5px] text-[#94A3B8]">محذوف</span>
+      )}
+    </div>
+  );
+}
+
+function DeletedGalleryThumb({
+  entry,
+  authToken,
+  onOpenLightbox,
+}: {
+  entry: DeletedImageEntry;
+  authToken: string;
+  onOpenLightbox: (media: LightboxMedia) => void;
+}) {
+  const { url, failed, loading } = useAdminAttachmentUrl(entry.attachment.id, authToken);
+
+  if (failed) return null;
+
+  return (
+    <button
+      type="button"
+      disabled={loading || !url}
+      onClick={() => {
+        if (!url) return;
+        onOpenLightbox({
+          url,
+          name: entry.attachment.name || 'image',
+          sizeBytes: entry.attachment.sizeBytes,
+          ownerLabel: entry.ownerLabel,
+          peerLabel: entry.peerLabel,
+          timestamp: entry.timestamp,
+          attachmentId: entry.attachment.id,
+        });
+      }}
+      className="group relative aspect-square w-20 shrink-0 overflow-hidden rounded-xl border border-[#DCE2EA] bg-[#F1F5F9] text-right transition-all hover:border-[#1D63ED] hover:shadow-md sm:w-24"
+    >
+      {loading || !url ? (
+        <div className="flex h-full w-full items-center justify-center text-[#94A3B8]">
+          <ImageIcon className="h-5 w-5 animate-pulse" aria-hidden="true" />
+        </div>
+      ) : (
+        <>
+          <img
+            src={url}
+            alt={entry.attachment.name || 'صورة محذوفة'}
+            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+          />
+          <div className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-[#0D1117]/80 to-transparent px-1.5 py-1 text-[9.5px] font-medium text-white">
+            {entry.ownerLabel}
+          </div>
+        </>
+      )}
+    </button>
+  );
 }
 
 interface UserTrashGroup {
@@ -466,6 +788,7 @@ function triggerDownload(content: string, filename: string, mimeType: string): v
 }
 
 export function AdminTrashSection({
+  authToken,
   items,
   users,
   counts,
@@ -476,20 +799,83 @@ export function AdminTrashSection({
   onOwnerFilterChange,
   onTypeFilterChange,
   onSearchQueryChange,
+  onRefresh,
   onDeleteItem,
   onClearUser,
   onClearAll,
   onRequestConfirm,
   onToast,
 }: AdminTrashSectionProps) {
-  const [expandedThreads, setExpandedThreads] = useState<Record<string, boolean>>({});
+  // Threads are EXPANDED immediately by default; users can manually collapse any thread.
+  const [collapsedThreads, setCollapsedThreads] = useState<Record<string, boolean>>({});
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [userExportMenu, setUserExportMenu] = useState<string | null>(null);
+  const [copiedNum, setCopiedNum] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
 
   const grouped = useMemo(() => groupAndSortTrashItems(items), [items]);
 
+  // Collect all deleted images across currently loaded items for instant gallery strip
+  const deletedImages = useMemo<DeletedImageEntry[]>(() => {
+    const out: DeletedImageEntry[] = [];
+    const seen = new Set<string>();
+    for (const item of items) {
+      const ownerLabel = item.ownerDisplayName || item.ownerNumioNumber;
+      const peerLabel = item.peerName || item.peerNumioNumber || '—';
+      if (item.itemType === 'message' && item.payload.attachment?.kind === 'image') {
+        const att = item.payload.attachment;
+        if (att.id && !seen.has(att.id)) {
+          seen.add(att.id);
+          out.push({
+            key: `${item.id}-${att.id}`,
+            attachment: att,
+            ownerLabel,
+            ownerNumioNumber: item.ownerNumioNumber,
+            peerLabel,
+            timestamp: item.payload.createdAt || item.deletedAt,
+            caption: item.payload.body || '',
+          });
+        }
+      } else if (item.itemType === 'thread' && Array.isArray(item.payload.messages)) {
+        for (const m of item.payload.messages) {
+          if (m.attachment?.kind === 'image' && m.attachment.id && !seen.has(m.attachment.id)) {
+            seen.add(m.attachment.id);
+            out.push({
+              key: `${item.id}-${m.id}-${m.attachment.id}`,
+              attachment: m.attachment,
+              ownerLabel: m.sender === 'me' ? ownerLabel : peerLabel,
+              ownerNumioNumber: item.ownerNumioNumber,
+              peerLabel: m.sender === 'me' ? peerLabel : ownerLabel,
+              timestamp: m.createdAt || item.deletedAt,
+              caption: m.body || '',
+            });
+          }
+        }
+      }
+    }
+    return out;
+  }, [items]);
+
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightbox(null);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [lightbox]);
+
   const toggleThread = (id: string) => {
-    setExpandedThreads((prev) => ({ ...prev, [id]: !prev[id] }));
+    setCollapsedThreads((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleCopyNumber = (num: string) => {
+    void navigator.clipboard.writeText(num).catch(() => {});
+    setCopiedNum(num);
+    onToast('تم نسخ رقم المستخدم.');
+    window.setTimeout(() => {
+      setCopiedNum((prev) => (prev === num ? null : prev));
+    }, 1600);
   };
 
   const handleExport = (
@@ -574,220 +960,265 @@ export function AdminTrashSection({
 
   return (
     <div className="space-y-4">
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="rounded-xl border border-[#E4E8EE] bg-white p-3.5">
-          <div className="flex items-center justify-between text-[#687382]">
-            <span className="text-[12px] font-medium">إجمالي المهملات</span>
-            <Trash2 className="h-4 w-4 text-[#C0362C]" aria-hidden="true" />
+      {/* Executive Header & KPI Strip */}
+      <div className="rounded-2xl border border-[#E4E8EE] bg-white p-4 sm:p-5">
+        <div className="flex flex-col gap-3 border-b border-[#EEF1F5] pb-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#FFF2F0] text-[#C0362C] ring-1 ring-[#F5D0CC]">
+              <Trash2 className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="text-[16.5px] font-bold text-[#0D1117]">أرشيف المهملات والوسائط المحذوفة</h2>
+              <p className="text-[12.5px] text-[#687382]">
+                عرض فوري للرسائل والمحادثات والصور والمكالمات المحذوفة مفروزة حسب كل مستخدم
+              </p>
+            </div>
           </div>
-          <p className="mt-1.5 text-[22px] font-bold text-[#0D1117] tabular-nums">
-            {counts.total}
-          </p>
-          <p className="text-[11px] text-[#687382] tabular-nums">
-            موزعة على {counts.usersCount} مستخدم
-          </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={loading}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3 text-[12.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>تحديث</span>
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                disabled={grouped.length === 0}
+                onClick={() => {
+                  setUserExportMenu(null);
+                  setExportMenuOpen((v) => !v);
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3 text-[12.5px] font-semibold text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EFF4FF] hover:text-[#1D63ED] disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>تحميل البيانات</span>
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+
+              {exportMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-20" onClick={() => setExportMenuOpen(false)} />
+                  <div className="absolute left-0 top-10 z-30 w-56 overflow-hidden rounded-xl border border-[#E4E8EE] bg-white p-1.5 shadow-xl">
+                    <button
+                      type="button"
+                      onClick={() => handleExport('txt', grouped, currentScopeSlug, currentScopeLabel)}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                    >
+                      <FileText className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
+                      <div>
+                        <p className="font-semibold">تقرير نصي منسق (.txt)</p>
+                        <p className="text-[11px] text-[#687382]">مفروز حسب المستخدم</p>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleExport('csv', grouped, currentScopeSlug, currentScopeLabel)}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                    >
+                      <FileSpreadsheet className="h-4 w-4 text-[#17693E]" aria-hidden="true" />
+                      <div>
+                        <p className="font-semibold">جدول بيانات (.csv)</p>
+                        <p className="text-[11px] text-[#687382]">يدعم العربية في Excel</p>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleExport('json', grouped, currentScopeSlug, currentScopeLabel)}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                    >
+                      <FileCode2 className="h-4 w-4 text-[#7C3AED]" aria-hidden="true" />
+                      <div>
+                        <p className="font-semibold">ملف بيانات (.json)</p>
+                        <p className="text-[11px] text-[#687382]">بنية كاملة ومنظمة</p>
+                      </div>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={counts.total === 0}
+              onClick={confirmClearAll}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#C0362C] px-3 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#A62D24] disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>إفراغ المهملات</span>
+            </button>
+          </div>
         </div>
 
-        <div className="rounded-xl border border-[#E4E8EE] bg-white p-3.5">
-          <div className="flex items-center justify-between text-[#687382]">
-            <span className="text-[12px] font-medium">الرسائل</span>
-            <MessageSquare className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
+        {/* KPI Cards */}
+        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="rounded-xl border border-[#EEF1F5] bg-[#F8FAFC] p-3">
+            <div className="flex items-center justify-between text-[#687382]">
+              <span className="text-[11.5px] font-medium">الإجمالي</span>
+              <Trash2 className="h-3.5 w-3.5 text-[#C0362C]" aria-hidden="true" />
+            </div>
+            <p className="mt-1 text-[21px] font-bold text-[#0D1117] tabular-nums">{counts.total}</p>
+            <p className="text-[10.5px] text-[#687382] tabular-nums">{counts.usersCount} مستخدم</p>
           </div>
-          <p className="mt-1.5 text-[22px] font-bold text-[#0D1117] tabular-nums">
-            {counts.messages}
-          </p>
-          <p className="text-[11px] text-[#687382]">رسائل فردية محذوفة</p>
-        </div>
 
-        <div className="rounded-xl border border-[#E4E8EE] bg-white p-3.5">
-          <div className="flex items-center justify-between text-[#687382]">
-            <span className="text-[12px] font-medium">المحادثات</span>
-            <MessagesSquare className="h-4 w-4 text-[#0E7490]" aria-hidden="true" />
+          <div className="rounded-xl border border-[#E6EEFE] bg-[#F4F8FF] p-3">
+            <div className="flex items-center justify-between text-[#1D4ED8]">
+              <span className="text-[11.5px] font-medium">الرسائل</span>
+              <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+            </div>
+            <p className="mt-1 text-[21px] font-bold text-[#0D1117] tabular-nums">{counts.messages}</p>
+            <p className="text-[10.5px] text-[#525D6A]">رسائل فردية</p>
           </div>
-          <p className="mt-1.5 text-[22px] font-bold text-[#0D1117] tabular-nums">
-            {counts.threads}
-          </p>
-          <p className="text-[11px] text-[#687382]">محادثات كاملة مؤرشَفة</p>
-        </div>
 
-        <div className="rounded-xl border border-[#E4E8EE] bg-white p-3.5">
-          <div className="flex items-center justify-between text-[#687382]">
-            <span className="text-[12px] font-medium">سجل المكالمات</span>
-            <Phone className="h-4 w-4 text-[#7C3AED]" aria-hidden="true" />
+          <div className="rounded-xl border border-[#D4EFF4] bg-[#F2FCFD] p-3">
+            <div className="flex items-center justify-between text-[#0E7490]">
+              <span className="text-[11.5px] font-medium">المحادثات</span>
+              <MessagesSquare className="h-3.5 w-3.5" aria-hidden="true" />
+            </div>
+            <p className="mt-1 text-[21px] font-bold text-[#0D1117] tabular-nums">{counts.threads}</p>
+            <p className="text-[10.5px] text-[#525D6A]">محادثات كاملة</p>
           </div>
-          <p className="mt-1.5 text-[22px] font-bold text-[#0D1117] tabular-nums">
-            {counts.calls}
-          </p>
-          <p className="text-[11px] text-[#687382]">مكالمات محذوفة من السجل</p>
+
+          <div className="rounded-xl border border-[#F2E2CC] bg-[#FFFBF2] p-3">
+            <div className="flex items-center justify-between text-[#B45309]">
+              <span className="text-[11.5px] font-medium">الصور المعروضة</span>
+              <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+            </div>
+            <p className="mt-1 text-[21px] font-bold text-[#0D1117] tabular-nums">
+              {deletedImages.length}
+            </p>
+            <p className="text-[10.5px] text-[#525D6A]">جاهزة للمعاينة الفورية</p>
+          </div>
+
+          <div className="rounded-xl border border-[#E6DCFB] bg-[#F8F5FF] p-3">
+            <div className="flex items-center justify-between text-[#6D28D9]">
+              <span className="text-[11.5px] font-medium">المكالمات</span>
+              <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+            </div>
+            <p className="mt-1 text-[21px] font-bold text-[#0D1117] tabular-nums">{counts.calls}</p>
+            <p className="text-[10.5px] text-[#525D6A]">سجلات محذوفة</p>
+          </div>
         </div>
       </div>
 
-      {/* Filter & Actions Bar */}
-      <div className="flex flex-col gap-3 rounded-xl border border-[#E4E8EE] bg-white p-3.5 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-1 flex-wrap items-center gap-2">
-          <div className="relative min-w-[210px] flex-1 max-w-[340px]">
-            <Search
-              className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => onSearchQueryChange(e.target.value)}
-              placeholder="بحث برقم المستخدم، الاسم، النص..."
-              className="h-9 w-full rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pl-8 pr-8 text-[12.5px] text-[#0D1117] placeholder:text-[#94A3B8] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => onSearchQueryChange('')}
-                aria-label="مسح البحث"
-                className="absolute left-2 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#475569]"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            )}
+      {/* Instant Deleted Images Gallery Strip */}
+      {deletedImages.length > 0 && (
+        <div className="rounded-2xl border border-[#E4E8EE] bg-white p-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-[13.5px] font-bold text-[#0D1117]">
+              <ImageIcon className="h-4 w-4 text-[#B45309]" aria-hidden="true" />
+              <span>أحدث الصور المحذوفة (معاينة فورية)</span>
+              <span className="rounded-md bg-[#FFF5E8] px-1.5 py-0.5 text-[11px] font-semibold text-[#9A5800] tabular-nums">
+                {deletedImages.length}
+              </span>
+            </h3>
+            <span className="text-[11px] text-[#687382]">اضغط على أي صورة للتكبير أو التحميل</span>
           </div>
-
-          <div className="flex items-center gap-1 rounded-lg bg-[#F1F5F9] p-1">
-            {(
-              [
-                { id: 'all', label: 'الكل' },
-                { id: 'message', label: 'الرسائل' },
-                { id: 'thread', label: 'المحادثات' },
-                { id: 'call', label: 'المكالمات' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => onTypeFilterChange(opt.id)}
-                className={`h-7 rounded-md px-2.5 text-[12px] font-medium transition-colors ${
-                  typeFilter === opt.id
-                    ? 'bg-white text-[#0D1117] shadow-xs'
-                    : 'text-[#525D6A] hover:text-[#0D1117]'
-                }`}
-              >
-                {opt.label}
-              </button>
+          <div className="flex gap-2.5 overflow-x-auto pb-1">
+            {deletedImages.slice(0, 20).map((entry) => (
+              <DeletedGalleryThumb
+                key={entry.key}
+                entry={entry}
+                authToken={authToken}
+                onOpenLightbox={setLightbox}
+              />
             ))}
           </div>
         </div>
+      )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Export Dropdown */}
-          <div className="relative">
+      {/* Search & Type Filter Bar */}
+      <div className="flex flex-col gap-2.5 rounded-xl border border-[#E4E8EE] bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative min-w-[220px] flex-1 max-w-[420px]">
+          <Search
+            className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
+            aria-hidden="true"
+          />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchQueryChange(e.target.value)}
+            placeholder="ابحث بالاسم أو رقم Numio أو نص الرسالة أو اسم الملف..."
+            className="h-9.5 w-full rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pl-8 pr-9 text-[12.5px] text-[#0D1117] placeholder:text-[#94A3B8] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
+          />
+          {searchQuery && (
             <button
               type="button"
-              disabled={grouped.length === 0}
-              onClick={() => {
-                setUserExportMenu(null);
-                setExportMenuOpen((v) => !v);
-              }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3 text-[12.5px] font-semibold text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EFF4FF] hover:text-[#1D63ED] disabled:opacity-50"
+              onClick={() => onSearchQueryChange('')}
+              aria-label="مسح البحث"
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#475569]"
             >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>تحميل البيانات</span>
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
+          )}
+        </div>
 
-            {exportMenuOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-20"
-                  onClick={() => setExportMenuOpen(false)}
-                />
-                <div className="absolute left-0 top-10 z-30 w-56 overflow-hidden rounded-xl border border-[#E4E8EE] bg-white p-1.5 shadow-xl">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleExport('txt', grouped, currentScopeSlug, currentScopeLabel)
-                    }
-                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
-                  >
-                    <FileText className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                    <div>
-                      <p className="font-semibold">تقرير نصي منسق (.txt)</p>
-                      <p className="text-[11px] text-[#687382]">مفروز حسب المستخدم</p>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleExport('csv', grouped, currentScopeSlug, currentScopeLabel)
-                    }
-                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
-                  >
-                    <FileSpreadsheet className="h-4 w-4 text-[#17693E]" aria-hidden="true" />
-                    <div>
-                      <p className="font-semibold">جدول بيانات (.csv)</p>
-                      <p className="text-[11px] text-[#687382]">يدعم العربية في Excel</p>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleExport('json', grouped, currentScopeSlug, currentScopeLabel)
-                    }
-                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
-                  >
-                    <FileCode2 className="h-4 w-4 text-[#7C3AED]" aria-hidden="true" />
-                    <div>
-                      <p className="font-semibold">ملف بيانات (.json)</p>
-                      <p className="text-[11px] text-[#687382]">بنية كاملة ومنظمة</p>
-                    </div>
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-
-          <button
-            type="button"
-            disabled={counts.total === 0}
-            onClick={confirmClearAll}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#F0C7C3] bg-[#FFF5F4] px-3 text-[12.5px] font-semibold text-[#B42318] transition-colors hover:bg-[#FEE8E6] disabled:opacity-50"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>إفراغ المهملات</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F1F5F9] p-1">
+          {(
+            [
+              { id: 'all', label: 'الكل', count: counts.total },
+              { id: 'message', label: 'الرسائل', count: counts.messages },
+              { id: 'thread', label: 'المحادثات', count: counts.threads },
+              { id: 'call', label: 'المكالمات', count: counts.calls },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => onTypeFilterChange(opt.id)}
+              className={`inline-flex h-7.5 items-center gap-1.5 rounded-md px-3 text-[12px] font-medium transition-colors ${
+                typeFilter === opt.id
+                  ? 'bg-white text-[#0D1117] shadow-xs'
+                  : 'text-[#525D6A] hover:text-[#0D1117]'
+              }`}
+            >
+              <span>{opt.label}</span>
+              <span className="rounded bg-[#E9EEF5] px-1 text-[10.5px] text-[#475569] tabular-nums">
+                {opt.count}
+              </span>
+            </button>
+          ))}
         </div>
       </div>
 
       {/* Main Two-Column Content */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Users Directory Sidebar (Sorted by User) */}
-        <div className="space-y-2.5 lg:col-span-4 xl:col-span-3">
-          <div className="rounded-xl border border-[#E4E8EE] bg-white p-3">
-            <div className="mb-2.5 flex items-center justify-between">
+        {/* Sticky Users Directory */}
+        <div className="lg:col-span-4 xl:col-span-3">
+          <div className="rounded-2xl border border-[#E4E8EE] bg-white p-3 lg:sticky lg:top-4">
+            <div className="mb-2.5 flex items-center justify-between px-1">
               <h3 className="flex items-center gap-1.5 text-[13px] font-bold text-[#0D1117]">
                 <Users className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                <span>فرز حسب المستخدم</span>
+                <span>المستخدمون</span>
               </h3>
               <span className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-semibold text-[#475569] tabular-nums">
                 {users.length}
               </span>
             </div>
 
-            <div className="space-y-1.5 max-h-[540px] overflow-y-auto pl-0.5">
+            <div className="max-h-[620px] space-y-1.5 overflow-y-auto pl-0.5">
               <button
                 type="button"
                 onClick={() => onOwnerFilterChange('all')}
-                className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-right transition-colors ${
+                className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-right transition-colors ${
                   ownerFilter === 'all'
                     ? 'border-[#1D63ED] bg-[#EFF4FF] text-[#1D4ED8]'
                     : 'border-transparent bg-[#F8FAFC] text-[#0D1117] hover:bg-[#F1F5F9]'
                 }`}
               >
                 <span className="text-[12.5px] font-semibold">جميع المستخدمين</span>
-                <span className="rounded-md bg-white px-1.5 py-0.5 text-[11px] font-bold text-[#0D1117] tabular-nums shadow-xs">
+                <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-bold text-[#0D1117] tabular-nums shadow-xs">
                   {counts.total}
                 </span>
               </button>
 
               {users.length === 0 && (
-                <p className="px-2 py-6 text-center text-[12px] text-[#687382]">
+                <p className="px-2 py-8 text-center text-[12px] text-[#687382]">
                   لا توجد بيانات محذوفة حالياً
                 </p>
               )}
@@ -797,9 +1228,9 @@ export function AdminTrashSection({
                 return (
                   <div
                     key={u.ownerNumioNumber}
-                    className={`rounded-lg border p-2.5 transition-colors ${
+                    className={`rounded-xl border p-2.5 transition-colors ${
                       active
-                        ? 'border-[#1D63ED] bg-[#EFF4FF]/70'
+                        ? 'border-[#1D63ED] bg-[#EFF4FF]/70 shadow-2xs'
                         : 'border-[#EEF1F5] bg-white hover:border-[#DCE2EA]'
                     }`}
                   >
@@ -808,8 +1239,17 @@ export function AdminTrashSection({
                       onClick={() => onOwnerFilterChange(u.ownerNumioNumber)}
                       className="w-full text-right"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className={`inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg text-[11.5px] font-bold ${
+                            active
+                              ? 'bg-[#1D63ED] text-white'
+                              : 'bg-[#F1F5F9] text-[#0D1117]'
+                          }`}
+                        >
+                          {getInitials(u.ownerDisplayName || u.ownerNumioNumber)}
+                        </span>
+                        <div className="min-w-0 flex-1">
                           <p className="truncate text-[12.5px] font-semibold text-[#0D1117]">
                             {u.ownerDisplayName || u.ownerNumioNumber}
                           </p>
@@ -820,24 +1260,24 @@ export function AdminTrashSection({
                             {u.ownerNumioNumber}
                           </p>
                         </div>
-                        <span className="shrink-0 rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-bold text-[#0D1117] tabular-nums">
+                        <span className="shrink-0 rounded-md bg-white px-1.5 py-0.5 text-[11px] font-bold text-[#0D1117] tabular-nums ring-1 ring-[#E4E8EE]">
                           {u.total}
                         </span>
                       </div>
 
-                      <div className="mt-2 flex flex-wrap gap-1 text-[10.5px] text-[#525D6A]">
+                      <div className="mt-2 flex flex-wrap gap-1 text-[10.5px]">
                         {u.threads > 0 && (
-                          <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[#0E7490] tabular-nums">
+                          <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 font-medium text-[#0E7490] tabular-nums">
                             {u.threads} محادثة
                           </span>
                         )}
                         {u.messages > 0 && (
-                          <span className="rounded bg-[#EFF4FF] px-1.5 py-0.5 text-[#1D4ED8] tabular-nums">
+                          <span className="rounded bg-[#EFF4FF] px-1.5 py-0.5 font-medium text-[#1D4ED8] tabular-nums">
                             {u.messages} رسالة
                           </span>
                         )}
                         {u.calls > 0 && (
-                          <span className="rounded bg-[#F5F3FF] px-1.5 py-0.5 text-[#6D28D9] tabular-nums">
+                          <span className="rounded bg-[#F5F3FF] px-1.5 py-0.5 font-medium text-[#6D28D9] tabular-nums">
                             {u.calls} مكالمة
                           </span>
                         )}
@@ -846,7 +1286,7 @@ export function AdminTrashSection({
 
                     <div className="mt-2 flex items-center justify-between border-t border-[#EEF1F5] pt-1.5">
                       <span className="text-[10.5px] text-[#94A3B8]">
-                        {formatDateTime(u.latestDeletedAt)}
+                        {formatShortTime(u.latestDeletedAt)}
                       </span>
                       <button
                         type="button"
@@ -854,9 +1294,10 @@ export function AdminTrashSection({
                           confirmClearUser(u.ownerNumioNumber, u.ownerDisplayName, u.total)
                         }
                         title="حذف جميع مهملات هذا المستخدم"
-                        className="inline-flex h-6 w-6 items-center justify-center rounded text-[#B42318] hover:bg-[#FFF0EE]"
+                        className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[10.5px] font-medium text-[#B42318] hover:bg-[#FFF0EE]"
                       >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <Trash2 className="h-3 w-3" aria-hidden="true" />
+                        <span>مسح</span>
                       </button>
                     </div>
                   </div>
@@ -866,46 +1307,57 @@ export function AdminTrashSection({
           </div>
         </div>
 
-        {/* Grouped Items List */}
+        {/* Grouped Items with Immediate Display */}
         <div className="space-y-4 lg:col-span-8 xl:col-span-9">
           {loading ? (
-            <div className="rounded-xl border border-[#E4E8EE] bg-white p-10 text-center text-[13px] text-[#687382]">
-              جاري تحميل قسم المهملات...
+            <div className="rounded-2xl border border-[#E4E8EE] bg-white p-12 text-center text-[13px] text-[#687382]">
+              <RefreshCw className="mx-auto mb-2 h-5 w-5 animate-spin text-[#1D63ED]" aria-hidden="true" />
+              <span>جاري تحميل الرسائل والصور المحذوفة...</span>
             </div>
           ) : grouped.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#DCE2EA] bg-white px-6 py-14 text-center">
-              <span className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-full bg-[#F1F5F9] text-[#687382]">
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#DCE2EA] bg-white px-6 py-16 text-center">
+              <span className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F1F5F9] text-[#687382]">
                 <Trash2 className="h-5 w-5" aria-hidden="true" />
               </span>
-              <h3 className="text-[14.5px] font-bold text-[#0D1117]">
-                سلة المهملات فارغة
-              </h3>
-              <p className="mt-1 max-w-[360px] text-[12.5px] text-[#687382]">
-                عند قيام أي مستخدم بحذف رسالة أو محادثة أو سجل مكالمات ستُحذف لديه نهائياً وتظهر نسخة مرتبة هنا.
+              <h3 className="text-[15px] font-bold text-[#0D1117]">سلة المهملات فارغة</h3>
+              <p className="mt-1 max-w-[380px] text-[12.5px] leading-relaxed text-[#687382]">
+                عند قيام أي مستخدم بحذف رسالة أو صورة أو محادثة أو سجل مكالمات ستظهر هنا فوراً مفروزة باسمه ورقمه.
               </p>
             </div>
           ) : (
             grouped.map((group) => (
               <section
                 key={group.ownerNumioNumber}
-                className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white"
+                className="overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white shadow-2xs"
               >
                 {/* User Group Header */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEF1F5] bg-[#F8FAFC] px-4 py-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#EFF4FF] text-[#1D63ED]">
-                      <User className="h-4 w-4" aria-hidden="true" />
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#E6EAF0] bg-[#F8FAFC] px-4 py-3.5">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0D1117] text-[13px] font-bold text-white">
+                      {getInitials(group.ownerDisplayName)}
                     </span>
                     <div className="min-w-0">
-                      <h4 className="truncate text-[14px] font-bold text-[#0D1117]">
+                      <h4 className="truncate text-[14.5px] font-bold text-[#0D1117]">
                         {group.ownerDisplayName}
                       </h4>
-                      <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-[#687382]">
-                        <span dir="ltr" className="tabular-nums">
-                          {group.ownerNumioNumber}
-                        </span>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11.5px] text-[#687382]">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyNumber(group.ownerNumioNumber)}
+                          className="inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-[#E9EEF5]"
+                          title="نسخ الرقم"
+                        >
+                          <span dir="ltr" className="font-medium tabular-nums">
+                            {group.ownerNumioNumber}
+                          </span>
+                          {copiedNum === group.ownerNumioNumber ? (
+                            <Check className="h-3 w-3 text-[#17693E]" aria-hidden="true" />
+                          ) : (
+                            <Copy className="h-3 w-3 text-[#94A3B8]" aria-hidden="true" />
+                          )}
+                        </button>
                         <span>•</span>
-                        <span className="tabular-nums">{group.allItems.length} عنصر</span>
+                        <span className="tabular-nums font-medium">{group.allItems.length} عنصر</span>
                       </div>
                     </div>
                   </div>
@@ -920,7 +1372,7 @@ export function AdminTrashSection({
                             prev === group.ownerNumioNumber ? null : group.ownerNumioNumber
                           );
                         }}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#DCE2EA] bg-white px-2.5 text-[11.5px] font-semibold text-[#0D1117] hover:border-[#1D63ED]/40 hover:text-[#1D63ED]"
+                        className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-2.5 text-[12px] font-semibold text-[#0D1117] hover:border-[#1D63ED]/40 hover:text-[#1D63ED]"
                       >
                         <Download className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>تحميل</span>
@@ -928,11 +1380,8 @@ export function AdminTrashSection({
 
                       {userExportMenu === group.ownerNumioNumber && (
                         <>
-                          <div
-                            className="fixed inset-0 z-20"
-                            onClick={() => setUserExportMenu(null)}
-                          />
-                          <div className="absolute left-0 top-9 z-30 w-44 overflow-hidden rounded-xl border border-[#E4E8EE] bg-white p-1 shadow-xl">
+                          <div className="fixed inset-0 z-20" onClick={() => setUserExportMenu(null)} />
+                          <div className="absolute left-0 top-9.5 z-30 w-44 overflow-hidden rounded-xl border border-[#E4E8EE] bg-white p-1 shadow-xl">
                             <button
                               type="button"
                               onClick={() =>
@@ -993,7 +1442,7 @@ export function AdminTrashSection({
                             group.allItems.length
                         )
                       }
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#F0C7C3] bg-white px-2.5 text-[11.5px] font-semibold text-[#B42318] hover:bg-[#FFF5F4]"
+                      className="inline-flex h-8.5 items-center gap-1 rounded-lg border border-[#F0C7C3] bg-white px-2.5 text-[12px] font-semibold text-[#B42318] hover:bg-[#FFF5F4]"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>حذف الكل</span>
@@ -1001,30 +1450,31 @@ export function AdminTrashSection({
                   </div>
                 </div>
 
-                {/* Items sorted inside user group */}
+                {/* User Items Stream */}
                 <div className="divide-y divide-[#EEF1F5]">
                   {group.allItems.map((item) => {
                     if (item.itemType === 'thread') {
                       const msgs = Array.isArray(item.payload.messages)
                         ? item.payload.messages
                         : [];
-                      const expanded = Boolean(expandedThreads[item.id]);
+                      const isExpanded = !collapsedThreads[item.id];
+                      const peerLabel = item.peerName || item.peerNumioNumber || 'الطرف الآخر';
                       return (
-                        <div key={item.id} className="p-3.5">
+                        <div key={item.id} className="p-4">
                           <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                              <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#ECFEFF] text-[#0E7490]">
-                                <MessagesSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                              <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#ECFEFF] text-[#0E7490] ring-1 ring-[#C6EFF5]">
+                                <MessagesSquare className="h-4 w-4" aria-hidden="true" />
                               </span>
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#0E7490]">
-                                    محادثة كاملة
+                                  <span className="rounded-md bg-[#ECFEFF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#0E7490]">
+                                    محادثة محذوفة
                                   </span>
-                                  <span className="text-[13px] font-semibold text-[#0D1117]">
+                                  <span className="text-[13.5px] font-bold text-[#0D1117]">
                                     {item.title}
                                   </span>
-                                  <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10.5px] font-medium text-[#525D6A] tabular-nums">
+                                  <span className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#525D6A] tabular-nums">
                                     {msgs.length} رسالة
                                   </span>
                                 </div>
@@ -1039,17 +1489,17 @@ export function AdminTrashSection({
                                 <button
                                   type="button"
                                   onClick={() => toggleThread(item.id)}
-                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-[#DCE2EA] bg-[#F8FAFC] px-2 text-[11.5px] font-medium text-[#0D1117] hover:bg-[#EFF4FF]"
+                                  className="inline-flex h-7.5 items-center gap-1 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] px-2.5 text-[11.5px] font-medium text-[#0D1117] hover:bg-[#EFF4FF]"
                                 >
-                                  {expanded ? (
+                                  {isExpanded ? (
                                     <>
                                       <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                                      <span>إخفاء الرسائل</span>
+                                      <span>طي</span>
                                     </>
                                   ) : (
                                     <>
                                       <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                                      <span>عرض الرسائل</span>
+                                      <span>إظهار ({msgs.length})</span>
                                     </>
                                   )}
                                 </button>
@@ -1057,7 +1507,7 @@ export function AdminTrashSection({
                               <button
                                 type="button"
                                 onClick={() => confirmDeleteSingle(item)}
-                                className="inline-flex h-7 items-center gap-1 rounded-md border border-[#F0C7C3] bg-white px-2 text-[11.5px] font-medium text-[#B42318] hover:bg-[#FFF5F4]"
+                                className="inline-flex h-7.5 items-center gap-1 rounded-lg border border-[#F0C7C3] bg-white px-2.5 text-[11.5px] font-medium text-[#B42318] hover:bg-[#FFF5F4]"
                               >
                                 <Trash2 className="h-3 w-3" aria-hidden="true" />
                                 <span>حذف نهائي</span>
@@ -1065,61 +1515,79 @@ export function AdminTrashSection({
                             </div>
                           </div>
 
-                          {expanded && msgs.length > 0 && (
-                            <div className="mt-3 max-h-80 space-y-1.5 overflow-y-auto rounded-lg border border-[#E4E8EE] bg-[#F8FAFC] p-3">
-                              {msgs.map((m) => (
-                                <div
-                                  key={m.id}
-                                  className={`rounded-lg border px-3 py-2 text-[12px] ${
-                                    m.sender === 'me'
-                                      ? 'border-[#D3E2FE] bg-[#EFF4FF]'
-                                      : 'border-[#E4E8EE] bg-white'
-                                  }`}
-                                >
-                                  <div className="mb-0.5 flex items-center justify-between gap-2 text-[10.5px] text-[#687382]">
-                                    <span className="font-semibold text-[#0D1117]">
-                                      {m.sender === 'me'
-                                        ? group.ownerDisplayName
-                                        : item.peerName || item.peerNumioNumber || 'الطرف الآخر'}
-                                    </span>
-                                    <span>{formatDateTime(m.createdAt)}</span>
-                                  </div>
-                                  {m.deletedForAll ? (
-                                    <p className="italic text-[#94A3B8]">
-                                      تم حذف هذه الرسالة لدى الجميع
-                                    </p>
-                                  ) : (
-                                    <>
-                                      {m.body && (
-                                        <p className="whitespace-pre-wrap break-words text-[#0D1117]">
-                                          {m.body}
+                          {/* Immediate Chat Transcript Preview */}
+                          {isExpanded && msgs.length > 0 && (
+                            <div className="numio-chat-canvas mt-3 max-h-[460px] space-y-2.5 overflow-y-auto rounded-xl border border-[#DCE2EA] p-3.5">
+                              {msgs.map((m) => {
+                                const isOwnerMsg = m.sender === 'me';
+                                const senderName = isOwnerMsg ? group.ownerDisplayName : peerLabel;
+                                return (
+                                  <div
+                                    key={m.id}
+                                    className={`flex ${isOwnerMsg ? 'justify-start' : 'justify-end'}`}
+                                  >
+                                    <div
+                                      className={`max-w-[88%] rounded-2xl border px-3.5 py-2.5 sm:max-w-[78%] ${
+                                        isOwnerMsg
+                                          ? 'rounded-tr-sm border-[#C7DCFD] bg-[#EFF4FF]'
+                                          : 'rounded-tl-sm border-[#E4E8EE] bg-white shadow-2xs'
+                                      }`}
+                                    >
+                                      <div className="mb-1 flex items-center justify-between gap-3 text-[10.5px]">
+                                        <span
+                                          className={`font-bold ${
+                                            isOwnerMsg ? 'text-[#1D4ED8]' : 'text-[#0D1117]'
+                                          }`}
+                                        >
+                                          {senderName}
+                                        </span>
+                                        <span className="text-[#687382] tabular-nums">
+                                          {formatShortTime(m.createdAt)}
+                                        </span>
+                                      </div>
+
+                                      {m.deletedForAll ? (
+                                        <p className="text-[12px] italic text-[#94A3B8]">
+                                          تم حذف هذه الرسالة لدى الجميع
                                         </p>
-                                      )}
-                                      {m.attachment && (
-                                        <p className="mt-1 inline-flex items-center gap-1 rounded bg-white/80 px-1.5 py-0.5 text-[11px] text-[#475569]">
-                                          {m.attachment.kind === 'image' ? (
-                                            <ImageIcon className="h-3 w-3" aria-hidden="true" />
-                                          ) : m.attachment.kind === 'audio' ? (
-                                            <FileAudio className="h-3 w-3" aria-hidden="true" />
-                                          ) : (
-                                            <FileText className="h-3 w-3" aria-hidden="true" />
+                                      ) : (
+                                        <>
+                                          {m.body && (
+                                            <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-[#0D1117]">
+                                              {m.body}
+                                            </p>
                                           )}
-                                          <span>{attachmentLabel(m.attachment)}</span>
-                                        </p>
+                                          {m.attachment && (
+                                            <TrashAttachmentView
+                                              attachment={m.attachment}
+                                              authToken={authToken}
+                                              ownerLabel={senderName}
+                                              peerLabel={
+                                                isOwnerMsg ? peerLabel : group.ownerDisplayName
+                                              }
+                                              timestamp={m.createdAt}
+                                              compact
+                                              onOpenLightbox={setLightbox}
+                                            />
+                                          )}
+                                          {m.callMeta && (
+                                            <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-[#F5F3FF] px-2 py-0.5 text-[11px] font-medium text-[#6D28D9]">
+                                              <Phone className="h-3 w-3" aria-hidden="true" />
+                                              <span>
+                                                {m.callMeta.callType === 'video'
+                                                  ? 'مكالمة فيديو'
+                                                  : 'مكالمة صوتية'}{' '}
+                                                • {callStatusText(m.callMeta.status).text} •{' '}
+                                                {formatDuration(m.callMeta.durationSec)}
+                                              </span>
+                                            </p>
+                                          )}
+                                        </>
                                       )}
-                                      {m.callMeta && (
-                                        <p className="mt-1 text-[11px] text-[#6D28D9]">
-                                          {m.callMeta.callType === 'video'
-                                            ? 'مكالمة فيديو'
-                                            : 'مكالمة صوتية'}{' '}
-                                          • {callStatusText(m.callMeta.status).text} •{' '}
-                                          {formatDuration(m.callMeta.durationSec)}
-                                        </p>
-                                      )}
-                                    </>
-                                  )}
-                                </div>
-                              ))}
+                                    </div>
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
                         </div>
@@ -1133,43 +1601,39 @@ export function AdminTrashSection({
                       return (
                         <div
                           key={item.id}
-                          className="flex flex-wrap items-start justify-between gap-2 p-3.5"
+                          className="flex flex-wrap items-center justify-between gap-3 p-4 hover:bg-[#FAFBFD]"
                         >
-                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                            <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#F5F3FF] text-[#7C3AED]">
+                          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                            <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F5F3FF] text-[#7C3AED] ring-1 ring-[#E6DCFB]">
                               {isVideo ? (
-                                <Video className="h-3.5 w-3.5" aria-hidden="true" />
+                                <Video className="h-4 w-4" aria-hidden="true" />
                               ) : isIncoming ? (
-                                <PhoneIncoming className="h-3.5 w-3.5" aria-hidden="true" />
+                                <PhoneIncoming className="h-4 w-4" aria-hidden="true" />
                               ) : (
-                                <PhoneOutgoing className="h-3.5 w-3.5" aria-hidden="true" />
+                                <PhoneOutgoing className="h-4 w-4" aria-hidden="true" />
                               )}
                             </span>
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="rounded bg-[#F5F3FF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#6D28D9]">
+                                <span className="rounded-md bg-[#F5F3FF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#6D28D9]">
                                   {isVideo ? 'مكالمة فيديو' : 'مكالمة صوتية'}
                                 </span>
-                                <span className="text-[12.5px] font-semibold text-[#0D1117]">
+                                <span className="text-[13px] font-semibold text-[#0D1117]">
                                   {isIncoming ? 'واردة من' : 'صادرة إلى'}{' '}
                                   {item.peerName || item.peerNumioNumber || 'مستخدم Numio'}
                                 </span>
-                                {item.peerNumioNumber &&
-                                  item.peerName !== item.peerNumioNumber && (
-                                    <span
-                                      dir="ltr"
-                                      className="text-[11px] text-[#687382] tabular-nums"
-                                    >
-                                      ({item.peerNumioNumber})
-                                    </span>
-                                  )}
+                                {item.peerNumioNumber && item.peerName !== item.peerNumioNumber && (
+                                  <span dir="ltr" className="text-[11px] text-[#687382] tabular-nums">
+                                    ({item.peerNumioNumber})
+                                  </span>
+                                )}
                                 <span
-                                  className={`rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${statusInfo.tone}`}
+                                  className={`rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold ${statusInfo.tone}`}
                                 >
                                   {statusInfo.text}
                                 </span>
-                                <span className="text-[11px] font-medium text-[#525D6A] tabular-nums">
-                                  المدة: {formatDuration(Number(item.payload.durationSec ?? 0))}
+                                <span className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-medium text-[#475569] tabular-nums">
+                                  {formatDuration(Number(item.payload.durationSec ?? 0))}
                                 </span>
                               </div>
                               <p className="mt-1 text-[11px] text-[#687382]">
@@ -1182,7 +1646,7 @@ export function AdminTrashSection({
                           <button
                             type="button"
                             onClick={() => confirmDeleteSingle(item)}
-                            className="inline-flex h-7 items-center gap-1 rounded-md border border-[#F0C7C3] bg-white px-2 text-[11.5px] font-medium text-[#B42318] hover:bg-[#FFF5F4]"
+                            className="inline-flex h-7.5 items-center gap-1 rounded-lg border border-[#F0C7C3] bg-white px-2.5 text-[11.5px] font-medium text-[#B42318] hover:bg-[#FFF5F4]"
                           >
                             <Trash2 className="h-3 w-3" aria-hidden="true" />
                             <span>حذف نهائي</span>
@@ -1191,87 +1655,90 @@ export function AdminTrashSection({
                       );
                     }
 
-                    // Message item
+                    // Individual Message Card with immediate text + media preview
                     const scopeLabel =
                       item.payload.scope === 'everyone' ? 'حُذفت لدى الجميع' : 'حُذفت لدى المستخدم';
                     const isIncoming = item.payload.sender === 'them';
+                    const peerLabel = item.peerName || item.peerNumioNumber || '—';
                     return (
-                      <div
-                        key={item.id}
-                        className="flex flex-wrap items-start justify-between gap-2 p-3.5"
-                      >
-                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                          <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#EFF4FF] text-[#1D63ED]">
-                            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="rounded bg-[#EFF4FF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#1D4ED8]">
-                                رسالة {isIncoming ? 'واردة' : 'صادرة'}
-                              </span>
-                              <span
-                                className={`rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
-                                  item.payload.scope === 'everyone'
-                                    ? 'bg-[#FFF2F0] text-[#B42318]'
-                                    : 'bg-[#F1F5F9] text-[#475569]'
-                                }`}
-                              >
-                                {scopeLabel}
-                              </span>
-                              <span className="text-[11.5px] text-[#525D6A]">
-                                الطرف الآخر: {item.peerName || item.peerNumioNumber || '—'}
-                              </span>
-                              {item.peerNumioNumber &&
-                                item.peerName !== item.peerNumioNumber && (
-                                  <span
-                                    dir="ltr"
-                                    className="text-[11px] text-[#687382] tabular-nums"
-                                  >
+                      <div key={item.id} className="p-4 hover:bg-[#FAFBFD]">
+                        <div className="flex flex-wrap items-start justify-between gap-2.5">
+                          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                            <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#EFF4FF] text-[#1D63ED] ring-1 ring-[#D8E5FD]">
+                              <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="rounded-md bg-[#EFF4FF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#1D4ED8]">
+                                  رسالة {isIncoming ? 'واردة' : 'صادرة'}
+                                </span>
+                                <span
+                                  className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                                    item.payload.scope === 'everyone'
+                                      ? 'bg-[#FFF2F0] text-[#B42318]'
+                                      : 'bg-[#F1F5F9] text-[#475569]'
+                                  }`}
+                                >
+                                  {scopeLabel}
+                                </span>
+                                <span className="text-[12px] text-[#525D6A]">
+                                  مع: <strong className="font-semibold text-[#0D1117]">{peerLabel}</strong>
+                                </span>
+                                {item.peerNumioNumber && item.peerName !== item.peerNumioNumber && (
+                                  <span dir="ltr" className="text-[11px] text-[#687382] tabular-nums">
                                     ({item.peerNumioNumber})
                                   </span>
                                 )}
-                            </div>
-                            {item.payload.body && (
-                              <p className="mt-1.5 whitespace-pre-wrap break-words rounded-lg bg-[#F8FAFC] px-2.5 py-1.5 text-[12.5px] text-[#0D1117]">
-                                {item.payload.body}
-                              </p>
-                            )}
-                            {item.payload.attachment && (
-                              <p className="mt-1 inline-flex items-center gap-1 rounded bg-[#F1F5F9] px-2 py-0.5 text-[11px] text-[#475569]">
-                                {item.payload.attachment.kind === 'image' ? (
-                                  <ImageIcon className="h-3 w-3" aria-hidden="true" />
-                                ) : item.payload.attachment.kind === 'audio' ? (
-                                  <FileAudio className="h-3 w-3" aria-hidden="true" />
-                                ) : (
-                                  <FileText className="h-3 w-3" aria-hidden="true" />
-                                )}
-                                <span>{attachmentLabel(item.payload.attachment)}</span>
-                              </p>
-                            )}
-                            {item.payload.callMeta && (
-                              <p className="mt-1 text-[11.5px] text-[#6D28D9]">
-                                {item.payload.callMeta.callType === 'video'
-                                  ? 'مكالمة فيديو'
-                                  : 'مكالمة صوتية'}{' '}
-                                • {callStatusText(item.payload.callMeta.status).text} •{' '}
-                                {formatDuration(item.payload.callMeta.durationSec)}
-                              </p>
-                            )}
-                            <p className="mt-1 text-[11px] text-[#687382]">
-                              تاريخ الإرسال: {formatDateTime(item.payload.createdAt)} • حُذفت:{' '}
-                              {formatDateTime(item.deletedAt)}
-                            </p>
-                          </div>
-                        </div>
+                              </div>
 
-                        <button
-                          type="button"
-                          onClick={() => confirmDeleteSingle(item)}
-                          className="inline-flex h-7 items-center gap-1 rounded-md border border-[#F0C7C3] bg-white px-2 text-[11.5px] font-medium text-[#B42318] hover:bg-[#FFF5F4]"
-                        >
-                          <Trash2 className="h-3 w-3" aria-hidden="true" />
-                          <span>حذف نهائي</span>
-                        </button>
+                              {item.payload.body && (
+                                <div className="mt-2 max-w-[680px] rounded-xl border border-[#E4E8EE] bg-[#F8FAFC] px-3.5 py-2.5">
+                                  <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-[#0D1117]">
+                                    {item.payload.body}
+                                  </p>
+                                </div>
+                              )}
+
+                              {item.payload.attachment && (
+                                <TrashAttachmentView
+                                  attachment={item.payload.attachment}
+                                  authToken={authToken}
+                                  ownerLabel={group.ownerDisplayName}
+                                  peerLabel={peerLabel}
+                                  timestamp={item.payload.createdAt || item.deletedAt}
+                                  onOpenLightbox={setLightbox}
+                                />
+                              )}
+
+                              {item.payload.callMeta && (
+                                <p className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-[#F5F3FF] px-2 py-0.5 text-[11.5px] font-medium text-[#6D28D9]">
+                                  <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>
+                                    {item.payload.callMeta.callType === 'video'
+                                      ? 'مكالمة فيديو'
+                                      : 'مكالمة صوتية'}{' '}
+                                    • {callStatusText(item.payload.callMeta.status).text} •{' '}
+                                    {formatDuration(item.payload.callMeta.durationSec)}
+                                  </span>
+                                </p>
+                              )}
+
+                              <p className="mt-2 text-[11px] text-[#687382]">
+                                أُرسلت: {formatDateTime(item.payload.createdAt)} • حُذفت:{' '}
+                                {formatDateTime(item.deletedAt)}
+                              </p>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => confirmDeleteSingle(item)}
+                            className="inline-flex h-7.5 items-center gap-1 rounded-lg border border-[#F0C7C3] bg-white px-2.5 text-[11.5px] font-medium text-[#B42318] hover:bg-[#FFF5F4]"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            <span>حذف نهائي</span>
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -1281,6 +1748,58 @@ export function AdminTrashSection({
           )}
         </div>
       </div>
+
+      {/* Fullscreen Image Lightbox Modal */}
+      {lightbox && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="معاينة الصورة المحذوفة"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setLightbox(null);
+          }}
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#080B12]/85 p-4 backdrop-blur-xs"
+        >
+          <div className="relative flex max-h-[92vh] w-full max-w-[920px] flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0D1117] text-white shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+              <div className="min-w-0">
+                <p className="truncate text-[13.5px] font-semibold" dir="auto">
+                  {lightbox.name}
+                </p>
+                <p className="text-[11.5px] text-white/65">
+                  {lightbox.ownerLabel} ↔ {lightbox.peerLabel} • {formatDateTime(lightbox.timestamp)}
+                  {lightbox.sizeBytes ? ` • ${formatBytes(lightbox.sizeBytes)}` : ''}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => downloadFromObjectUrl(lightbox.url, lightbox.name)}
+                  className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-[#1D63ED] px-3 text-[12px] font-semibold text-white hover:bg-[#1652C9]"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>تحميل الصورة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightbox(null)}
+                  aria-label="إغلاق"
+                  className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-1 items-center justify-center overflow-auto bg-black/40 p-4">
+              <img
+                src={lightbox.url}
+                alt={lightbox.name}
+                className="max-h-[75vh] w-auto rounded-lg object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
