@@ -100,7 +100,6 @@ function AudioAttachmentPlayer({
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(attachment.durationSec ?? 0);
-  const [downloading, setDownloading] = useState(false);
 
   const togglePlay = () => {
     const el = audioRef.current;
@@ -118,19 +117,6 @@ function AudioAttachmentPlayer({
     if (!el || !Number.isFinite(next)) return;
     el.currentTime = next;
     setCurrentTime(next);
-  };
-
-  const handleDownload = async () => {
-    if (downloading) return;
-    setDownloading(true);
-    try {
-      const blob = await fetchAttachmentBlob(token, attachment.url);
-      triggerBlobDownload(blob, attachment.name);
-    } catch {
-      // Ignore silent download failure
-    } finally {
-      setDownloading(false);
-    }
   };
 
   const totalDuration = duration > 0 ? duration : attachment.durationSec ?? 0;
@@ -202,20 +188,6 @@ function AudioAttachmentPlayer({
           </span>
         </div>
       </div>
-
-      <button
-        type="button"
-        onClick={() => void handleDownload()}
-        disabled={downloading}
-        aria-label="تحميل الملف الصوتي"
-        className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
-          isMe
-            ? 'text-white/80 hover:bg-white/15 hover:text-white'
-            : 'text-[#687382] hover:bg-[#F5F7FA] hover:text-[#0D1117]'
-        }`}
-      >
-        <Download className="h-3.5 w-3.5" aria-hidden="true" />
-      </button>
     </div>
   );
 }

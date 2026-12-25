@@ -60,6 +60,7 @@ interface UseRealtimeOptions {
   onBlockChanged?: (event: { blockedNumioNumber: string; blocked: boolean }) => void;
   onCallLogUpdated?: (entry: ApiCallLogItem) => void;
   onCallEvent?: (event: RealtimeCallEvent) => void;
+  onGroupUpdated?: (event: { groupId: string }) => void;
 }
 
 export function useRealtime({
@@ -74,6 +75,7 @@ export function useRealtime({
   onBlockChanged,
   onCallLogUpdated,
   onCallEvent,
+  onGroupUpdated,
 }: UseRealtimeOptions) {
   const wsRef = useRef<WebSocket | null>(null);
   const [connected, setConnected] = useState(false);
@@ -92,6 +94,7 @@ export function useRealtime({
     onBlockChanged,
     onCallLogUpdated,
     onCallEvent,
+    onGroupUpdated,
   });
   callbacksRef.current = {
     onNewMessage,
@@ -103,6 +106,7 @@ export function useRealtime({
     onBlockChanged,
     onCallLogUpdated,
     onCallEvent,
+    onGroupUpdated,
   };
 
   const sendEvent = useCallback((payload: Record<string, unknown>): boolean => {
@@ -326,6 +330,13 @@ export function useRealtime({
         if (type === 'call:log_updated') {
           if (data.entry && typeof data.entry === 'object') {
             callbacksRef.current.onCallLogUpdated?.(data.entry as ApiCallLogItem);
+          }
+          return;
+        }
+
+        if (type === 'group:updated') {
+          if (typeof data.groupId === 'string') {
+            callbacksRef.current.onGroupUpdated?.({ groupId: data.groupId });
           }
           return;
         }

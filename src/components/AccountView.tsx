@@ -4,6 +4,7 @@ import {
   Copy,
   LogOut,
   QrCode,
+  ScanLine,
   Share2,
   ShieldCheck,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ interface AccountViewProps {
   connected: boolean;
   onUserUpdated: (user: ApiUser) => void;
   onOpenQrModal: () => void;
+  onOpenGroupQrScanner?: () => void;
   onOpenAdmin?: () => void;
   onLogout: () => void;
   onNotify: (message: string) => void;
@@ -37,6 +39,7 @@ export function AccountView({
   connected,
   onUserUpdated,
   onOpenQrModal,
+  onOpenGroupQrScanner,
   onOpenAdmin,
   onLogout,
   onNotify,
@@ -173,6 +176,17 @@ export function AccountView({
               <QrCode className="h-4 w-4" aria-hidden="true" />
               <span>رمز QR</span>
             </button>
+
+            {onOpenGroupQrScanner && (
+              <button
+                type="button"
+                onClick={onOpenGroupQrScanner}
+                className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#DCE6FA] bg-[#EFF4FF] px-4 text-[12.5px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#DCE9FF] dark:border-[#1D63ED]/35 dark:bg-[#1D63ED]/15 dark:text-[#60A5FA]"
+              >
+                <ScanLine className="h-4 w-4" aria-hidden="true" />
+                <span>عرض مجموعة بواسطة QR</span>
+              </button>
+            )}
 
             <button
               type="button"

@@ -319,8 +319,8 @@ export async function generateUniqueNumioNumber(): Promise<{
   throw new DatabaseQueryError('Unable to allocate unique Numio number');
 }
 
-const EXPECTED_SCHEMA_TABLES = 13;
-const EXPECTED_MIGRATED_COLUMNS = 30;
+const EXPECTED_SCHEMA_TABLES = 15;
+const EXPECTED_MIGRATED_COLUMNS = 36;
 
 export async function ensureSchema(): Promise<void> {
   const sql = getSql();
@@ -339,7 +339,8 @@ export async function ensureSchema(): Promise<void> {
            AND table_name IN (
              'users','sessions','app_settings',
              'admin_credentials','admin_sessions','threads','contacts',
-             'message_attachments','messages','blocked_users','call_logs','admin_audit_logs','admin_trash'
+             'message_attachments','messages','blocked_users','call_logs','admin_audit_logs','admin_trash',
+             'group_members','group_message_deletions'
            )) AS table_count,
         (SELECT COUNT(*)::int FROM information_schema.columns
          WHERE table_schema = 'public'
@@ -347,8 +348,8 @@ export async function ensureSchema(): Promise<void> {
              (table_name = 'users' AND column_name IN ('numio_number','email','totp_enabled','totp_secret_encrypted','totp_pending_secret_encrypted','is_banned','ban_reason','banned_at','last_seen_at','who_can_call','is_named_account','is_verified'))
              OR (table_name = 'sessions' AND column_name IN ('encrypted_payload','key_version','last_active_at','revoked_at'))
              OR (table_name = 'admin_sessions' AND column_name IN ('encrypted_payload','key_version','last_active_at','revoked_at'))
-             OR (table_name = 'threads' AND column_name IN ('peer_user_id','peer_numio_number','pinned_message_id'))
-             OR (table_name = 'messages' AND column_name IN ('attachment_id','source_message_id','deleted_for_all','deleted_at','call_meta'))
+             OR (table_name = 'threads' AND column_name IN ('peer_user_id','peer_numio_number','pinned_message_id','is_group','group_invite_code','group_owner_id','group_description'))
+             OR (table_name = 'messages' AND column_name IN ('attachment_id','source_message_id','deleted_for_all','deleted_at','call_meta','sender_user_id','is_system'))
              OR (table_name = 'call_logs' AND column_name IN ('caller_deleted','callee_deleted'))
            )) AS migrated_col_count,
         (SELECT EXISTS(
@@ -493,7 +494,23 @@ export async function ensureSchema(): Promise<void> {
       sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS peer_user_id UUID REFERENCES users(id) ON DELETE SET NULL`,
       sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS peer_numio_number TEXT`,
       sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS pinned_message_id UUID`,
+      sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS is_group BOOLEAN NOT NULL DEFAULT FALSE`,
+      sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS group_invite_code TEXT`,
+      sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS group_owner_id UUID REFERENCES users(id) ON DELETE SET NULL`,
+      sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS group_description TEXT NOT NULL DEFAULT ''`,
+      sql`CREATE UNIQUE INDEX IF NOT EXISTS threads_group_invite_code_idx ON threads(group_invite_code) WHERE group_invite_code IS NOT NULL`,
       sql`CREATE INDEX IF NOT EXISTS threads_owner_idx ON threads(owner_user_id)`,
+      sql`
+        CREATE TABLE IF NOT EXISTS group_members (
+          group_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+          user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'member')) DEFAULT 'member',
+          last_read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (group_id, user_id)
+        )
+      `,
+      sql`CREATE INDEX IF NOT EXISTS group_members_user_idx ON group_members(user_id)`,
       sql`
         CREATE TABLE IF NOT EXISTS contacts (
           id UUID PRIMARY KEY,
@@ -545,11 +562,21 @@ export async function ensureSchema(): Promise<void> {
       sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS deleted_for_all BOOLEAN NOT NULL DEFAULT FALSE`,
       sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ`,
       sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS call_meta JSONB`,
+      sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS sender_user_id UUID REFERENCES users(id) ON DELETE SET NULL`,
+      sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS is_system BOOLEAN NOT NULL DEFAULT FALSE`,
       sql`CREATE INDEX IF NOT EXISTS messages_thread_id_created_idx ON messages(thread_id, created_at)`,
       sql`
         CREATE INDEX IF NOT EXISTS messages_source_message_id_idx
         ON messages(source_message_id)
         WHERE source_message_id IS NOT NULL
+      `,
+      sql`
+        CREATE TABLE IF NOT EXISTS group_message_deletions (
+          message_id UUID NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+          user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (message_id, user_id)
+        )
       `,
       sql`
         CREATE TABLE IF NOT EXISTS blocked_users (

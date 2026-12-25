@@ -34,6 +34,8 @@ import {
   ApiCallLogItem,
   ApiContact,
   ApiError,
+  ApiGroupDetails,
+  ApiGroupInvitePreview,
   ApiMessage,
   ApiThread,
   ApiUser,
@@ -48,6 +50,7 @@ import {
   clearCallHistory,
   fetchCallHistory,
   fetchContacts,
+  fetchGroupInvitePreview,
   fetchIceServers,
   fetchUserThreads,
   lookupContact,
@@ -97,6 +100,9 @@ import { ThreadContextMenu } from './ThreadContextMenu';
 import { NumioLogo } from './NumioLogo';
 import { QrCodeModal } from './QrCodeModal';
 import { QrScannerModal } from './QrScannerModal';
+import { CreateGroupModal } from './CreateGroupModal';
+import { GroupInfoModal } from './GroupInfoModal';
+import { GroupInvitePreviewModal } from './GroupInvitePreviewModal';
 import { formatLastSeen } from '../lib/presence';
 
 type AppTab = 'chats' | 'calls' | 'contacts' | 'account';
@@ -315,7 +321,10 @@ function Avatar({
 }
 
 function computeUnreadCount(messages: ApiMessage[]): number {
-  return messages.reduce((acc, m) => (m.sender === 'them' && !m.read ? acc + 1 : acc), 0);
+  return messages.reduce(
+    (acc, m) => (!m.isSystem && m.sender === 'them' && !m.read ? acc + 1 : acc),
+    0
+  );
 }
 
 export function NumioAppShell({
@@ -370,7 +379,16 @@ export function NumioAppShell({
   const [qrScannedNote, setQrScannedNote] = useState(false);
   const [dialpadOpen, setDialpadOpen] = useState(false);
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [qrScannerMode, setQrScannerMode] = useState<'auto' | 'contact' | 'group'>('auto');
   const [qrModalOpen, setQrModalOpen] = useState(false);
+
+  // Unified Group Chat state
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [groupInfoId, setGroupInfoId] = useState<string | null>(null);
+  const [groupPreviewOpen, setGroupPreviewOpen] = useState(false);
+  const [groupPreviewLoading, setGroupPreviewLoading] = useState(false);
+  const [groupPreviewError, setGroupPreviewError] = useState('');
+  const [groupPreviewData, setGroupPreviewData] = useState<ApiGroupInvitePreview | null>(null);
 
   // Presence clock tick (refreshes relative "آخر ظهور" display every 15s when tab visible)
   const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
@@ -727,8 +745,9 @@ export function NumioAppShell({
           return prev;
         }
         wasAdded = true;
+        const isSystemMsg = Boolean(event.message.isSystem);
         const incomingMsg: ApiMessage =
-          event.message.sender === 'them' && isViewingThisThread
+          isSystemMsg || (event.message.sender === 'them' && isViewingThisThread)
             ? { ...event.message, read: true }
             : event.message;
         const nextMessages = [...target.messages, incomingMsg];
@@ -736,7 +755,7 @@ export function NumioAppShell({
           ...target,
           messages: nextMessages,
           unreadCount:
-            incomingMsg.sender === 'them' && !isViewingThisThread
+            !isSystemMsg && incomingMsg.sender === 'them' && !isViewingThisThread
               ? (target.unreadCount ?? computeUnreadCount(target.messages)) + 1
               : computeUnreadCount(nextMessages),
         };
@@ -751,6 +770,7 @@ export function NumioAppShell({
         void loadThreads(undefined, true);
         if (
           event.message.sender === 'them' &&
+          !event.message.isSystem &&
           !event.message.callMeta &&
           !mutedThreadIdsRef.current.has(event.threadId)
         ) {
@@ -759,7 +779,7 @@ export function NumioAppShell({
         return;
       }
 
-      if (wasAdded && event.message.sender === 'them') {
+      if (wasAdded && event.message.sender === 'them' && !event.message.isSystem) {
         if (isViewingThisThread) {
           void markThreadRead(token, event.threadId).catch(() => {});
         } else if (
@@ -1423,6 +1443,9 @@ export function NumioAppShell({
     onThreadDeleted: handleRealtimeThreadDeleted,
     onBlockChanged: handleRealtimeBlockChanged,
     onCallLogUpdated: handleCallLogUpdated,
+    onGroupUpdated: () => {
+      void loadThreads(undefined, true);
+    },
     onCallEvent: (ev) => {
       void handleCallEvent(ev);
     },
@@ -2873,15 +2896,27 @@ export function NumioAppShell({
                     </button>
                   </div>
 
-                  {totalUnreadCount > 0 && (
+                  <div className="flex items-center gap-2">
+                    {totalUnreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleMarkAllRead()}
+                        className="whitespace-nowrap py-2 text-[11.5px] font-medium text-[#1D63ED] hover:underline"
+                      >
+                        قراءة الكل
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => void handleMarkAllRead()}
-                      className="whitespace-nowrap py-2 text-[11.5px] font-medium text-[#1D63ED] hover:underline"
+                      onClick={() => setCreateGroupOpen(true)}
+                      aria-label="إنشاء مجموعة جديدة"
+                      title="إنشاء مجموعة جديدة"
+                      className="my-1 inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE6FA] bg-[#EFF4FF] px-2 text-[11px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#DCE9FF]"
                     >
-                      قراءة الكل
+                      <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>مجموعة</span>
                     </button>
-                  )}
+                  </div>
                 </div>
               </div>
 
@@ -2988,6 +3023,12 @@ export function NumioAppShell({
                                   : undefined
                               }
                             >
+                              {thread.isGroup && (
+                                <Users
+                                  className="h-3.5 w-3.5 shrink-0 text-[#1D63ED]"
+                                  aria-label="مجموعة"
+                                />
+                              )}
                               <span className="truncate">{thread.name}</span>
                               {thread.isVerified && <VerifiedBadge size="xs" />}
                               {isMutedThread && (
@@ -3093,100 +3134,143 @@ export function NumioAppShell({
                         <ArrowRight className="h-4 w-4" aria-hidden="true" />
                       </button>
 
-                      <Avatar
-                        src={activeThread.avatar}
-                        alt={activeThread.name}
-                        initials={activeThread.initials}
-                        sizeClass="h-8 w-8"
-                        online={activePeerOnline}
-                      />
-
-                      <div className="min-w-0">
-                        <p
-                          className={`flex min-w-0 items-center gap-1 text-[14px] font-semibold leading-tight text-[#0D1117] ${
-                            activeThread.peerNumioNumber &&
-                            activeThread.name === activeThread.peerNumioNumber
-                              ? 'tabular-nums'
-                              : ''
-                          }`}
-                          dir={
-                            activeThread.peerNumioNumber &&
-                            activeThread.name === activeThread.peerNumioNumber
-                              ? 'ltr'
-                              : undefined
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (activeThread.isGroup) {
+                            setGroupInfoId(activeThread.id);
                           }
-                        >
-                          <span className="truncate">{activeThread.name}</span>
-                          {activeThread.isVerified && <VerifiedBadge size="xs" />}
-                        </p>
-                        {!activePeerBlocked && (activePeerTyping || activePeerOnline || activePeerLastSeenText) && (
+                        }}
+                        className={`flex min-w-0 items-center gap-2.5 text-right ${
+                          activeThread.isGroup ? 'rounded-xl px-1.5 py-1 hover:bg-[#F1F5F9]' : ''
+                        }`}
+                      >
+                        <Avatar
+                          src={activeThread.avatar}
+                          alt={activeThread.name}
+                          initials={activeThread.initials}
+                          sizeClass="h-8 w-8"
+                          online={!activeThread.isGroup && activePeerOnline}
+                        />
+
+                        <div className="min-w-0">
                           <p
-                            className={`mt-0.5 flex items-center gap-1 truncate text-[11px] leading-tight ${
-                              activePeerTyping
-                                ? 'font-medium text-[#1D63ED]'
-                                : activePeerOnline
-                                  ? 'font-medium text-[#059669]'
-                                  : 'text-[#64748B] tabular-nums'
+                            className={`flex min-w-0 items-center gap-1 text-[14px] font-semibold leading-tight text-[#0D1117] ${
+                              activeThread.peerNumioNumber &&
+                              activeThread.name === activeThread.peerNumioNumber
+                                ? 'tabular-nums'
+                                : ''
                             }`}
+                            dir={
+                              activeThread.peerNumioNumber &&
+                              activeThread.name === activeThread.peerNumioNumber
+                                ? 'ltr'
+                                : undefined
+                            }
                           >
-                            {activePeerTyping ? (
-                              <>
-                                <span>يكتب الآن</span>
-                                <span className="inline-flex items-center gap-0.5" aria-hidden="true">
-                                  <span className="h-1 w-1 animate-bounce rounded-full bg-[#1D63ED]" />
-                                  <span className="h-1 w-1 animate-bounce rounded-full bg-[#1D63ED] [animation-delay:120ms]" />
-                                  <span className="h-1 w-1 animate-bounce rounded-full bg-[#1D63ED] [animation-delay:240ms]" />
-                                </span>
-                              </>
-                            ) : activePeerOnline ? (
-                              'متصل الآن'
-                            ) : (
-                              activePeerLastSeenText
+                            {activeThread.isGroup && (
+                              <Users className="h-3.5 w-3.5 shrink-0 text-[#1D63ED]" aria-hidden="true" />
                             )}
+                            <span className="truncate">{activeThread.name}</span>
+                            {activeThread.isVerified && <VerifiedBadge size="xs" />}
                           </p>
-                        )}
-                      </div>
+                          {activeThread.isGroup ? (
+                            <p className="mt-0.5 truncate text-[11px] leading-tight text-[#64748B]">
+                              {activeThread.memberCount ?? 1}{' '}
+                              {(activeThread.memberCount ?? 1) === 1 ? 'عضو' : 'أعضاء'}
+                              {activeThread.myGroupRole === 'owner'
+                                ? ' · أنت المشرف الأساسي'
+                                : activeThread.myGroupRole === 'admin'
+                                  ? ' · أنت مشرف'
+                                  : ''}
+                            </p>
+                          ) : (
+                            !activePeerBlocked &&
+                            (activePeerTyping || activePeerOnline || activePeerLastSeenText) && (
+                              <p
+                                className={`mt-0.5 flex items-center gap-1 truncate text-[11px] leading-tight ${
+                                  activePeerTyping
+                                    ? 'font-medium text-[#1D63ED]'
+                                    : activePeerOnline
+                                      ? 'font-medium text-[#059669]'
+                                      : 'text-[#64748B] tabular-nums'
+                                }`}
+                              >
+                                {activePeerTyping ? (
+                                  <>
+                                    <span>يكتب الآن</span>
+                                    <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                                      <span className="h-1 w-1 animate-bounce rounded-full bg-[#1D63ED]" />
+                                      <span className="h-1 w-1 animate-bounce rounded-full bg-[#1D63ED] [animation-delay:120ms]" />
+                                      <span className="h-1 w-1 animate-bounce rounded-full bg-[#1D63ED] [animation-delay:240ms]" />
+                                    </span>
+                                  </>
+                                ) : activePeerOnline ? (
+                                  'متصل الآن'
+                                ) : (
+                                  activePeerLastSeenText
+                                )}
+                              </p>
+                            )
+                          )}
+                        </div>
+                      </button>
                     </div>
 
-                    {/* Top chat bar actions: strictly Voice Call & Video Call */}
+                    {/* Top chat bar actions: Group Info/QR for groups, Voice/Video Call for 1-to-1 */}
                     <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void startCall('audio', {
-                            threadId: activeThread.id,
-                            peerUserId: activeThread.peerUserId,
-                            name: activeThread.name,
-                            number: activeThread.peerNumioNumber ?? null,
-                            avatar: activeThread.avatar,
-                            initials: activeThread.initials,
-                          })
-                        }
-                        aria-label="مكالمة صوتية"
-                        title="مكالمة صوتية"
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#EFF4FF] text-[#1D63ED] transition-all duration-150 hover:bg-[#DCE9FF] active:scale-95"
-                      >
-                        <Phone className="h-[17px] w-[17px]" aria-hidden="true" />
-                      </button>
+                      {activeThread.isGroup ? (
+                        <button
+                          type="button"
+                          onClick={() => setGroupInfoId(activeThread.id)}
+                          aria-label="إدارة المجموعة ورمز QR"
+                          title="إدارة المجموعة ورمز QR"
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#EFF4FF] px-3 text-[12px] font-semibold text-[#1D63ED] transition-all duration-150 hover:bg-[#DCE9FF] active:scale-95"
+                        >
+                          <QrCode className="h-4 w-4" aria-hidden="true" />
+                          <span className="hidden sm:inline">المجموعة و QR</span>
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void startCall('audio', {
+                                threadId: activeThread.id,
+                                peerUserId: activeThread.peerUserId,
+                                name: activeThread.name,
+                                number: activeThread.peerNumioNumber ?? null,
+                                avatar: activeThread.avatar,
+                                initials: activeThread.initials,
+                              })
+                            }
+                            aria-label="مكالمة صوتية"
+                            title="مكالمة صوتية"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#EFF4FF] text-[#1D63ED] transition-all duration-150 hover:bg-[#DCE9FF] active:scale-95"
+                          >
+                            <Phone className="h-[17px] w-[17px]" aria-hidden="true" />
+                          </button>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void startCall('video', {
-                            threadId: activeThread.id,
-                            peerUserId: activeThread.peerUserId,
-                            name: activeThread.name,
-                            number: activeThread.peerNumioNumber ?? null,
-                            avatar: activeThread.avatar,
-                            initials: activeThread.initials,
-                          })
-                        }
-                        aria-label="مكالمة فيديو"
-                        title="مكالمة فيديو"
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#EFF4FF] text-[#1D63ED] transition-all duration-150 hover:bg-[#DCE9FF] active:scale-95"
-                      >
-                        <Video className="h-[18px] w-[18px]" aria-hidden="true" />
-                      </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void startCall('video', {
+                                threadId: activeThread.id,
+                                peerUserId: activeThread.peerUserId,
+                                name: activeThread.name,
+                                number: activeThread.peerNumioNumber ?? null,
+                                avatar: activeThread.avatar,
+                                initials: activeThread.initials,
+                              })
+                            }
+                            aria-label="مكالمة فيديو"
+                            title="مكالمة فيديو"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#EFF4FF] text-[#1D63ED] transition-all duration-150 hover:bg-[#DCE9FF] active:scale-95"
+                          >
+                            <Video className="h-[18px] w-[18px]" aria-hidden="true" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -3282,6 +3366,16 @@ export function NumioAppShell({
                           const showActions = selectedMsgActionsId === msg.id;
                           const isDeleted = Boolean(msg.deletedForAll);
                           const callMeta = !isDeleted ? msg.callMeta ?? null : null;
+
+                          if (msg.isSystem) {
+                            return (
+                              <div key={msg.id} id={`msg-${msg.id}`} className="my-1.5 flex justify-center">
+                                <span className="max-w-[90%] rounded-full border border-[#E2E8F0] bg-white/90 px-3.5 py-1 text-center text-[11.5px] font-medium text-[#525D6A] shadow-[0_1px_2px_rgba(13,17,23,0.03)]">
+                                  {msg.text}
+                                </span>
+                              </div>
+                            );
+                          }
 
                           if (callMeta) {
                             const isMissedCall =
@@ -3487,6 +3581,14 @@ export function NumioAppShell({
                                       </span>
                                     ) : (
                                       <>
+                                        {activeThread.isGroup && !isMe && (msg.senderName || msg.senderNumioNumber) && (
+                                          <p className="mb-1 flex items-center gap-1 text-[11px] font-bold text-[#1D63ED]">
+                                            <span className="truncate">
+                                              {msg.senderName || msg.senderNumioNumber}
+                                            </span>
+                                            {msg.senderIsVerified && <VerifiedBadge size="xs" />}
+                                          </p>
+                                        )}
                                         {msg.attachment && (
                                           <MessageAttachmentView
                                             token={token}
@@ -3872,6 +3974,10 @@ export function NumioAppShell({
             connected={connected}
             onUserUpdated={onUserUpdated}
             onOpenQrModal={() => setQrModalOpen(true)}
+            onOpenGroupQrScanner={() => {
+              setQrScannerMode('group');
+              setQrScannerOpen(true);
+            }}
             onOpenAdmin={onOpenAdmin}
             onLogout={onLogout}
             onNotify={showActionToast}
@@ -4193,8 +4299,20 @@ export function NumioAppShell({
               اختر طريقة حذف هذه الرسالة:
             </p>
             <div className="mt-4 flex flex-col gap-2">
-              {deleteMsgTarget.message.sender === 'me' &&
-                !deleteMsgTarget.message.deletedForAll && (
+              {(() => {
+                if (deleteMsgTarget.message.deletedForAll || deleteMsgTarget.message.isSystem) {
+                  return null;
+                }
+                const targetThread = threads.find((t) => t.id === deleteMsgTarget.threadId);
+                const canDeleteForAll =
+                  deleteMsgTarget.message.sender === 'me' ||
+                  Boolean(
+                    targetThread?.isGroup &&
+                      (targetThread.myGroupRole === 'owner' ||
+                        targetThread.myGroupRole === 'admin')
+                  );
+                if (!canDeleteForAll) return null;
+                return (
                   <button
                     type="button"
                     disabled={deletingMsg}
@@ -4203,7 +4321,8 @@ export function NumioAppShell({
                   >
                     حذف لدى الجميع
                   </button>
-                )}
+                );
+              })()}
               <button
                 type="button"
                 disabled={deletingMsg}
@@ -4236,10 +4355,25 @@ export function NumioAppShell({
           }}
         >
           <div className="animate-modal-enter w-full max-w-[340px] rounded-2xl border border-[#E5E9F0] bg-white p-5 shadow-xl">
-            <h2 className="text-[15px] font-semibold text-[#0D1117]">حذف المحادثة</h2>
+            <h2 className="text-[15px] font-semibold text-[#0D1117]">
+              {deleteThreadTarget.isGroup ? 'مغادرة المجموعة' : 'حذف المحادثة'}
+            </h2>
             <p className="mt-1.5 text-[12.5px] leading-[1.6] text-[#525D6A]">
-              سيتم حذف محادثة <strong className="text-[#0D1117]">{deleteThreadTarget.name}</strong>{' '}
-              وجميع رسائلها من حسابك نهائياً.
+              {deleteThreadTarget.isGroup ? (
+                <>
+                  هل تريد مغادرة مجموعة <strong className="text-[#0D1117]">{deleteThreadTarget.name}</strong>؟
+                  {deleteThreadTarget.myGroupRole === 'owner' && (
+                    <span className="mt-1 block text-amber-700">
+                      بصفتك المشرف الأساسي، سيتم نقل الملكية عشوائياً إلى عضو آخر عند المغادرة.
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  سيتم حذف محادثة <strong className="text-[#0D1117]">{deleteThreadTarget.name}</strong>{' '}
+                  وجميع رسائلها من حسابك نهائياً.
+                </>
+              )}
             </p>
             <div className="mt-4 flex items-center gap-2">
               <button
@@ -4248,7 +4382,11 @@ export function NumioAppShell({
                 onClick={() => void handleConfirmDeleteThread()}
                 className="inline-flex h-9.5 flex-1 items-center justify-center rounded-xl bg-[#DC2626] px-4 text-[13px] font-medium text-white hover:bg-[#B91C1C] disabled:opacity-60"
               >
-                {deletingThread ? 'جاري الحذف...' : 'حذف المحادثة'}
+                {deletingThread
+                  ? 'جاري التنفيذ...'
+                  : deleteThreadTarget.isGroup
+                    ? 'تأكيد المغادرة'
+                    : 'حذف المحادثة'}
               </button>
               <button
                 type="button"
@@ -4366,8 +4504,86 @@ export function NumioAppShell({
 
       <QrScannerModal
         isOpen={qrScannerOpen}
+        mode={qrScannerMode}
         onScan={handleQrScanned}
-        onClose={() => setQrScannerOpen(false)}
+        onScanGroupInvite={(code) => {
+          setQrScannerOpen(false);
+          setQrScannerMode('auto');
+          setGroupPreviewOpen(true);
+          setGroupPreviewLoading(true);
+          setGroupPreviewError('');
+          setGroupPreviewData(null);
+          void fetchGroupInvitePreview(token, code)
+            .then((preview) => setGroupPreviewData(preview))
+            .catch((err) =>
+              setGroupPreviewError(
+                err instanceof ApiError ? err.message : 'تعذر قراءة تفاصيل المجموعة.'
+              )
+            )
+            .finally(() => setGroupPreviewLoading(false));
+        }}
+        onClose={() => {
+          setQrScannerOpen(false);
+          setQrScannerMode('auto');
+        }}
+      />
+
+      <CreateGroupModal
+        isOpen={createGroupOpen}
+        token={token}
+        ownNumioNumber={user.numioNumber}
+        contacts={contacts}
+        onClose={() => setCreateGroupOpen(false)}
+        onGroupCreated={(group: ApiGroupDetails) => {
+          void loadThreads(group.id, true);
+          setActiveTab('chats');
+          setActiveThreadId(group.id);
+          setMobileThreadOpen(true);
+          showActionToast(`تم إنشاء مجموعة "${group.name}"`);
+        }}
+      />
+
+      <GroupInfoModal
+        isOpen={Boolean(groupInfoId)}
+        groupId={groupInfoId}
+        token={token}
+        currentUserId={user.id}
+        onlineUserIds={onlineUserIds}
+        onClose={() => setGroupInfoId(null)}
+        onGroupUpdated={() => {
+          void loadThreads(undefined, true);
+        }}
+        onLeftGroup={(leftId) => {
+          setThreads((prev) => prev.filter((t) => t.id !== leftId));
+          if (activeThreadId === leftId) {
+            setActiveThreadId(null);
+            setMobileThreadOpen(false);
+          }
+          void loadThreads(undefined, true);
+        }}
+        onNotify={showActionToast}
+      />
+
+      <GroupInvitePreviewModal
+        isOpen={groupPreviewOpen}
+        token={token}
+        preview={groupPreviewData}
+        loading={groupPreviewLoading}
+        error={groupPreviewError}
+        onClose={() => {
+          setGroupPreviewOpen(false);
+          setGroupPreviewData(null);
+          setGroupPreviewError('');
+        }}
+        onJoined={(groupId, alreadyMember) => {
+          setGroupPreviewOpen(false);
+          setGroupPreviewData(null);
+          setActiveTab('chats');
+          setActiveThreadId(groupId);
+          setMobileThreadOpen(true);
+          void loadThreads(groupId, true);
+          showActionToast(alreadyMember ? 'تم فتح محادثة المجموعة' : 'تم الانضمام إلى المجموعة');
+        }}
       />
 
       <ImageLightbox image={previewImage} onClose={() => setPreviewImage(null)} />

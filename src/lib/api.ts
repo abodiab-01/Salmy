@@ -17,6 +17,44 @@ export interface CallMeta {
   durationSec: number;
 }
 
+export type GroupRole = 'owner' | 'admin' | 'member';
+
+export interface ApiGroupMember {
+  userId: string;
+  numioNumber: string;
+  label: string;
+  isNamedAccount: boolean;
+  isVerified: boolean;
+  role: GroupRole;
+  joinedAt: string;
+}
+
+export interface ApiGroupDetails {
+  id: string;
+  name: string;
+  initials: string;
+  description: string;
+  inviteCode: string;
+  ownerId: string | null;
+  myRole: GroupRole;
+  memberCount: number;
+  members: ApiGroupMember[];
+}
+
+export interface ApiGroupInvitePreview {
+  id: string;
+  name: string;
+  initials: string;
+  description: string;
+  inviteCode: string;
+  memberCount: number;
+  ownerLabel: string;
+  ownerNumioNumber: string | null;
+  ownerIsVerified: boolean;
+  isMember: boolean;
+  myRole: GroupRole | null;
+}
+
 export interface ApiMessage {
   id: string;
   sender: 'me' | 'them';
@@ -27,6 +65,11 @@ export interface ApiMessage {
   createdAt?: string;
   attachment?: ApiAttachment | null;
   callMeta?: CallMeta | null;
+  senderUserId?: string | null;
+  senderNumioNumber?: string | null;
+  senderName?: string | null;
+  senderIsVerified?: boolean;
+  isSystem?: boolean;
 }
 
 export interface ApiThread {
@@ -39,6 +82,12 @@ export interface ApiThread {
   peerNumioNumber?: string | null;
   isNamedAccount?: boolean;
   isVerified?: boolean;
+  isGroup?: boolean;
+  groupInviteCode?: string | null;
+  groupOwnerId?: string | null;
+  groupDescription?: string;
+  myGroupRole?: GroupRole | null;
+  memberCount?: number;
   pinnedMessageId?: string | null;
   unreadCount?: number;
   messages: ApiMessage[];
@@ -1026,3 +1075,170 @@ export async function clearAdminTrash(
   );
   return { deletedCount: Number(data.deletedCount ?? 0) };
 }
+
+// ==========================================
+// Group Chat API Helpers
+// ==========================================
+
+export async function createGroup(
+  token: string,
+  payload: { name: string; description?: string; memberNumbers?: string[] }
+): Promise<{ group: ApiGroupDetails; groupId: string; skippedNumbers: string[] }> {
+  return requestJson<{ group: ApiGroupDetails; groupId: string; skippedNumbers: string[] }>(
+    '/api/groups',
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(token),
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function fetchGroupInvitePreview(
+  token: string,
+  code: string
+): Promise<ApiGroupInvitePreview> {
+  const data = await requestJson<{ preview: ApiGroupInvitePreview }>(
+    `/api/groups/invite/${encodeURIComponent(code)}`,
+    {
+      headers: buildAuthHeaders(token),
+    }
+  );
+  return data.preview;
+}
+
+export async function joinGroupByInvite(
+  token: string,
+  code: string
+): Promise<{ ok: boolean; alreadyMember: boolean; groupId: string }> {
+  return requestJson<{ ok: boolean; alreadyMember: boolean; groupId: string }>(
+    `/api/groups/invite/${encodeURIComponent(code)}/join`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(token),
+    }
+  );
+}
+
+export async function fetchGroupDetails(
+  token: string,
+  groupId: string
+): Promise<ApiGroupDetails> {
+  const data = await requestJson<{ group: ApiGroupDetails }>(
+    `/api/groups/${encodeURIComponent(groupId)}`,
+    {
+      headers: buildAuthHeaders(token),
+    }
+  );
+  return data.group;
+}
+
+export async function updateGroupInfo(
+  token: string,
+  groupId: string,
+  patch: { name?: string; description?: string }
+): Promise<ApiGroupDetails> {
+  const data = await requestJson<{ group: ApiGroupDetails }>(
+    `/api/groups/${encodeURIComponent(groupId)}`,
+    {
+      method: 'PATCH',
+      headers: buildAuthHeaders(token),
+      body: JSON.stringify(patch),
+    }
+  );
+  return data.group;
+}
+
+export async function addGroupMember(
+  token: string,
+  groupId: string,
+  numioNumber: string
+): Promise<ApiGroupDetails> {
+  const data = await requestJson<{ group: ApiGroupDetails }>(
+    `/api/groups/${encodeURIComponent(groupId)}/members`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(token),
+      body: JSON.stringify({ numioNumber }),
+    }
+  );
+  return data.group;
+}
+
+export async function removeGroupMember(
+  token: string,
+  groupId: string,
+  targetUserId: string
+): Promise<ApiGroupDetails> {
+  const data = await requestJson<{ group: ApiGroupDetails }>(
+    `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(targetUserId)}`,
+    {
+      method: 'DELETE',
+      headers: buildAuthHeaders(token),
+    }
+  );
+  return data.group;
+}
+
+export async function updateGroupMemberRole(
+  token: string,
+  groupId: string,
+  targetUserId: string,
+  role: 'admin' | 'member'
+): Promise<ApiGroupDetails> {
+  const data = await requestJson<{ group: ApiGroupDetails }>(
+    `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(targetUserId)}/role`,
+    {
+      method: 'PATCH',
+      headers: buildAuthHeaders(token),
+      body: JSON.stringify({ role }),
+    }
+  );
+  return data.group;
+}
+
+export async function transferGroupOwnership(
+  token: string,
+  groupId: string,
+  newOwnerUserId: string
+): Promise<ApiGroupDetails> {
+  const data = await requestJson<{ group: ApiGroupDetails }>(
+    `/api/groups/${encodeURIComponent(groupId)}/transfer-ownership`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(token),
+      body: JSON.stringify({ newOwnerUserId }),
+    }
+  );
+  return data.group;
+}
+
+export async function leaveGroup(
+  token: string,
+  groupId: string
+): Promise<{
+  ok: boolean;
+  groupDeleted: boolean;
+  newOwnerUserId: string | null;
+  newOwnerLabel: string | null;
+}> {
+  return requestJson(`/api/groups/${encodeURIComponent(groupId)}/leave`, {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function regenerateGroupInvite(
+  token: string,
+  groupId: string
+): Promise<string> {
+  const data = await requestJson<{ ok: boolean; inviteCode: string }>(
+    `/api/groups/${encodeURIComponent(groupId)}/regenerate-invite`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(token),
+    }
+  );
+  return data.inviteCode;
+}
+

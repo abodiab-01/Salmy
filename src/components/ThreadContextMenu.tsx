@@ -56,8 +56,9 @@ export function ThreadContextMenu({
 
   if (!thread) return null;
 
-  const canBlock = Boolean(thread.peerNumioNumber);
-  const canAddContact = Boolean(thread.peerNumioNumber && !isSavedContact && onSaveContact);
+  const isGroup = Boolean(thread.isGroup);
+  const canBlock = !isGroup && Boolean(thread.peerNumioNumber);
+  const canAddContact = !isGroup && Boolean(thread.peerNumioNumber && !isSavedContact && onSaveContact);
 
   return (
     <div
@@ -140,18 +141,20 @@ export function ThreadContextMenu({
             <span>{isPinned ? 'إلغاء التثبيت من الأعلى' : 'تثبيت بالأعلى'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => onToggleRead(thread)}
-            className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF]"
-          >
-            {hasUnread ? (
-              <CheckCheck className="h-4 w-4 shrink-0 text-[#1D63ED]" aria-hidden="true" />
-            ) : (
-              <Mail className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
-            )}
-            <span>{hasUnread ? 'تمييز كمقروء' : 'تمييز كغير مقروء'}</span>
-          </button>
+          {(!isGroup || hasUnread) && (
+            <button
+              type="button"
+              onClick={() => onToggleRead(thread)}
+              className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF]"
+            >
+              {hasUnread ? (
+                <CheckCheck className="h-4 w-4 shrink-0 text-[#1D63ED]" aria-hidden="true" />
+              ) : (
+                <Mail className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
+              )}
+              <span>{hasUnread ? 'تمييز كمقروء' : 'تمييز كغير مقروء'}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -191,7 +194,7 @@ export function ThreadContextMenu({
             className="flex w-full items-center gap-3 px-4 py-3 text-right text-[13.5px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF5F4] active:bg-[#FEECEC]"
           >
             <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>حذف الدردشة</span>
+            <span>{isGroup ? 'مغادرة المجموعة' : 'حذف الدردشة'}</span>
           </button>
         </div>
       </div>

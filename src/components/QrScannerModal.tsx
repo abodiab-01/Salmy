@@ -4,7 +4,9 @@ import { Camera, ImageUp, X } from 'lucide-react';
 
 interface QrScannerModalProps {
   isOpen: boolean;
+  mode?: 'auto' | 'contact' | 'group';
   onScan: (numioNumber: string) => void;
+  onScanGroupInvite?: (inviteCode: string) => void;
   onClose: () => void;
 }
 
@@ -23,7 +25,19 @@ function extractNumioNumber(raw: string): string | null {
   return null;
 }
 
-export function QrScannerModal({ isOpen, onScan, onClose }: QrScannerModalProps) {
+function extractGroupInviteCode(raw: string): string | null {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^(?:numio:\/\/group\/|numio-group:|numio:group:)([A-Za-z0-9_-]{8,64})$/i);
+  return match ? match[1] : null;
+}
+
+export function QrScannerModal({
+  isOpen,
+  mode = 'auto',
+  onScan,
+  onScanGroupInvite,
+  onClose,
+}: QrScannerModalProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -51,16 +65,30 @@ export function QrScannerModal({ isOpen, onScan, onClose }: QrScannerModalProps)
   const handleDecoded = useCallback(
     (payload: string) => {
       if (handledRef.current) return;
+
+      const groupCode = extractGroupInviteCode(payload);
+      if (groupCode && onScanGroupInvite && mode !== 'contact') {
+        handledRef.current = true;
+        stopCamera();
+        onScanGroupInvite(groupCode);
+        return;
+      }
+
+      if (mode === 'group') {
+        setError('هذا الرمز ليس رمز دعوة لمجموعة Numio صالحة.');
+        return;
+      }
+
       const number = extractNumioNumber(payload);
       if (!number) {
-        setError('هذا الرمز لا يحتوي على رقم Numio صالح.');
+        setError('هذا الرمز لا يحتوي على رقم Numio أو رمز مجموعة صالح.');
         return;
       }
       handledRef.current = true;
       stopCamera();
       onScan(number);
     },
-    [onScan, stopCamera]
+    [mode, onScan, onScanGroupInvite, stopCamera]
   );
 
   useEffect(() => {
@@ -205,7 +233,7 @@ export function QrScannerModal({ isOpen, onScan, onClose }: QrScannerModalProps)
       <div className="animate-modal-enter relative w-full max-w-[400px] rounded-[24px] border border-[#E4E8EE] bg-white p-5 shadow-[0_24px_60px_-24px_rgba(13,17,23,0.38)] sm:p-6">
         <div className="flex items-center justify-between gap-4">
           <h2 id="qr-scanner-title" className="text-[18px] font-semibold text-[#0D1117]">
-            مسح رمز QR
+            {mode === 'group' ? 'عرض مجموعة بواسطة QR' : 'مسح رمز QR'}
           </h2>
           <button
             type="button"
@@ -221,7 +249,9 @@ export function QrScannerModal({ isOpen, onScan, onClose }: QrScannerModalProps)
         </div>
 
         <p className="mt-1.5 text-[13px] text-[#525D6A]">
-          وجّه الكاميرا نحو رمز QR الخاص برقم Numio أو اختر صورة من جهازك.
+          {mode === 'group'
+            ? 'وجّه الكاميرا نحو رمز QR الخاص بالمجموعة أو اختر صورته لعرض تفاصيلها والانضمام.'
+            : 'وجّه الكاميرا نحو رمز QR الخاص برقم Numio أو مجموعة، أو اختر صورة من جهازك.'}
         </p>
 
         {/* Camera viewfinder */}

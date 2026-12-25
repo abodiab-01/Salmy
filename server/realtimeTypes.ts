@@ -27,6 +27,11 @@ export interface RealtimeMessagePayload {
     url: string;
   } | null;
   callMeta?: CallMeta | null;
+  senderUserId?: string | null;
+  senderNumioNumber?: string | null;
+  senderName?: string | null;
+  senderIsVerified?: boolean;
+  isSystem?: boolean;
 }
 
 export interface RealtimeHub {

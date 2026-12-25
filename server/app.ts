@@ -47,6 +47,14 @@ import {
   saveSiteConfig,
   writeAdminAuditLog,
 } from './db.ts';
+import {
+  getGroupMemberIds,
+  getGroupMembership,
+  performLeaveGroup,
+  registerGroupRoutes,
+  resolveDisplayLabel,
+  type GroupRole,
+} from './groups.ts';
 
 
 const MISSING_DB_MESSAGE =
@@ -325,32 +333,54 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
             ON t.peer_numio_number IS NOT NULL
            AND u.numio_number = t.peer_numio_number
           WHERE t.owner_user_id = ${ownerUserId}
+            AND COALESCE(t.is_group, FALSE) = FALSE
           ORDER BY t.sort_order ASC, t.created_at DESC
         `) as ThreadRow[];
 
-  if (threadRows.length === 0) {
+  const groupRows = (await sql`
+          SELECT t.id,
+                 t.name,
+                 t.initials,
+                 t.avatar,
+                 COALESCE(t.group_description, '') AS group_description,
+                 t.group_invite_code,
+                 t.group_owner_id,
+                 t.pinned_message_id,
+                 t.created_at,
+                 gm.role AS my_role,
+                 gm.last_read_at,
+                 (SELECT COUNT(*)::int FROM group_members gm2 WHERE gm2.group_id = t.id) AS member_count
+          FROM threads t
+          INNER JOIN group_members gm
+            ON gm.group_id = t.id
+           AND gm.user_id = ${ownerUserId}
+          WHERE COALESCE(t.is_group, FALSE) = TRUE
+          ORDER BY t.created_at DESC
+        `) as Array<Record<string, unknown>>;
+
+  if (threadRows.length === 0 && groupRows.length === 0) {
     return [];
   }
 
-  const threadIds = threadRows.map((row) => String(row.id));
-  const messageRows = (await sql`
-    SELECT m.id, m.thread_id, m.sender, m.body, m.is_read, m.deleted_for_all, m.created_at,
-           m.attachment_id,
-           m.call_meta,
-           a.kind AS att_kind,
-           a.original_name AS att_name,
-           a.mime_type AS att_mime,
-           a.size_bytes AS att_size,
-           a.duration_sec AS att_duration
-    FROM messages m
-    LEFT JOIN message_attachments a ON a.id = m.attachment_id
-    WHERE m.thread_id = ANY(${threadIds}::text[])
-    ORDER BY m.created_at ASC
-  `) as MessageRow[];
-
-  const messagesByThread = new Map<
-    string,
-    Array<{
+  const mapped: Array<{
+    id: string;
+    name: string;
+    initials: string;
+    avatar: string;
+    subtitle: string;
+    peerUserId: string | null;
+    peerNumioNumber: string | null;
+    isNamedAccount: boolean;
+    isVerified: boolean;
+    isGroup: boolean;
+    groupInviteCode: string | null;
+    groupOwnerId: string | null;
+    groupDescription: string;
+    myGroupRole: GroupRole | null;
+    memberCount: number;
+    pinnedMessageId: string | null;
+    unreadCount: number;
+    messages: Array<{
       id: string;
       sender: 'me' | 'them';
       text: string;
@@ -360,81 +390,258 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
       createdAt: string;
       attachment: MessageAttachmentMeta | null;
       callMeta: CallMeta | null;
-    }>
-  >();
+      senderUserId?: string | null;
+      senderNumioNumber?: string | null;
+      senderName?: string | null;
+      senderIsVerified?: boolean;
+      isSystem?: boolean;
+    }>;
+    lastTs: number;
+  }> = [];
 
-  for (const row of messageRows) {
-    const tid = String(row.thread_id);
-    const list = messagesByThread.get(tid) ?? [];
-    const createdAtDate =
-      row.created_at instanceof Date ? row.created_at : new Date(String(row.created_at));
-    const deletedForAll = Boolean(row.deleted_for_all);
-    const attachment: MessageAttachmentMeta | null =
-      !deletedForAll && row.attachment_id && row.att_kind && row.att_name && row.att_mime
-        ? {
-            id: String(row.attachment_id),
-            kind:
-              row.att_kind === 'image' || row.att_kind === 'audio' ? row.att_kind : 'file',
-            name: String(row.att_name),
-            mimeType: String(row.att_mime),
-            sizeBytes: Number(row.att_size ?? 0),
-            durationSec: row.att_duration !== null ? Number(row.att_duration) : null,
-            url: `/api/attachments/${String(row.attachment_id)}`,
-          }
-        : null;
-    const callMeta = !deletedForAll ? parseCallMeta(row.call_meta) : null;
-    list.push({
-      id: String(row.id),
-      sender: row.sender === 'me' ? 'me' : 'them',
-      text: deletedForAll ? '' : String(row.body),
-      time: formatMessageTime(createdAtDate),
-      read: Boolean(row.is_read),
-      deletedForAll,
-      createdAt: Number.isNaN(createdAtDate.getTime())
-        ? new Date().toISOString()
-        : createdAtDate.toISOString(),
-      attachment,
-      callMeta,
-    });
-    messagesByThread.set(tid, list);
+  if (threadRows.length > 0) {
+    const threadIds = threadRows.map((row) => String(row.id));
+    const messageRows = (await sql`
+      SELECT m.id, m.thread_id, m.sender, m.body, m.is_read, m.deleted_for_all, m.created_at,
+             m.attachment_id,
+             m.call_meta,
+             a.kind AS att_kind,
+             a.original_name AS att_name,
+             a.mime_type AS att_mime,
+             a.size_bytes AS att_size,
+             a.duration_sec AS att_duration
+      FROM messages m
+      LEFT JOIN message_attachments a ON a.id = m.attachment_id
+      WHERE m.thread_id = ANY(${threadIds}::text[])
+      ORDER BY m.created_at ASC
+    `) as MessageRow[];
+
+    const messagesByThread = new Map<
+      string,
+      Array<{
+        id: string;
+        sender: 'me' | 'them';
+        text: string;
+        time: string;
+        read: boolean;
+        deletedForAll: boolean;
+        createdAt: string;
+        attachment: MessageAttachmentMeta | null;
+        callMeta: CallMeta | null;
+      }>
+    >();
+
+    for (const row of messageRows) {
+      const tid = String(row.thread_id);
+      const list = messagesByThread.get(tid) ?? [];
+      const createdAtDate =
+        row.created_at instanceof Date ? row.created_at : new Date(String(row.created_at));
+      const deletedForAll = Boolean(row.deleted_for_all);
+      const attachment: MessageAttachmentMeta | null =
+        !deletedForAll && row.attachment_id && row.att_kind && row.att_name && row.att_mime
+          ? {
+              id: String(row.attachment_id),
+              kind:
+                row.att_kind === 'image' || row.att_kind === 'audio' ? row.att_kind : 'file',
+              name: String(row.att_name),
+              mimeType: String(row.att_mime),
+              sizeBytes: Number(row.att_size ?? 0),
+              durationSec: row.att_duration !== null ? Number(row.att_duration) : null,
+              url: `/api/attachments/${String(row.attachment_id)}`,
+            }
+          : null;
+      const callMeta = !deletedForAll ? parseCallMeta(row.call_meta) : null;
+      list.push({
+        id: String(row.id),
+        sender: row.sender === 'me' ? 'me' : 'them',
+        text: deletedForAll ? '' : String(row.body),
+        time: formatMessageTime(createdAtDate),
+        read: Boolean(row.is_read),
+        deletedForAll,
+        createdAt: Number.isNaN(createdAtDate.getTime())
+          ? new Date().toISOString()
+          : createdAtDate.toISOString(),
+        attachment,
+        callMeta,
+      });
+      messagesByThread.set(tid, list);
+    }
+
+    for (const thread of threadRows) {
+      const messages = messagesByThread.get(String(thread.id)) ?? [];
+      const peerNum = thread.peer_numio_number ? String(thread.peer_numio_number) : null;
+      const peerUserId = thread.peer_user_id ? String(thread.peer_user_id) : null;
+      const rawPinnedId = thread.pinned_message_id ? String(thread.pinned_message_id) : null;
+      const pinnedMessageId =
+        rawPinnedId && messages.some((m) => m.id === rawPinnedId && !m.deletedForAll)
+          ? rawPinnedId
+          : null;
+      const resolvedName = String(thread.name);
+      const resolvedInitials =
+        peerNum && resolvedName === peerNum
+          ? 'N'
+          : peerNum
+            ? resolvedName.trim().slice(0, 1) || 'N'
+            : String(thread.initials);
+      const unreadCount = messages.reduce(
+        (acc, m) => (m.sender === 'them' && !m.read && !m.deletedForAll ? acc + 1 : acc),
+        0
+      );
+      mapped.push({
+        id: String(thread.id),
+        name: resolvedName,
+        initials: resolvedInitials,
+        avatar: String(thread.avatar),
+        subtitle: String(thread.subtitle),
+        peerUserId,
+        peerNumioNumber: peerNum,
+        isNamedAccount: Boolean(thread.peer_is_named),
+        isVerified: Boolean(thread.peer_is_verified),
+        isGroup: false,
+        groupInviteCode: null,
+        groupOwnerId: null,
+        groupDescription: '',
+        myGroupRole: null,
+        memberCount: 0,
+        pinnedMessageId,
+        unreadCount,
+        messages,
+        lastTs: messages.length > 0 ? new Date(messages[messages.length - 1].createdAt).getTime() : 0,
+      });
+    }
   }
 
-  const mapped = threadRows.map((thread) => {
-    const messages = messagesByThread.get(String(thread.id)) ?? [];
-    const peerNum = thread.peer_numio_number ? String(thread.peer_numio_number) : null;
-    const peerUserId = thread.peer_user_id ? String(thread.peer_user_id) : null;
-    const rawPinnedId = thread.pinned_message_id ? String(thread.pinned_message_id) : null;
-    const pinnedMessageId =
-      rawPinnedId && messages.some((m) => m.id === rawPinnedId && !m.deletedForAll)
-        ? rawPinnedId
-        : null;
-    const resolvedName = String(thread.name);
-    const resolvedInitials =
-      peerNum && resolvedName === peerNum
-        ? 'N'
-        : peerNum
-          ? resolvedName.trim().slice(0, 1) || 'N'
-          : String(thread.initials);
-    const unreadCount = messages.reduce(
-      (acc, m) => (m.sender === 'them' && !m.read && !m.deletedForAll ? acc + 1 : acc),
-      0
-    );
-    return {
-      id: String(thread.id),
-      name: resolvedName,
-      initials: resolvedInitials,
-      avatar: String(thread.avatar),
-      subtitle: String(thread.subtitle),
-      peerUserId,
-      peerNumioNumber: peerNum,
-      isNamedAccount: Boolean(thread.peer_is_named),
-      isVerified: Boolean(thread.peer_is_verified),
-      pinnedMessageId,
-      unreadCount,
-      messages,
-      lastTs: messages.length > 0 ? new Date(messages[messages.length - 1].createdAt).getTime() : 0,
-    };
-  });
+  if (groupRows.length > 0) {
+    const groupIds = groupRows.map((g) => String(g.id));
+    const groupMsgRows = (await sql`
+      SELECT m.id, m.thread_id, m.sender_user_id, m.body, m.is_read, m.deleted_for_all,
+             COALESCE(m.is_system, FALSE) AS is_system,
+             m.created_at, m.attachment_id,
+             a.kind AS att_kind, a.original_name AS att_name, a.mime_type AS att_mime,
+             a.size_bytes AS att_size, a.duration_sec AS att_duration,
+             u.numio_number AS sender_num, u.display_name AS sender_display_name,
+             COALESCE(u.is_named_account, FALSE) AS sender_is_named,
+             COALESCE(u.is_verified, FALSE) AS sender_is_verified,
+             c.nickname AS sender_nickname
+      FROM messages m
+      LEFT JOIN message_attachments a ON a.id = m.attachment_id
+      LEFT JOIN users u ON u.id = m.sender_user_id
+      LEFT JOIN contacts c
+        ON c.owner_user_id = ${ownerUserId}
+       AND u.numio_number IS NOT NULL
+       AND c.contact_numio_number = u.numio_number
+      WHERE m.thread_id = ANY(${groupIds}::text[])
+        AND NOT EXISTS (
+          SELECT 1 FROM group_message_deletions d
+          WHERE d.message_id = m.id AND d.user_id = ${ownerUserId}
+        )
+      ORDER BY m.created_at ASC
+    `) as Array<Record<string, unknown>>;
+
+    const msgsByGroup = new Map<string, Array<(typeof mapped)[number]['messages'][number]>>();
+    for (const row of groupMsgRows) {
+      const tid = String(row.thread_id);
+      const list = msgsByGroup.get(tid) ?? [];
+      const createdAtDate =
+        row.created_at instanceof Date ? row.created_at : new Date(String(row.created_at));
+      const deletedForAll = Boolean(row.deleted_for_all);
+      const isSystem = Boolean(row.is_system);
+      const senderUserId = row.sender_user_id ? String(row.sender_user_id) : null;
+      const isMe = !isSystem && senderUserId === ownerUserId;
+      const senderNum = row.sender_num ? String(row.sender_num) : '';
+      const senderName = resolveDisplayLabel({
+        numioNumber: senderNum,
+        displayName: row.sender_display_name ? String(row.sender_display_name) : null,
+        isNamedAccount: Boolean(row.sender_is_named),
+        nickname: row.sender_nickname ? String(row.sender_nickname) : null,
+      });
+      const attachment: MessageAttachmentMeta | null =
+        !deletedForAll && row.attachment_id && row.att_kind && row.att_name && row.att_mime
+          ? {
+              id: String(row.attachment_id),
+              kind:
+                row.att_kind === 'image' || row.att_kind === 'audio' ? row.att_kind : 'file',
+              name: String(row.att_name),
+              mimeType: String(row.att_mime),
+              sizeBytes: Number(row.att_size ?? 0),
+              durationSec: row.att_duration !== null ? Number(row.att_duration) : null,
+              url: `/api/attachments/${String(row.attachment_id)}`,
+            }
+          : null;
+      list.push({
+        id: String(row.id),
+        sender: isMe ? 'me' : 'them',
+        text: deletedForAll ? '' : String(row.body ?? ''),
+        time: formatMessageTime(createdAtDate),
+        read: isSystem || isMe ? true : false,
+        deletedForAll,
+        createdAt: Number.isNaN(createdAtDate.getTime())
+          ? new Date().toISOString()
+          : createdAtDate.toISOString(),
+        attachment,
+        callMeta: null,
+        senderUserId,
+        senderNumioNumber: senderNum || null,
+        senderName: isSystem ? null : senderName,
+        senderIsVerified: Boolean(row.sender_is_verified),
+        isSystem,
+      });
+      msgsByGroup.set(tid, list);
+    }
+
+    for (const g of groupRows) {
+      const tid = String(g.id);
+      const lastReadMs = g.last_read_at ? new Date(String(g.last_read_at)).getTime() : 0;
+      const rawMsgs = msgsByGroup.get(tid) ?? [];
+      const messages = rawMsgs.map((m) => {
+        if (m.isSystem || m.sender === 'me') return m;
+        const ts = new Date(m.createdAt).getTime();
+        return { ...m, read: Number.isFinite(ts) && ts <= lastReadMs };
+      });
+      const unreadCount = messages.reduce(
+        (acc, m) =>
+          !m.isSystem && m.sender === 'them' && !m.read && !m.deletedForAll ? acc + 1 : acc,
+        0
+      );
+      const rawPinnedId = g.pinned_message_id ? String(g.pinned_message_id) : null;
+      const pinnedMessageId =
+        rawPinnedId && messages.some((m) => m.id === rawPinnedId && !m.deletedForAll)
+          ? rawPinnedId
+          : null;
+      const rawRole = String(g.my_role ?? 'member');
+      const myGroupRole: GroupRole =
+        rawRole === 'owner' || rawRole === 'admin' ? rawRole : 'member';
+      const createdAtMs = g.created_at ? new Date(String(g.created_at)).getTime() : 0;
+      const lastTs =
+        messages.length > 0
+          ? new Date(messages[messages.length - 1].createdAt).getTime()
+          : Number.isFinite(createdAtMs)
+            ? createdAtMs
+            : 0;
+      const memberCount = Number(g.member_count ?? 1);
+      mapped.push({
+        id: tid,
+        name: String(g.name),
+        initials: String(g.initials || 'م'),
+        avatar: String(g.avatar ?? ''),
+        subtitle: `${memberCount} ${memberCount === 1 ? 'عضو' : 'أعضاء'}`,
+        peerUserId: null,
+        peerNumioNumber: null,
+        isNamedAccount: false,
+        isVerified: false,
+        isGroup: true,
+        groupInviteCode: g.group_invite_code ? String(g.group_invite_code) : null,
+        groupOwnerId: g.group_owner_id ? String(g.group_owner_id) : null,
+        groupDescription: String(g.group_description ?? ''),
+        myGroupRole,
+        memberCount,
+        pinnedMessageId,
+        unreadCount,
+        messages,
+        lastTs,
+      });
+    }
+  }
 
   if (ownerUserId !== null) {
     mapped.sort((a, b) => b.lastTs - a.lastTs);
@@ -453,6 +660,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true, databaseConfigured: isDatabaseConfigured() });
   });
+
+  registerGroupRoutes(app, realtime);
 
   app.get('/api/site/config', async (_req: Request, res: Response) => {
     try {
@@ -1577,12 +1786,26 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         }
       }
 
+      const touchedGroups = await sql`
+        UPDATE group_members
+        SET last_read_at = NOW()
+        WHERE user_id = ${req.user!.id}
+        RETURNING group_id
+      `;
+      for (const gr of touchedGroups) {
+        realtime.broadcastUnreadChanged({
+          userId: req.user!.id,
+          threadId: String(gr.group_id),
+          unreadCount: 0,
+        });
+      }
+
       const touchedThreads = new Set(updated.map((r) => String(r.thread_id)));
       for (const tid of touchedThreads) {
         realtime.broadcastUnreadChanged({ userId: req.user!.id, threadId: tid, unreadCount: 0 });
       }
 
-      res.json({ ok: true, updatedCount: updated.length });
+      res.json({ ok: true, updatedCount: updated.length + touchedGroups.length });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحديث حالة القراءة.');
     }
@@ -1598,6 +1821,22 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
     try {
       const sql = getSql();
+      const groupCheck = await sql`
+        SELECT group_id FROM group_members
+        WHERE group_id = ${threadId} AND user_id = ${req.user!.id}
+        LIMIT 1
+      `;
+      if (groupCheck.length > 0) {
+        await sql`
+          UPDATE group_members
+          SET last_read_at = NOW()
+          WHERE group_id = ${threadId} AND user_id = ${req.user!.id}
+        `;
+        realtime.broadcastUnreadChanged({ userId: req.user!.id, threadId, unreadCount: 0 });
+        res.json({ ok: true, readCount: 0, unreadCount: 0 });
+        return;
+      }
+
       const ownership = await sql`
         SELECT id FROM threads
         WHERE id = ${threadId} AND owner_user_id = ${req.user!.id}
@@ -1720,6 +1959,61 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
       try {
         const sql = getSql();
+        const groupMembership = await getGroupMembership(threadId, req.user!.id);
+        if (groupMembership) {
+          const msgId = crypto.randomUUID();
+          const inserted = await sql`
+            INSERT INTO messages (id, thread_id, user_id, sender_user_id, sender, body, is_read, is_system)
+            VALUES (${msgId}, ${threadId}, ${req.user!.id}, ${req.user!.id}, 'me', ${parsed.data.text}, TRUE, FALSE)
+            RETURNING id, body, created_at
+          `;
+          await sql`
+            UPDATE group_members SET last_read_at = NOW()
+            WHERE group_id = ${threadId} AND user_id = ${req.user!.id}
+          `;
+          const row = inserted[0];
+          const createdAtIso =
+            row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at);
+          const timeStr = formatMessageTime(row.created_at);
+          const senderNum = req.user!.numioNumber;
+          const fallbackSenderName = resolveDisplayLabel({
+            numioNumber: senderNum,
+            displayName: req.user!.displayName,
+            isNamedAccount: req.user!.isNamedAccount,
+          });
+          const outMessage = {
+            id: String(row.id),
+            sender: 'me' as const,
+            text: String(row.body),
+            time: timeStr,
+            read: true,
+            createdAt: createdAtIso,
+            attachment: null,
+            senderUserId: req.user!.id,
+            senderNumioNumber: senderNum,
+            senderName: fallbackSenderName,
+            senderIsVerified: Boolean(req.user!.isVerified),
+            isSystem: false,
+          };
+
+          const memberIds = await getGroupMemberIds(threadId);
+          for (const uid of memberIds) {
+            realtime.notifyNewMessage({
+              userId: uid,
+              threadId,
+              senderUserId: req.user!.id,
+              senderNumioNumber: senderNum,
+              message:
+                uid === req.user!.id
+                  ? outMessage
+                  : { ...outMessage, sender: 'them', read: false },
+            });
+          }
+
+          res.status(201).json({ message: outMessage });
+          return;
+        }
+
         const ownership = await sql`
           SELECT id, peer_user_id, peer_numio_number FROM threads
           WHERE id = ${threadId} AND owner_user_id = ${req.user!.id}
@@ -1870,6 +2164,90 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           return;
         }
         const sql = getSql();
+        const groupMembership = await getGroupMembership(threadId, req.user!.id);
+        if (groupMembership) {
+          const att = validation.value;
+          const attachmentId = crypto.randomUUID();
+          const msgId = crypto.randomUUID();
+          const captionText = (parsed.data.caption ?? '').trim();
+
+          await sql`
+            INSERT INTO message_attachments (
+              id, owner_user_id, peer_user_id, kind, original_name, mime_type, size_bytes, duration_sec, content_base64
+            )
+            VALUES (
+              ${attachmentId},
+              ${req.user!.id},
+              NULL,
+              ${att.kind},
+              ${att.fileName},
+              ${att.mimeType},
+              ${att.sizeBytes},
+              ${att.durationSec},
+              ${att.contentBase64}
+            )
+          `;
+          const inserted = await sql`
+            INSERT INTO messages (id, thread_id, user_id, sender_user_id, sender, body, attachment_id, is_read, is_system)
+            VALUES (${msgId}, ${threadId}, ${req.user!.id}, ${req.user!.id}, 'me', ${captionText}, ${attachmentId}, TRUE, FALSE)
+            RETURNING id, body, created_at
+          `;
+          await sql`
+            UPDATE group_members SET last_read_at = NOW()
+            WHERE group_id = ${threadId} AND user_id = ${req.user!.id}
+          `;
+          const row = inserted[0];
+          const createdAtIso =
+            row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at);
+          const timeStr = formatMessageTime(row.created_at);
+          const attPayload = {
+            id: attachmentId,
+            kind: att.kind,
+            name: att.fileName,
+            mimeType: att.mimeType,
+            sizeBytes: att.sizeBytes,
+            durationSec: att.durationSec,
+            url: `/api/attachments/${attachmentId}`,
+          };
+          const senderNum = req.user!.numioNumber;
+          const senderName = resolveDisplayLabel({
+            numioNumber: senderNum,
+            displayName: req.user!.displayName,
+            isNamedAccount: req.user!.isNamedAccount,
+          });
+          const outMessage = {
+            id: String(row.id),
+            sender: 'me' as const,
+            text: String(row.body),
+            time: timeStr,
+            read: true,
+            createdAt: createdAtIso,
+            attachment: attPayload,
+            senderUserId: req.user!.id,
+            senderNumioNumber: senderNum,
+            senderName,
+            senderIsVerified: Boolean(req.user!.isVerified),
+            isSystem: false,
+          };
+
+          const memberIds = await getGroupMemberIds(threadId);
+          for (const uid of memberIds) {
+            realtime.notifyNewMessage({
+              userId: uid,
+              threadId,
+              senderUserId: req.user!.id,
+              senderNumioNumber: senderNum,
+              message:
+                uid === req.user!.id
+                  ? outMessage
+                  : { ...outMessage, sender: 'them', read: false },
+            });
+          }
+
+          res.status(201).json({ message: outMessage });
+          return;
+        }
+
         const ownership = await sql`
           SELECT id, peer_user_id, peer_numio_number FROM threads
           WHERE id = ${threadId} AND owner_user_id = ${req.user!.id}
@@ -2025,10 +2403,20 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     try {
       const sql = getSql();
       const rows = await sql`
-        SELECT kind, original_name, mime_type, content_base64
-        FROM message_attachments
-        WHERE id = ${attachmentId}
-          AND (owner_user_id = ${req.user!.id} OR peer_user_id = ${req.user!.id})
+        SELECT ma.kind, ma.original_name, ma.mime_type, ma.content_base64
+        FROM message_attachments ma
+        WHERE ma.id = ${attachmentId}
+          AND (
+            ma.owner_user_id = ${req.user!.id}
+            OR ma.peer_user_id = ${req.user!.id}
+            OR EXISTS (
+              SELECT 1
+              FROM messages m
+              INNER JOIN group_members gm ON gm.group_id = m.thread_id
+              WHERE m.attachment_id = ma.id
+                AND gm.user_id = ${req.user!.id}
+            )
+          )
         LIMIT 1
       `;
 
@@ -2068,6 +2456,24 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const userId = req.user!.id;
       const ownerNumioNumber = req.user!.numioNumber;
       const ownerDisplayName = req.user!.displayName || ownerNumioNumber;
+
+      const groupMembership = await getGroupMembership(threadId, userId);
+      if (groupMembership) {
+        const leaveResult = await performLeaveGroup({
+          groupId: threadId,
+          userId,
+          userNumioNumber: ownerNumioNumber,
+          userDisplayName: ownerDisplayName,
+          userIsNamedAccount: req.user!.isNamedAccount,
+          realtime,
+        });
+        if (!leaveResult.ok) {
+          res.status(leaveResult.status).json({ error: leaveResult.error });
+          return;
+        }
+        res.json(leaveResult);
+        return;
+      }
 
       const threadRows = (await sql`
         SELECT t.id,
@@ -2210,6 +2616,77 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         const userId = req.user!.id;
         const ownerNumioNumber = req.user!.numioNumber;
         const ownerDisplayName = req.user!.displayName || ownerNumioNumber;
+
+        const groupMembership = await getGroupMembership(threadId, userId);
+        if (groupMembership) {
+          const gMsgRows = (await sql`
+            SELECT m.id, m.sender_user_id, COALESCE(m.is_system, FALSE) AS is_system,
+                   t.pinned_message_id, gm_author.role AS author_role
+            FROM messages m
+            INNER JOIN threads t ON t.id = m.thread_id
+            LEFT JOIN group_members gm_author
+              ON gm_author.group_id = m.thread_id AND gm_author.user_id = m.sender_user_id
+            WHERE m.id = ${messageId} AND m.thread_id = ${threadId}
+            LIMIT 1
+          `) as Array<Record<string, unknown>>;
+          if (gMsgRows.length === 0) {
+            res.status(404).json({ error: 'الرسالة غير موجودة.' });
+            return;
+          }
+          const gMsg = gMsgRows[0];
+          const authorId = gMsg.sender_user_id ? String(gMsg.sender_user_id) : '';
+          const authorRole = gMsg.author_role ? String(gMsg.author_role) : 'member';
+          if (scope === 'everyone') {
+            if (Boolean(gMsg.is_system)) {
+              res.status(403).json({ error: 'لا يمكن حذف رسائل النظام.' });
+              return;
+            }
+            const isOwnMsg = authorId === userId;
+            const canModerate =
+              (groupMembership.role === 'owner' && authorId !== userId) ||
+              (groupMembership.role === 'admin' && authorRole !== 'owner' && authorRole !== 'admin');
+            if (!isOwnMsg && !canModerate) {
+              res.status(403).json({ error: 'لا تملك صلاحية حذف هذه الرسالة لدى الجميع.' });
+              return;
+            }
+            await sql`
+              UPDATE messages
+              SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
+              WHERE id = ${messageId} AND thread_id = ${threadId}
+            `;
+            const memberIds = await getGroupMemberIds(threadId);
+            if (String(gMsg.pinned_message_id ?? '') === messageId) {
+              await sql`UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}`;
+              for (const uid of memberIds) {
+                realtime.broadcastPinChanged({ userId: uid, threadId, pinnedMessageId: null });
+              }
+            }
+            for (const uid of memberIds) {
+              realtime.broadcastMessageDeleted({
+                userId: uid,
+                threadId,
+                messageId,
+                mode: 'everyone',
+              });
+            }
+            res.json({ ok: true, mode: 'everyone', messageId });
+            return;
+          }
+          // Delete for me only in unified group chat
+          await sql`
+            INSERT INTO group_message_deletions (message_id, user_id)
+            VALUES (${messageId}, ${userId})
+            ON CONFLICT (message_id, user_id) DO NOTHING
+          `;
+          realtime.broadcastMessageDeleted({
+            userId,
+            threadId,
+            messageId,
+            mode: 'me',
+          });
+          res.json({ ok: true, mode: 'me', messageId });
+          return;
+        }
 
         const ownership = (await sql`
           SELECT m.id,
@@ -2431,6 +2908,44 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
     try {
       const sql = getSql();
+      const groupMembership = await getGroupMembership(threadId, req.user!.id);
+      if (groupMembership) {
+        if (groupMembership.role !== 'owner' && groupMembership.role !== 'admin') {
+          res.status(403).json({ error: 'تثبيت الرسائل متاح للمشرفين فقط.' });
+          return;
+        }
+        if (messageId) {
+          const msgCheck = await sql`
+            SELECT id, deleted_for_all FROM messages
+            WHERE id = ${messageId} AND thread_id = ${threadId}
+            LIMIT 1
+          `;
+          if (msgCheck.length === 0) {
+            res.status(404).json({ error: 'الرسالة غير موجودة في هذه المجموعة.' });
+            return;
+          }
+          if (msgCheck[0].deleted_for_all) {
+            res.status(400).json({ error: 'لا يمكن تثبيت رسالة محذوفة.' });
+            return;
+          }
+        }
+        await sql`
+          UPDATE threads
+          SET pinned_message_id = ${messageId}
+          WHERE id = ${threadId}
+        `;
+        const memberIds = await getGroupMemberIds(threadId);
+        for (const uid of memberIds) {
+          realtime.broadcastPinChanged({
+            userId: uid,
+            threadId,
+            pinnedMessageId: messageId,
+          });
+        }
+        res.json({ ok: true, pinnedMessageId: messageId });
+        return;
+      }
+
       const ownership = await sql`
         SELECT id, peer_user_id FROM threads
         WHERE id = ${threadId} AND owner_user_id = ${req.user!.id}
