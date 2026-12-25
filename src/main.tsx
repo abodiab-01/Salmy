@@ -25,4 +25,74 @@ document.addEventListener('selectstart', (e) => {
   }
 });
 
+// Prevent pinch zoom (iOS Safari gesture events)
+const preventGesture = (e: Event) => {
+  e.preventDefault();
+};
+document.addEventListener('gesturestart', preventGesture, { passive: false });
+document.addEventListener('gesturechange', preventGesture, { passive: false });
+document.addEventListener('gestureend', preventGesture, { passive: false });
+
+// Prevent multi-touch pinch zoom on touch devices
+document.addEventListener(
+  'touchmove',
+  (e) => {
+    if (e.touches.length > 1) {
+      e.preventDefault();
+    }
+  },
+  { passive: false }
+);
+
+// Prevent double-tap zoom on non-interactive, non-editable areas
+let lastTouchEndAt = 0;
+document.addEventListener(
+  'touchend',
+  (e) => {
+    const target = e.target;
+    if (
+      target instanceof HTMLElement &&
+      target.closest('button, a, input, textarea, select, label, [role="button"], [role="switch"]')
+    ) {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastTouchEndAt <= 300) {
+      e.preventDefault();
+    }
+    lastTouchEndAt = now;
+  },
+  { passive: false }
+);
+
+// Prevent trackpad pinch / Ctrl+wheel zoom on desktop
+document.addEventListener(
+  'wheel',
+  (e) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+    }
+  },
+  { passive: false }
+);
+
+// Prevent keyboard zoom shortcuts (Ctrl/Cmd + +, -, =, 0)
+document.addEventListener('keydown', (e) => {
+  if (!e.ctrlKey && !e.metaKey) return;
+  if (
+    e.key === '+' ||
+    e.key === '-' ||
+    e.key === '=' ||
+    e.key === '0' ||
+    e.code === 'Equal' ||
+    e.code === 'Minus' ||
+    e.code === 'Digit0' ||
+    e.code === 'NumpadAdd' ||
+    e.code === 'NumpadSubtract' ||
+    e.code === 'Numpad0'
+  ) {
+    e.preventDefault();
+  }
+});
+
 createRoot(document.getElementById('root')!).render(<App />);

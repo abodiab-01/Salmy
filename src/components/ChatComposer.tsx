@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ChevronLeft,
   FileAudio,
   FileText,
   Image as ImageIcon,
@@ -13,6 +14,10 @@ import { AttachmentKind } from '../lib/api';
 import { formatDuration, formatFileSize } from './MessageAttachment';
 
 const MAX_CLIENT_FILE_BYTES = 4 * 1024 * 1024; // 4 MB
+const HOLD_THRESHOLD_MS = 320;
+const CANCEL_SLIDE_THRESHOLD_PX = 76;
+
+type RecordMode = 'idle' | 'holding' | 'locked';
 
 export interface OutgoingAttachmentPayload {
   kind: AttachmentKind;
@@ -78,6 +83,14 @@ function extForAudioMime(mime: string): string {
   return 'webm';
 }
 
+function slideTranslateClass(dragLeftPx: number): string {
+  if (dragLeftPx >= 76) return '-translate-x-10';
+  if (dragLeftPx >= 56) return '-translate-x-7';
+  if (dragLeftPx >= 36) return '-translate-x-4';
+  if (dragLeftPx >= 16) return '-translate-x-2';
+  return 'translate-x-0';
+}
+
 export function ChatComposer({
   draft,
   onDraftChange,
@@ -93,19 +106,34 @@ export function ChatComposer({
   const [uploading, setUploading] = useState(false);
 
   // Voice recording state
-  const [isRecording, setIsRecording] = useState(false);
+  const [recordMode, setRecordMode] = useState<RecordMode>('idle');
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const [dragLeftPx, setDragLeftPx] = useState(0);
+  const [cancelArmed, setCancelArmed] = useState(false);
+
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const startedAtRef = useRef<number>(0);
   const sendOnStopRef = useRef<boolean>(false);
+  const startGenRef = useRef<number>(0);
+
+  // Pointer gesture tracking refs (keeps pointer events synchronous & race-free)
+  const pointerDownRef = useRef<boolean>(false);
+  const activePointerIdRef = useRef<number | null>(null);
+  const startXRef = useRef<number>(0);
+  const pointerDownAtRef = useRef<number>(0);
+  const cancelArmedRef = useRef<boolean>(false);
+  const pendingActionOnStartRef = useRef<'lock' | 'cancel' | null>(null);
+  const micButtonRef = useRef<HTMLButtonElement>(null);
 
   const menuContainerRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
+
+  const isRecording = recordMode !== 'idle';
 
   const stopTimer = () => {
     if (timerRef.current !== null) {
@@ -121,6 +149,15 @@ export function ChatComposer({
       }
       mediaStreamRef.current = null;
     }
+  };
+
+  const resetGestureState = () => {
+    pointerDownRef.current = false;
+    activePointerIdRef.current = null;
+    cancelArmedRef.current = false;
+    pendingActionOnStartRef.current = null;
+    setDragLeftPx(0);
+    setCancelArmed(false);
   };
 
   const clearPending = () => {
@@ -152,6 +189,7 @@ export function ChatComposer({
   // Cleanup recorder & preview URLs on unmount
   useEffect(() => {
     return () => {
+      startGenRef.current += 1;
       stopTimer();
       sendOnStopRef.current = false;
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
@@ -191,7 +229,11 @@ export function ChatComposer({
     });
   };
 
-  const handleStartRecording = async () => {
+  const handleStartRecording = async (initialMode: 'holding' | 'locked') => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      return;
+    }
+
     setMenuOpen(false);
     onError('');
 
@@ -200,14 +242,27 @@ export function ChatComposer({
       !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === 'undefined'
     ) {
+      resetGestureState();
       onError('التسجيل الصوتي غير مدعوم في هذا المتصفح.');
       return;
     }
 
     clearPending();
+    const myGen = ++startGenRef.current;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+      // If user already cancelled or unmounted while waiting for mic permission
+      if (
+        myGen !== startGenRef.current ||
+        (initialMode === 'holding' && pendingActionOnStartRef.current === 'cancel')
+      ) {
+        for (const track of stream.getTracks()) track.stop();
+        resetGestureState();
+        return;
+      }
+
       const preferredMime = pickSupportedAudioMime();
       const recorder = preferredMime
         ? new MediaRecorder(stream, { mimeType: preferredMime })
@@ -219,7 +274,12 @@ export function ChatComposer({
       sendOnStopRef.current = false;
       startedAtRef.current = Date.now();
       setRecordSeconds(0);
-      setIsRecording(true);
+
+      // Determine mode after async permission resolves
+      const nextMode: RecordMode =
+        initialMode === 'holding' && !pointerDownRef.current ? 'locked' : initialMode;
+      pendingActionOnStartRef.current = null;
+      setRecordMode(nextMode);
 
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) {
@@ -234,14 +294,17 @@ export function ChatComposer({
         const chunks = [...chunksRef.current];
         chunksRef.current = [];
         sendOnStopRef.current = false;
+        mediaRecorderRef.current = null;
         stopTimer();
         stopStream();
-        setIsRecording(false);
+        resetGestureState();
+        setRecordMode('idle');
         setRecordSeconds(0);
 
         if (!shouldSend || chunks.length === 0) return;
 
         const blob = new Blob(chunks, { type: recordedType });
+        if (blob.size < 100) return;
         if (blob.size > MAX_CLIENT_FILE_BYTES) {
           onError('التسجيل الصوتي أكبر من الحد المسموح (4 MB).');
           return;
@@ -272,35 +335,144 @@ export function ChatComposer({
       recorder.start(250);
       timerRef.current = window.setInterval(() => {
         setRecordSeconds(Math.floor((Date.now() - startedAtRef.current) / 1000));
-      }, 500);
+      }, 300);
     } catch {
       stopStream();
-      setIsRecording(false);
+      resetGestureState();
+      setRecordMode('idle');
       onError('يرجى السماح بالوصول إلى الميكروفون لتسجيل رسالة صوتية.');
     }
   };
 
   const handleCancelRecording = () => {
+    startGenRef.current += 1;
     sendOnStopRef.current = false;
     stopTimer();
+    resetGestureState();
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
     } else {
       stopStream();
-      setIsRecording(false);
+      setRecordMode('idle');
       setRecordSeconds(0);
     }
   };
 
   const handleSendRecording = () => {
     if (!mediaRecorderRef.current || mediaRecorderRef.current.state === 'inactive') return;
+    resetGestureState();
     sendOnStopRef.current = true;
     mediaRecorderRef.current.stop();
   };
 
+  const handleMicPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (sending || uploading || recordMode === 'locked') return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    pointerDownRef.current = true;
+    activePointerIdRef.current = e.pointerId;
+    startXRef.current = e.clientX;
+    pointerDownAtRef.current = Date.now();
+    cancelArmedRef.current = false;
+    pendingActionOnStartRef.current = null;
+    setDragLeftPx(0);
+    setCancelArmed(false);
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Some browsers may throw on synthetic events
+    }
+
+    void handleStartRecording('holding');
+  };
+
+  const handleMicPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!pointerDownRef.current) return;
+    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+
+    const deltaLeft = Math.max(0, startXRef.current - e.clientX);
+    setDragLeftPx(deltaLeft);
+    const armed = deltaLeft >= CANCEL_SLIDE_THRESHOLD_PX;
+    if (armed !== cancelArmedRef.current) {
+      cancelArmedRef.current = armed;
+      setCancelArmed(armed);
+    }
+  };
+
+  const finishMicGesture = (pointerId: number, cancelledBySystem = false) => {
+    if (!pointerDownRef.current) return;
+    if (activePointerIdRef.current !== null && pointerId !== activePointerIdRef.current) return;
+
+    const heldMs = Date.now() - pointerDownAtRef.current;
+    const shouldCancel = cancelledBySystem || cancelArmedRef.current;
+    const recorderActive =
+      mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive';
+
+    try {
+      micButtonRef.current?.releasePointerCapture(pointerId);
+    } catch {
+      // Ignore if capture was already released
+    }
+
+    pointerDownRef.current = false;
+    activePointerIdRef.current = null;
+    cancelArmedRef.current = false;
+    setDragLeftPx(0);
+    setCancelArmed(false);
+
+    if (shouldCancel) {
+      if (recorderActive) {
+        handleCancelRecording();
+      } else {
+        pendingActionOnStartRef.current = 'cancel';
+      }
+      return;
+    }
+
+    // Quick tap (< HOLD_THRESHOLD_MS) -> lock hands-free recording so user can speak & press Send
+    if (heldMs < HOLD_THRESHOLD_MS) {
+      if (recorderActive) {
+        setRecordMode('locked');
+      } else {
+        pendingActionOnStartRef.current = 'lock';
+      }
+      return;
+    }
+
+    // Held press released -> send immediately if recorder is running
+    if (recorderActive) {
+      const recordedMs = Date.now() - startedAtRef.current;
+      if (recordedMs < 350) {
+        setRecordMode('locked');
+      } else {
+        handleSendRecording();
+      }
+    } else {
+      pendingActionOnStartRef.current = 'lock';
+    }
+  };
+
+  const handleMicPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    finishMicGesture(e.pointerId, false);
+  };
+
+  const handleMicPointerCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    finishMicGesture(e.pointerId, true);
+  };
+
+  const handleMicKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (!sending && !uploading && recordMode === 'idle') {
+        void handleStartRecording('locked');
+      }
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (sending || uploading) return;
+    if (sending || uploading || isRecording) return;
 
     if (pending) {
       setUploading(true);
@@ -399,9 +571,9 @@ export function ChatComposer({
         </div>
       )}
 
-      {/* Live Voice Recording Bar */}
-      {isRecording ? (
-        <div className="flex w-full items-center gap-3">
+      {/* Hands-Free Locked Voice Recording Bar */}
+      {recordMode === 'locked' ? (
+        <div className="flex w-full items-center gap-2.5">
           <button
             type="button"
             onClick={handleCancelRecording}
@@ -412,7 +584,7 @@ export function ChatComposer({
             <span className="hidden sm:inline">إلغاء</span>
           </button>
 
-          <div className="flex h-10 min-w-0 flex-1 items-center justify-between gap-3 rounded-xl bg-[#FFF6F5] px-3.5">
+          <div className="flex h-10 min-w-0 flex-1 items-center justify-between gap-3 rounded-xl bg-[#FFF6F5] px-3.5 ring-1 ring-[#F0D4D1]">
             <div className="flex items-center gap-2 text-[12.5px] font-medium text-[#C0362C]">
               <span className="h-2 w-2 animate-pulse rounded-full bg-[#C0362C]" aria-hidden="true" />
               <span>جاري التسجيل...</span>
@@ -426,7 +598,7 @@ export function ChatComposer({
             type="button"
             onClick={handleSendRecording}
             aria-label="إرسال التسجيل الصوتي"
-            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#1D63ED] px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9]"
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-3.5 text-[13px] font-medium text-white shadow-[0_2px_8px_-3px_rgba(29,99,237,0.45)] transition-colors hover:bg-[#1652C9] active:scale-95"
           >
             <SendHorizontal className="h-4 w-4 scale-x-[-1]" aria-hidden="true" />
             <span className="hidden sm:inline">إرسال</span>
@@ -435,97 +607,171 @@ export function ChatComposer({
       ) : (
         <form
           onSubmit={handleSubmit}
-          className="flex w-full items-center gap-2 rounded-2xl bg-[#F4F6FA] p-1.5 ring-1 ring-[#E6EAF0]/80 transition-all duration-150 focus-within:bg-white focus-within:ring-[#1D63ED]/30 focus-within:shadow-[0_6px_20px_-10px_rgba(29,99,237,0.28)]"
+          className={`flex w-full items-center gap-1.5 rounded-2xl p-1.5 ring-1 transition-all duration-150 ${
+            recordMode === 'holding'
+              ? cancelArmed
+                ? 'bg-[#FEE8E6] ring-[#F0B4AE]'
+                : 'bg-[#FFF6F5] ring-[#F0D4D1]'
+              : 'bg-[#F4F6FA] ring-[#E6EAF0]/80 focus-within:bg-white focus-within:ring-[#1D63ED]/30 focus-within:shadow-[0_6px_20px_-10px_rgba(29,99,237,0.28)]'
+          }`}
         >
-          {/* + Attachment Popover Trigger */}
-          <div className="relative shrink-0" ref={menuContainerRef}>
-            <button
-              type="button"
-              onClick={() => setMenuOpen((prev) => !prev)}
-              disabled={busy}
-              aria-label="إرفاق صورة أو ملف أو صوت"
-              aria-expanded={menuOpen}
-              aria-haspopup="menu"
-              className={`inline-flex h-9.5 w-9.5 items-center justify-center rounded-xl transition-all duration-150 active:scale-95 disabled:opacity-50 ${
-                menuOpen
-                  ? 'bg-[#1D63ED] text-white'
-                  : 'bg-white text-[#525D6A] shadow-[0_1px_2px_rgba(13,17,23,0.06)] hover:text-[#1D63ED]'
-              }`}
-            >
-              <Plus
-                className={`h-[19px] w-[19px] transition-transform duration-150 ${menuOpen ? 'rotate-45' : ''}`}
-                aria-hidden="true"
-              />
-            </button>
-
-            {menuOpen && (
-              <div
-                role="menu"
-                aria-label="خيارات الإرفاق"
-                className="animate-modal-enter absolute bottom-13 right-0 z-30 w-52 overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white py-1.5 shadow-[0_18px_40px_-16px_rgba(13,17,23,0.22)]"
+          {/* + Attachment Popover Trigger (hidden smoothly during hold-to-record) */}
+          {recordMode === 'idle' && (
+            <div className="relative shrink-0" ref={menuContainerRef}>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                disabled={busy}
+                aria-label="إرفاق صورة أو ملف أو صوت"
+                aria-expanded={menuOpen}
+                aria-haspopup="menu"
+                className={`inline-flex h-9.5 w-9.5 items-center justify-center rounded-xl transition-all duration-150 active:scale-95 disabled:opacity-50 ${
+                  menuOpen
+                    ? 'bg-[#1D63ED] text-white'
+                    : 'bg-white text-[#525D6A] shadow-[0_1px_2px_rgba(13,17,23,0.06)] hover:text-[#1D63ED]'
+                }`}
               >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => imageInputRef.current?.click()}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
-                >
-                  <ImageIcon className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                  <span>صورة</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
-                >
-                  <FileText className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                  <span>ملف</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => audioInputRef.current?.click()}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
-                >
-                  <FileAudio className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                  <span>مستند صوتي</span>
-                </button>
-                <div className="my-1 border-t border-[#EEF1F5]" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void handleStartRecording()}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
-                >
-                  <Mic className="h-4 w-4 text-[#C0362C]" aria-hidden="true" />
-                  <span>تسجيل صوت</span>
-                </button>
-              </div>
-            )}
-          </div>
+                <Plus
+                  className={`h-[19px] w-[19px] transition-transform duration-150 ${menuOpen ? 'rotate-45' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
 
-          <input
-            type="text"
-            value={draft}
-            onChange={(e) => onDraftChange(e.target.value)}
-            onFocus={() => onInputFocus?.()}
-            enterKeyHint="send"
-            placeholder={pending ? 'اكتب تعليقاً اختيارياً...' : 'اكتب رسالة...'}
-            aria-label={pending ? 'اكتب تعليقاً اختيارياً' : 'اكتب رسالة'}
-            maxLength={pending ? 500 : 1000}
-            className="h-9.5 min-w-0 flex-1 bg-transparent px-2 text-[16px] text-[#0D1117] placeholder:text-[#7A8699] focus:outline-none sm:text-[13.5px]"
-          />
+              {menuOpen && (
+                <div
+                  role="menu"
+                  aria-label="خيارات الإرفاق"
+                  className="animate-modal-enter absolute bottom-13 right-0 z-30 w-52 overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white py-1.5 shadow-[0_18px_40px_-16px_rgba(13,17,23,0.22)]"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => imageInputRef.current?.click()}
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+                  >
+                    <ImageIcon className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
+                    <span>صورة</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+                  >
+                    <FileText className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
+                    <span>ملف</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => audioInputRef.current?.click()}
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+                  >
+                    <FileAudio className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
+                    <span>مستند صوتي</span>
+                  </button>
+                  <div className="my-1 border-t border-[#EEF1F5]" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handleStartRecording('locked')}
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+                  >
+                    <Mic className="h-4 w-4 text-[#C0362C]" aria-hidden="true" />
+                    <span>تسجيل صوت</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
+          {/* Dedicated Mic Button next to + (stays mounted across idle -> holding to keep pointer capture) */}
           <button
-            type="submit"
-            aria-label="إرسال"
-            disabled={(!draft.trim() && !pending) || busy}
-            className="inline-flex h-9.5 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-3.5 text-[13px] font-medium text-white shadow-[0_2px_8px_-3px_rgba(29,99,237,0.45)] transition-all duration-150 hover:bg-[#1652C9] active:scale-95 disabled:bg-[#DCE3ED] disabled:text-[#7D8896] disabled:shadow-none"
+            ref={micButtonRef}
+            type="button"
+            disabled={busy}
+            onPointerDown={handleMicPointerDown}
+            onPointerMove={handleMicPointerMove}
+            onPointerUp={handleMicPointerUp}
+            onPointerCancel={handleMicPointerCancel}
+            onKeyDown={handleMicKeyDown}
+            onContextMenu={(e) => e.preventDefault()}
+            title="اضغط للتسجيل أو اضغط مطولاً واسحب لليسار للإلغاء"
+            aria-label={
+              recordMode === 'holding'
+                ? cancelArmed
+                  ? 'أفلت لإلغاء التسجيل'
+                  : 'أفلت لإرسال التسجيل أو اسحب لليسار للإلغاء'
+                : 'تسجيل رسالة صوتية'
+            }
+            className={`inline-flex h-9.5 w-9.5 shrink-0 touch-none select-none items-center justify-center rounded-xl transition-all duration-150 disabled:opacity-50 ${
+              recordMode === 'holding'
+                ? cancelArmed
+                  ? 'scale-110 bg-[#B42318] text-white shadow-[0_4px_14px_-4px_rgba(180,35,24,0.65)]'
+                  : 'scale-110 bg-[#C0362C] text-white shadow-[0_4px_14px_-4px_rgba(192,54,44,0.55)] ring-4 ring-[#C0362C]/20'
+                : 'bg-white text-[#525D6A] shadow-[0_1px_2px_rgba(13,17,23,0.06)] hover:text-[#C0362C] active:scale-95'
+            }`}
           >
-            <SendHorizontal className="h-4 w-4 scale-x-[-1]" aria-hidden="true" />
-            <span className="hidden sm:inline">{uploading ? 'جاري الرفع...' : 'إرسال'}</span>
+            {recordMode === 'holding' && cancelArmed ? (
+              <Trash2 className="h-[18px] w-[18px]" aria-hidden="true" />
+            ) : (
+              <Mic className="h-[18px] w-[18px]" aria-hidden="true" />
+            )}
           </button>
+
+          {recordMode === 'holding' ? (
+            <div className="flex h-9.5 min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden px-2">
+              <div className="flex shrink-0 items-center gap-2">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    cancelArmed ? 'bg-[#B42318]' : 'animate-pulse bg-[#C0362C]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="text-[13px] font-semibold text-[#0D1117] tabular-nums" dir="ltr">
+                  {formatDuration(recordSeconds)}
+                </span>
+              </div>
+
+              <div
+                className={`flex min-w-0 items-center gap-1 text-[12px] font-medium transition-all duration-100 ${
+                  cancelArmed ? 'font-semibold text-[#B42318]' : 'text-[#687382]'
+                } ${slideTranslateClass(dragLeftPx)}`}
+              >
+                <span className="truncate">
+                  {cancelArmed ? 'أفلت للإلغاء' : 'اسحب لليسار للإلغاء'}
+                </span>
+                <ChevronLeft
+                  className={`h-4 w-4 shrink-0 ${cancelArmed ? 'text-[#B42318]' : 'animate-pulse text-[#94A3B8]'}`}
+                  aria-hidden="true"
+                />
+              </div>
+            </div>
+          ) : (
+            <>
+              <input
+                type="text"
+                value={draft}
+                onChange={(e) => onDraftChange(e.target.value)}
+                onFocus={() => onInputFocus?.()}
+                enterKeyHint="send"
+                placeholder={pending ? 'اكتب تعليقاً اختيارياً...' : 'اكتب رسالة...'}
+                aria-label={pending ? 'اكتب تعليقاً اختيارياً' : 'اكتب رسالة'}
+                maxLength={pending ? 500 : 1000}
+                className="h-9.5 min-w-0 flex-1 bg-transparent px-2 text-[16px] text-[#0D1117] placeholder:text-[#7A8699] focus:outline-none sm:text-[13.5px]"
+              />
+
+              <button
+                type="submit"
+                aria-label="إرسال"
+                disabled={(!draft.trim() && !pending) || busy}
+                className="inline-flex h-9.5 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-3.5 text-[13px] font-medium text-white shadow-[0_2px_8px_-3px_rgba(29,99,237,0.45)] transition-all duration-150 hover:bg-[#1652C9] active:scale-95 disabled:bg-[#DCE3ED] disabled:text-[#7D8896] disabled:shadow-none"
+              >
+                <SendHorizontal className="h-4 w-4 scale-x-[-1]" aria-hidden="true" />
+                <span className="hidden sm:inline">{uploading ? 'جاري الرفع...' : 'إرسال'}</span>
+              </button>
+            </>
+          )}
         </form>
       )}
     </div>
