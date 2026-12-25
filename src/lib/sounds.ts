@@ -46,7 +46,6 @@ export const RINGTONE_OPTIONS: ReadonlyArray<ToneOption<RingtoneId>> = [
 export interface SoundPreferences {
   notificationsEnabled: boolean;
   ringtoneEnabled: boolean;
-  sendSoundEnabled: boolean;
   notificationTone: NotificationToneId;
   ringtone: RingtoneId;
 }
@@ -59,7 +58,6 @@ const VALID_RINGTONES = new Set<string>(RINGTONE_OPTIONS.map((t) => t.id));
 const DEFAULT_PREFS: SoundPreferences = {
   notificationsEnabled: true,
   ringtoneEnabled: true,
-  sendSoundEnabled: true,
   notificationTone: 'glass',
   ringtone: 'horizon',
 };
@@ -83,10 +81,6 @@ export function getSoundPreferences(): SoundPreferences {
         typeof parsed.ringtoneEnabled === 'boolean'
           ? parsed.ringtoneEnabled
           : DEFAULT_PREFS.ringtoneEnabled,
-      sendSoundEnabled:
-        typeof parsed.sendSoundEnabled === 'boolean'
-          ? parsed.sendSoundEnabled
-          : DEFAULT_PREFS.sendSoundEnabled,
       notificationTone:
         typeof parsed.notificationTone === 'string' &&
         VALID_NOTIFICATION_TONES.has(parsed.notificationTone)
@@ -257,13 +251,72 @@ export function playMessageNotification(
 }
 
 /**
- * Ultra-subtle tactile pop when sending a message.
+ * Single fixed acoustic swoosh-pop played whenever a message is sent.
  */
-export function playMessageSent(force = false): void {
-  if (!force && !getSoundPreferences().sendSoundEnabled) return;
+export function playMessageSent(): void {
   const ctx = getContext();
   if (!ctx) return;
-  playSlideTone(ctx, 420, 620, ctx.currentTime + 0.005, 0.085, 0.045, 'sine');
+  const now = ctx.currentTime + 0.004;
+
+  // 1) Crisp, airy swoosh transient (soft bandpass noise burst)
+  try {
+    const sampleCount = Math.floor(ctx.sampleRate * 0.045);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i += 1) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / sampleCount);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(1.6, now);
+    filter.frequency.setValueAtTime(950, now);
+    filter.frequency.exponentialRampToValueAtTime(2600, now + 0.04);
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, now);
+    noiseGain.gain.linearRampToValueAtTime(0.032, now + 0.008);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.044);
+
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.05);
+  } catch {
+    // Ignore buffer allocation failures on restricted environments
+  }
+
+  // 2) Warm rising body pop (tactile, unmistakable, never harsh)
+  const bodyOsc = ctx.createOscillator();
+  const bodyGain = ctx.createGain();
+  bodyOsc.type = 'sine';
+  bodyOsc.frequency.setValueAtTime(340, now);
+  bodyOsc.frequency.exponentialRampToValueAtTime(760, now + 0.052);
+  bodyOsc.frequency.exponentialRampToValueAtTime(860, now + 0.088);
+  bodyGain.gain.setValueAtTime(0.0001, now);
+  bodyGain.gain.linearRampToValueAtTime(0.075, now + 0.01);
+  bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.105);
+  bodyOsc.connect(bodyGain);
+  bodyGain.connect(ctx.destination);
+  bodyOsc.start(now);
+  bodyOsc.stop(now + 0.115);
+
+  // 3) Subtle harmonic tail sparkle for modern polish
+  const tailOsc = ctx.createOscillator();
+  const tailGain = ctx.createGain();
+  tailOsc.type = 'triangle';
+  tailOsc.frequency.setValueAtTime(1046.5, now + 0.022);
+  tailOsc.frequency.exponentialRampToValueAtTime(1318.5, now + 0.078);
+  tailGain.gain.setValueAtTime(0.0001, now + 0.022);
+  tailGain.gain.linearRampToValueAtTime(0.018, now + 0.032);
+  tailGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.098);
+  tailOsc.connect(tailGain);
+  tailGain.connect(ctx.destination);
+  tailOsc.start(now + 0.022);
+  tailOsc.stop(now + 0.11);
 }
 
 function playRingMotif(ctx: AudioContext, ringtone: RingtoneId): void {
