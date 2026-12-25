@@ -48,15 +48,20 @@ import {
   AdminOverviewResponse,
   AdminSessionItem,
   AdminThreadItem,
+  AdminTrashItem,
+  AdminTrashItemType,
+  AdminTrashUserSummary,
   AdminUserItem,
   ApiError,
   SiteConfig,
+  clearAdminTrash,
   createAdminUser,
   deleteAdminAttachment,
   deleteAdminBlock,
   deleteAdminMessage,
   deleteAdminSession,
   deleteAdminThread,
+  deleteAdminTrashItem,
   deleteAdminUser,
   fetchAdminAttachments,
   fetchAdminBlocks,
@@ -66,6 +71,7 @@ import {
   fetchAdminOverview,
   fetchAdminSessions,
   fetchAdminThreads,
+  fetchAdminTrash,
   fetchAdminUsers,
   generateAdminRandomNumber,
   revokeAdminUserSessions,
@@ -75,6 +81,7 @@ import {
   updateAdminUser,
 } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
+import { AdminTrashSection } from './AdminTrashSection';
 import { NumioLogo } from './NumioLogo';
 
 interface AdminDashboardProps {
@@ -91,6 +98,7 @@ type AdminTab =
   | 'calls'
   | 'sessions'
   | 'settings'
+  | 'trash'
   | 'logs';
 
 interface ConfirmDialogState {
@@ -109,6 +117,7 @@ const NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: typeof LayoutDashboa
   { id: 'calls', label: 'المكالمات والحظر', icon: PhoneCall },
   { id: 'sessions', label: 'الجلسات النشطة', icon: Activity },
   { id: 'settings', label: 'الأرقام والإعدادات', icon: Settings },
+  { id: 'trash', label: 'المهملات', icon: Trash2 },
   { id: 'logs', label: 'سجل العمليات', icon: Shield },
 ];
 
@@ -310,6 +319,21 @@ export function AdminDashboard({
   const [logs, setLogs] = useState<AdminAuditLog[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
 
+  // Trash archive
+  const [trashItems, setTrashItems] = useState<AdminTrashItem[]>([]);
+  const [trashUsers, setTrashUsers] = useState<AdminTrashUserSummary[]>([]);
+  const [trashCounts, setTrashCounts] = useState({
+    total: 0,
+    messages: 0,
+    threads: 0,
+    calls: 0,
+    usersCount: 0,
+  });
+  const [trashLoading, setTrashLoading] = useState(false);
+  const [trashOwnerFilter, setTrashOwnerFilter] = useState<string>('all');
+  const [trashTypeFilter, setTrashTypeFilter] = useState<'all' | AdminTrashItemType>('all');
+  const [trashSearch, setTrashSearch] = useState<string>('');
+
   // Confirm Dialog
   const [confirmState, setConfirmState] = useState<ConfirmDialogState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
@@ -428,6 +452,30 @@ export function AdminDashboard({
     }
   }, [authToken, showToast]);
 
+  const loadTrash = useCallback(async () => {
+    setTrashLoading(true);
+    try {
+      const data = await fetchAdminTrash(authToken, {
+        owner: trashOwnerFilter,
+        type: trashTypeFilter,
+        q: trashSearch,
+      });
+      setTrashItems(data.items);
+      setTrashUsers(data.users);
+      setTrashCounts(data.counts);
+      if (
+        trashOwnerFilter !== 'all' &&
+        !data.users.some((u) => u.ownerNumioNumber === trashOwnerFilter)
+      ) {
+        setTrashOwnerFilter('all');
+      }
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'تعذر جلب قسم المهملات.', 'err');
+    } finally {
+      setTrashLoading(false);
+    }
+  }, [authToken, trashOwnerFilter, trashTypeFilter, trashSearch, showToast]);
+
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
@@ -438,8 +486,18 @@ export function AdminDashboard({
     if (activeTab === 'storage') void loadStorage();
     if (activeTab === 'calls') void loadCallsAndBlocks();
     if (activeTab === 'sessions') void loadSessions();
+    if (activeTab === 'trash') void loadTrash();
     if (activeTab === 'logs') void loadLogs();
-  }, [activeTab, loadUsers, loadModeration, loadStorage, loadCallsAndBlocks, loadSessions, loadLogs]);
+  }, [
+    activeTab,
+    loadUsers,
+    loadModeration,
+    loadStorage,
+    loadCallsAndBlocks,
+    loadSessions,
+    loadTrash,
+    loadLogs,
+  ]);
 
   const refreshActiveTab = () => {
     void loadOverview();
@@ -448,6 +506,7 @@ export function AdminDashboard({
     if (activeTab === 'storage') void loadStorage();
     if (activeTab === 'calls') void loadCallsAndBlocks();
     if (activeTab === 'sessions') void loadSessions();
+    if (activeTab === 'trash') void loadTrash();
     if (activeTab === 'logs') void loadLogs();
   };
 
@@ -2191,6 +2250,42 @@ export function AdminDashboard({
                 </table>
               </div>
             </div>
+          )}
+
+          {activeTab === 'trash' && (
+            <AdminTrashSection
+              items={trashItems}
+              users={trashUsers}
+              counts={trashCounts}
+              loading={trashLoading}
+              ownerFilter={trashOwnerFilter}
+              typeFilter={trashTypeFilter}
+              searchQuery={trashSearch}
+              onOwnerFilterChange={setTrashOwnerFilter}
+              onTypeFilterChange={setTrashTypeFilter}
+              onSearchQueryChange={setTrashSearch}
+              onDeleteItem={async (id) => {
+                await deleteAdminTrashItem(authToken, id);
+                showToast('تم حذف العنصر نهائياً من المهملات.');
+                await loadTrash();
+              }}
+              onClearUser={async (ownerNumioNumber) => {
+                const res = await clearAdminTrash(authToken, { owner: ownerNumioNumber });
+                showToast(`تم حذف ${res.deletedCount} عنصر نهائياً.`);
+                if (trashOwnerFilter === ownerNumioNumber) setTrashOwnerFilter('all');
+                await loadTrash();
+                return res.deletedCount;
+              }}
+              onClearAll={async () => {
+                const res = await clearAdminTrash(authToken, { all: true });
+                showToast(`تم إفراغ المهملات (${res.deletedCount} عنصر).`);
+                setTrashOwnerFilter('all');
+                await loadTrash();
+                return res.deletedCount;
+              }}
+              onRequestConfirm={(state) => setConfirmState(state)}
+              onToast={showToast}
+            />
           )}
         </main>
       </div>

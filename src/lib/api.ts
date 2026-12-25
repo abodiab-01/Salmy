@@ -203,6 +203,86 @@ export interface AdminSessionItem {
   createdAt: string;
 }
 
+export type AdminTrashItemType = 'message' | 'thread' | 'call';
+
+export interface AdminTrashAttachmentMeta {
+  id: string;
+  kind: 'image' | 'file' | 'audio';
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationSec: number | null;
+}
+
+export interface AdminTrashCallMeta {
+  callType: 'audio' | 'video';
+  status: 'completed' | 'missed' | 'declined' | 'cancelled' | 'busy' | string;
+  direction: 'outgoing' | 'incoming';
+  durationSec: number;
+}
+
+export interface AdminTrashThreadMessage {
+  id: string;
+  sender: 'me' | 'them';
+  body: string;
+  createdAt: string;
+  deletedForAll?: boolean;
+  attachment?: AdminTrashAttachmentMeta | null;
+  callMeta?: AdminTrashCallMeta | null;
+}
+
+export interface AdminTrashItem {
+  id: string;
+  ownerUserId: string | null;
+  ownerNumioNumber: string;
+  ownerDisplayName: string;
+  itemType: AdminTrashItemType;
+  title: string;
+  peerNumioNumber: string | null;
+  peerName: string | null;
+  payload: {
+    scope?: 'me' | 'everyone';
+    messageId?: string;
+    threadId?: string;
+    sender?: 'me' | 'them';
+    body?: string;
+    createdAt?: string;
+    attachment?: AdminTrashAttachmentMeta | null;
+    callMeta?: AdminTrashCallMeta | null;
+    messageCount?: number;
+    messages?: AdminTrashThreadMessage[];
+    callId?: string;
+    callType?: 'audio' | 'video';
+    status?: string;
+    direction?: 'outgoing' | 'incoming';
+    durationSec?: number;
+    [key: string]: unknown;
+  };
+  deletedAt: string;
+}
+
+export interface AdminTrashUserSummary {
+  ownerNumioNumber: string;
+  ownerDisplayName: string;
+  total: number;
+  messages: number;
+  threads: number;
+  calls: number;
+  latestDeletedAt: string;
+}
+
+export interface AdminTrashResponse {
+  items: AdminTrashItem[];
+  users: AdminTrashUserSummary[];
+  counts: {
+    total: number;
+    messages: number;
+    threads: number;
+    calls: number;
+    usersCount: number;
+  };
+}
+
 export interface AdminOverviewResponse {
   allowedPrefixes: string[];
   siteConfig: SiteConfig;
@@ -870,4 +950,42 @@ export async function fetchAdminLogs(token: string): Promise<AdminAuditLog[]> {
     headers: buildAuthHeaders(token),
   });
   return data.logs;
+}
+
+export async function fetchAdminTrash(
+  token: string,
+  params: { owner?: string; type?: 'all' | AdminTrashItemType; q?: string } = {}
+): Promise<AdminTrashResponse> {
+  const q = new URLSearchParams();
+  if (params.owner && params.owner !== 'all') q.set('owner', params.owner);
+  if (params.type && params.type !== 'all') q.set('type', params.type);
+  if (params.q && params.q.trim()) q.set('q', params.q.trim());
+  const qs = q.toString();
+  return requestJson<AdminTrashResponse>(`/api/admin/trash${qs ? `?${qs}` : ''}`, {
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function deleteAdminTrashItem(token: string, id: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/admin/trash/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function clearAdminTrash(
+  token: string,
+  options: { owner?: string; all?: boolean }
+): Promise<{ deletedCount: number }> {
+  const q = new URLSearchParams();
+  if (options.owner) q.set('owner', options.owner);
+  if (options.all) q.set('all', 'true');
+  const data = await requestJson<{ ok: boolean; deletedCount: number }>(
+    `/api/admin/trash?${q.toString()}`,
+    {
+      method: 'DELETE',
+      headers: buildAuthHeaders(token),
+    }
+  );
+  return { deletedCount: Number(data.deletedCount ?? 0) };
 }

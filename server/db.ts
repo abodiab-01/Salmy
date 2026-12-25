@@ -319,7 +319,7 @@ export async function generateUniqueNumioNumber(): Promise<{
   throw new DatabaseQueryError('Unable to allocate unique Numio number');
 }
 
-const EXPECTED_SCHEMA_TABLES = 12;
+const EXPECTED_SCHEMA_TABLES = 13;
 const EXPECTED_MIGRATED_COLUMNS = 28;
 
 export async function ensureSchema(): Promise<void> {
@@ -339,7 +339,7 @@ export async function ensureSchema(): Promise<void> {
            AND table_name IN (
              'users','sessions','app_settings',
              'admin_credentials','admin_sessions','threads','contacts',
-             'message_attachments','messages','blocked_users','call_logs','admin_audit_logs'
+             'message_attachments','messages','blocked_users','call_logs','admin_audit_logs','admin_trash'
            )) AS table_count,
         (SELECT COUNT(*)::int FROM information_schema.columns
          WHERE table_schema = 'public'
@@ -591,6 +591,23 @@ export async function ensureSchema(): Promise<void> {
         )
       `,
       sql`CREATE INDEX IF NOT EXISTS admin_audit_logs_created_idx ON admin_audit_logs(created_at DESC)`,
+      sql`
+        CREATE TABLE IF NOT EXISTS admin_trash (
+          id UUID PRIMARY KEY,
+          owner_user_id UUID,
+          owner_numio_number TEXT NOT NULL,
+          owner_display_name TEXT NOT NULL DEFAULT '',
+          item_type TEXT NOT NULL CHECK (item_type IN ('message', 'thread', 'call')),
+          title TEXT NOT NULL DEFAULT '',
+          peer_numio_number TEXT,
+          peer_name TEXT,
+          payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+          deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `,
+      sql`CREATE INDEX IF NOT EXISTS admin_trash_owner_idx ON admin_trash(owner_numio_number, deleted_at DESC)`,
+      sql`CREATE INDEX IF NOT EXISTS admin_trash_type_idx ON admin_trash(item_type, deleted_at DESC)`,
+      sql`CREATE INDEX IF NOT EXISTS admin_trash_deleted_at_idx ON admin_trash(deleted_at DESC)`,
     ]);
 
     // One-time upgrade from legacy single-prefix default ["01"] to random multi-prefix pool

@@ -238,6 +238,40 @@ function parseCallMeta(raw: unknown): CallMeta | null {
   return { callType, status, direction, durationSec };
 }
 
+type AdminTrashItemType = 'message' | 'thread' | 'call';
+
+function toIsoTimestamp(value: unknown): string {
+  const d = value instanceof Date ? value : new Date(String(value ?? ''));
+  return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+}
+
+function buildTrashMessageTitle(input: {
+  body: string;
+  attKind?: string | null;
+  attName?: string | null;
+  callMeta?: CallMeta | null;
+}): string {
+  const trimmed = input.body.trim();
+  if (trimmed) {
+    return trimmed.length > 90 ? `${trimmed.slice(0, 90)}…` : trimmed;
+  }
+  if (input.attKind) {
+    if (input.attKind === 'image') return `صورة${input.attName ? `: ${input.attName}` : ''}`;
+    if (input.attKind === 'audio') return 'رسالة صوتية';
+    return `ملف${input.attName ? `: ${input.attName}` : ''}`;
+  }
+  if (input.callMeta) {
+    return input.callMeta.callType === 'video' ? 'مكالمة فيديو' : 'مكالمة صوتية';
+  }
+  return 'رسالة';
+}
+
+function buildCallTrashTitle(callType: 'audio' | 'video', direction: 'outgoing' | 'incoming', peerLabel: string): string {
+  const typeLabel = callType === 'video' ? 'مكالمة فيديو' : 'مكالمة صوتية';
+  const dirLabel = direction === 'outgoing' ? 'صادرة' : 'واردة';
+  return peerLabel ? `${typeLabel} ${dirLabel} — ${peerLabel}` : `${typeLabel} ${dirLabel}`;
+}
+
 async function fetchThreadsWithMessages(ownerUserId: string | null) {
   if (ownerUserId === null) {
     return [];
@@ -571,10 +605,78 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       return;
     }
     const userId = req.user!.id;
+    const ownerNumioNumber = req.user!.numioNumber;
+    const ownerDisplayName = req.user!.displayName || ownerNumioNumber;
     try {
       await ensureSchema();
       const sql = getSql();
+      const existingCalls = (await sql`
+        SELECT cl.id,
+               cl.caller_user_id,
+               cl.callee_user_id,
+               cl.call_type,
+               cl.status,
+               cl.duration_sec,
+               cl.created_at,
+               u.numio_number AS peer_numio_number,
+               u.display_name AS peer_display_name,
+               c.nickname AS peer_nickname
+        FROM call_logs cl
+        LEFT JOIN users u
+          ON u.id = CASE
+            WHEN cl.caller_user_id = ${userId} THEN cl.callee_user_id
+            ELSE cl.caller_user_id
+          END
+        LEFT JOIN contacts c
+          ON c.owner_user_id = ${userId}
+         AND u.numio_number IS NOT NULL
+         AND c.contact_numio_number = u.numio_number
+        WHERE (cl.caller_user_id = ${userId} AND cl.caller_deleted = FALSE)
+           OR (cl.callee_user_id = ${userId} AND cl.callee_deleted = FALSE)
+        ORDER BY cl.created_at DESC
+        LIMIT 500
+      `) as Array<Record<string, unknown>>;
+
+      const trashInserts = existingCalls.map((row) => {
+        const callerId = row.caller_user_id ? String(row.caller_user_id) : '';
+        const isOutgoing = callerId === userId;
+        const direction: 'outgoing' | 'incoming' = isOutgoing ? 'outgoing' : 'incoming';
+        const callType: 'audio' | 'video' = String(row.call_type) === 'video' ? 'video' : 'audio';
+        const status = String(row.status ?? 'missed');
+        const durationSec = Number(row.duration_sec ?? 0);
+        const peerNumioNumber = row.peer_numio_number ? String(row.peer_numio_number) : null;
+        const peerNickname = row.peer_nickname ? String(row.peer_nickname).trim() : '';
+        const peerDisplay = row.peer_display_name ? String(row.peer_display_name).trim() : '';
+        const peerName = peerNickname || peerDisplay || peerNumioNumber || 'مستخدم Numio';
+        const payload = {
+          callId: String(row.id),
+          callType,
+          status,
+          direction,
+          durationSec,
+          createdAt: toIsoTimestamp(row.created_at),
+        };
+        return sql`
+          INSERT INTO admin_trash (
+            id, owner_user_id, owner_numio_number, owner_display_name,
+            item_type, title, peer_numio_number, peer_name, payload, deleted_at
+          ) VALUES (
+            ${crypto.randomUUID()},
+            ${userId},
+            ${ownerNumioNumber},
+            ${ownerDisplayName},
+            'call',
+            ${buildCallTrashTitle(callType, direction, peerName)},
+            ${peerNumioNumber},
+            ${peerName},
+            ${JSON.stringify(payload)}::jsonb,
+            NOW()
+          )
+        `;
+      });
+
       await sql.transaction([
+        ...trashInserts,
         sql`
           UPDATE call_logs
           SET caller_deleted = TRUE
@@ -1749,7 +1851,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
   });
 
-  // Delete a conversation (thread + its messages for this user)
+  // Delete a conversation (thread + its messages for this user; archive to admin_trash)
   app.delete('/api/threads/:threadId', requireAuth, async (req: Request, res: Response) => {
     const threadId = String(req.params.threadId ?? '').trim();
     if (!threadId || threadId.length > 120) {
@@ -1759,16 +1861,126 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
     try {
       const sql = getSql();
-      const deleted = await sql`
-        DELETE FROM threads
-        WHERE id = ${threadId} AND owner_user_id = ${req.user!.id}
-        RETURNING id
-      `;
-      if (deleted.length === 0) {
+      const userId = req.user!.id;
+      const ownerNumioNumber = req.user!.numioNumber;
+      const ownerDisplayName = req.user!.displayName || ownerNumioNumber;
+
+      const threadRows = (await sql`
+        SELECT t.id,
+               t.name,
+               t.peer_numio_number,
+               c.nickname AS peer_nickname,
+               u.display_name AS peer_display_name
+        FROM threads t
+        LEFT JOIN contacts c
+          ON c.owner_user_id = t.owner_user_id
+         AND t.peer_numio_number IS NOT NULL
+         AND c.contact_numio_number = t.peer_numio_number
+        LEFT JOIN users u
+          ON t.peer_numio_number IS NOT NULL
+         AND u.numio_number = t.peer_numio_number
+        WHERE t.id = ${threadId} AND t.owner_user_id = ${userId}
+        LIMIT 1
+      `) as Array<Record<string, unknown>>;
+
+      if (threadRows.length === 0) {
         res.status(404).json({ error: 'المحادثة غير موجودة.' });
         return;
       }
-      realtime.broadcastThreadDeleted({ userId: req.user!.id, threadId });
+
+      const threadRow = threadRows[0];
+      const peerNumioNumber = threadRow.peer_numio_number
+        ? String(threadRow.peer_numio_number)
+        : null;
+      const peerNickname = threadRow.peer_nickname ? String(threadRow.peer_nickname).trim() : '';
+      const peerDisplay = threadRow.peer_display_name
+        ? String(threadRow.peer_display_name).trim()
+        : '';
+      const threadName = String(threadRow.name ?? '').trim();
+      const peerName = peerNickname || peerDisplay || threadName || peerNumioNumber || 'محادثة';
+
+      const msgRows = (await sql`
+        SELECT m.id,
+               m.sender,
+               m.body,
+               m.deleted_for_all,
+               m.created_at,
+               m.attachment_id,
+               m.call_meta,
+               a.kind AS att_kind,
+               a.original_name AS att_name,
+               a.mime_type AS att_mime,
+               a.size_bytes AS att_size,
+               a.duration_sec AS att_duration
+        FROM messages m
+        LEFT JOIN message_attachments a ON a.id = m.attachment_id
+        WHERE m.thread_id = ${threadId}
+        ORDER BY m.created_at ASC
+        LIMIT 1000
+      `) as Array<Record<string, unknown>>;
+
+      const archivedMessages = msgRows.map((m) => ({
+        id: String(m.id),
+        sender: String(m.sender) === 'me' ? 'me' : 'them',
+        body: String(m.body ?? ''),
+        createdAt: toIsoTimestamp(m.created_at),
+        deletedForAll: Boolean(m.deleted_for_all),
+        attachment: m.attachment_id
+          ? {
+              id: String(m.attachment_id),
+              kind: String(m.att_kind ?? 'file'),
+              name: String(m.att_name ?? ''),
+              mimeType: String(m.att_mime ?? ''),
+              sizeBytes: Number(m.att_size ?? 0),
+              durationSec:
+                m.att_duration !== null && m.att_duration !== undefined
+                  ? Number(m.att_duration)
+                  : null,
+            }
+          : null,
+        callMeta: parseCallMeta(m.call_meta),
+      }));
+
+      const threadPayload = {
+        threadId,
+        messageCount: archivedMessages.length,
+        messages: archivedMessages,
+      };
+
+      const threadTitle = `محادثة مع ${peerName}${peerNumioNumber && peerName !== peerNumioNumber ? ` (${peerNumioNumber})` : ''}`;
+
+      const txResult = await sql.transaction([
+        sql`
+          INSERT INTO admin_trash (
+            id, owner_user_id, owner_numio_number, owner_display_name,
+            item_type, title, peer_numio_number, peer_name, payload, deleted_at
+          ) VALUES (
+            ${crypto.randomUUID()},
+            ${userId},
+            ${ownerNumioNumber},
+            ${ownerDisplayName},
+            'thread',
+            ${threadTitle},
+            ${peerNumioNumber},
+            ${peerName},
+            ${JSON.stringify(threadPayload)}::jsonb,
+            NOW()
+          )
+        `,
+        sql`
+          DELETE FROM threads
+          WHERE id = ${threadId} AND owner_user_id = ${userId}
+          RETURNING id
+        `,
+      ]);
+
+      const deletedRows = txResult[1] as Array<Record<string, unknown>>;
+      if (!deletedRows || deletedRows.length === 0) {
+        res.status(404).json({ error: 'المحادثة غير موجودة.' });
+        return;
+      }
+
+      realtime.broadcastThreadDeleted({ userId, threadId });
       res.json({ ok: true });
     } catch (err) {
       handleDbError(res, err, 'تعذر حذف المحادثة.');
@@ -1791,15 +2003,44 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
       try {
         const sql = getSql();
-        const ownership = await sql`
-          SELECT m.id, m.sender, m.thread_id, m.deleted_for_all, t.pinned_message_id
+        const userId = req.user!.id;
+        const ownerNumioNumber = req.user!.numioNumber;
+        const ownerDisplayName = req.user!.displayName || ownerNumioNumber;
+
+        const ownership = (await sql`
+          SELECT m.id,
+                 m.sender,
+                 m.thread_id,
+                 m.body,
+                 m.created_at,
+                 m.attachment_id,
+                 m.call_meta,
+                 m.deleted_for_all,
+                 t.pinned_message_id,
+                 t.name AS thread_name,
+                 t.peer_numio_number,
+                 c.nickname AS peer_nickname,
+                 u.display_name AS peer_display_name,
+                 a.kind AS att_kind,
+                 a.original_name AS att_name,
+                 a.mime_type AS att_mime,
+                 a.size_bytes AS att_size,
+                 a.duration_sec AS att_duration
           FROM messages m
           INNER JOIN threads t ON t.id = m.thread_id
+          LEFT JOIN contacts c
+            ON c.owner_user_id = t.owner_user_id
+           AND t.peer_numio_number IS NOT NULL
+           AND c.contact_numio_number = t.peer_numio_number
+          LEFT JOIN users u
+            ON t.peer_numio_number IS NOT NULL
+           AND u.numio_number = t.peer_numio_number
+          LEFT JOIN message_attachments a ON a.id = m.attachment_id
           WHERE m.id = ${messageId}
             AND m.thread_id = ${threadId}
-            AND t.owner_user_id = ${req.user!.id}
+            AND t.owner_user_id = ${userId}
           LIMIT 1
-        `;
+        `) as Array<Record<string, unknown>>;
 
         if (ownership.length === 0) {
           res.status(404).json({ error: 'الرسالة غير موجودة.' });
@@ -1807,6 +2048,65 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         }
 
         const msgRow = ownership[0];
+        const alreadyDeletedForAll = Boolean(msgRow.deleted_for_all);
+        const peerNumioNumber = msgRow.peer_numio_number ? String(msgRow.peer_numio_number) : null;
+        const peerNickname = msgRow.peer_nickname ? String(msgRow.peer_nickname).trim() : '';
+        const peerDisplay = msgRow.peer_display_name
+          ? String(msgRow.peer_display_name).trim()
+          : '';
+        const threadName = String(msgRow.thread_name ?? '').trim();
+        const peerName = peerNickname || peerDisplay || threadName || peerNumioNumber || 'محادثة';
+        const callMeta = parseCallMeta(msgRow.call_meta);
+        const bodyText = String(msgRow.body ?? '');
+        const attMeta = msgRow.attachment_id
+          ? {
+              id: String(msgRow.attachment_id),
+              kind: String(msgRow.att_kind ?? 'file'),
+              name: String(msgRow.att_name ?? ''),
+              mimeType: String(msgRow.att_mime ?? ''),
+              sizeBytes: Number(msgRow.att_size ?? 0),
+              durationSec:
+                msgRow.att_duration !== null && msgRow.att_duration !== undefined
+                  ? Number(msgRow.att_duration)
+                  : null,
+            }
+          : null;
+
+        const buildArchiveInsert = () => {
+          const payload = {
+            messageId: String(msgRow.id),
+            threadId,
+            scope,
+            sender: String(msgRow.sender) === 'me' ? 'me' : 'them',
+            body: bodyText,
+            createdAt: toIsoTimestamp(msgRow.created_at),
+            attachment: attMeta,
+            callMeta,
+          };
+          const title = buildTrashMessageTitle({
+            body: bodyText,
+            attKind: attMeta?.kind ?? null,
+            attName: attMeta?.name ?? null,
+            callMeta,
+          });
+          return sql`
+            INSERT INTO admin_trash (
+              id, owner_user_id, owner_numio_number, owner_display_name,
+              item_type, title, peer_numio_number, peer_name, payload, deleted_at
+            ) VALUES (
+              ${crypto.randomUUID()},
+              ${userId},
+              ${ownerNumioNumber},
+              ${ownerDisplayName},
+              'message',
+              ${title},
+              ${peerNumioNumber},
+              ${peerName},
+              ${JSON.stringify(payload)}::jsonb,
+              NOW()
+            )
+          `;
+        };
 
         if (scope === 'everyone') {
           if (msgRow.sender !== 'me') {
@@ -1814,16 +2114,20 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             return;
           }
 
-          await sql`
-            UPDATE messages
-            SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
-            WHERE id = ${messageId}
-          `;
+          const txOps = [
+            ...(!alreadyDeletedForAll ? [buildArchiveInsert()] : []),
+            sql`
+              UPDATE messages
+              SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
+              WHERE id = ${messageId}
+            `,
+          ];
+          await sql.transaction(txOps);
 
           if (String(msgRow.pinned_message_id ?? '') === messageId) {
             await sql`UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}`;
             realtime.broadcastPinChanged({
-              userId: req.user!.id,
+              userId,
               threadId,
               pinnedMessageId: null,
             });
@@ -1866,7 +2170,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           }
 
           realtime.broadcastMessageDeleted({
-            userId: req.user!.id,
+            userId,
             threadId,
             messageId,
             mode: 'everyone',
@@ -1877,17 +2181,22 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         }
 
         // Delete for me only
-        await sql`DELETE FROM messages WHERE id = ${messageId} AND thread_id = ${threadId}`;
+        const txOps = [
+          ...(!alreadyDeletedForAll ? [buildArchiveInsert()] : []),
+          sql`DELETE FROM messages WHERE id = ${messageId} AND thread_id = ${threadId}`,
+        ];
+        await sql.transaction(txOps);
+
         if (String(msgRow.pinned_message_id ?? '') === messageId) {
           await sql`UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}`;
           realtime.broadcastPinChanged({
-            userId: req.user!.id,
+            userId,
             threadId,
             pinnedMessageId: null,
           });
         }
         realtime.broadcastMessageDeleted({
-          userId: req.user!.id,
+          userId,
           threadId,
           messageId,
           mode: 'me',
@@ -3255,6 +3564,197 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحميل سجل العمليات.');
+    }
+  });
+
+  app.get('/api/admin/trash', requireAdmin, async (req: Request, res: Response) => {
+    const rawOwner = String(req.query.owner ?? '').trim();
+    const ownerFilter = rawOwner && rawOwner !== 'all' ? normalizeNumioNumber(rawOwner) : '';
+    const rawType = String(req.query.type ?? '').trim();
+    const typeFilter: '' | AdminTrashItemType =
+      rawType === 'message' || rawType === 'thread' || rawType === 'call' ? rawType : '';
+    const search = String(req.query.q ?? '').trim();
+    const likePattern = search ? `%${search}%` : '';
+
+    try {
+      await ensureSchema();
+      const sql = getSql();
+
+      const [userRows, countRows, itemRows] = await Promise.all([
+        sql`
+          SELECT
+            owner_numio_number,
+            COALESCE(MAX(NULLIF(BTRIM(owner_display_name), '')), owner_numio_number) AS owner_display_name,
+            COUNT(*)::int AS total,
+            COUNT(*) FILTER (WHERE item_type = 'message')::int AS messages,
+            COUNT(*) FILTER (WHERE item_type = 'thread')::int AS threads,
+            COUNT(*) FILTER (WHERE item_type = 'call')::int AS calls,
+            MAX(deleted_at) AS latest_deleted_at
+          FROM admin_trash
+          GROUP BY owner_numio_number
+          ORDER BY MAX(deleted_at) DESC
+        `,
+        sql`
+          SELECT
+            COUNT(*)::int AS total,
+            COUNT(*) FILTER (WHERE item_type = 'message')::int AS messages,
+            COUNT(*) FILTER (WHERE item_type = 'thread')::int AS threads,
+            COUNT(*) FILTER (WHERE item_type = 'call')::int AS calls,
+            COUNT(DISTINCT owner_numio_number)::int AS users_count
+          FROM admin_trash
+        `,
+        sql`
+          SELECT
+            id,
+            owner_user_id,
+            owner_numio_number,
+            owner_display_name,
+            item_type,
+            title,
+            peer_numio_number,
+            peer_name,
+            payload,
+            deleted_at
+          FROM admin_trash
+          WHERE (${ownerFilter} = '' OR owner_numio_number = ${ownerFilter})
+            AND (${typeFilter} = '' OR item_type = ${typeFilter})
+            AND (
+              ${likePattern} = ''
+              OR owner_numio_number ILIKE ${likePattern}
+              OR owner_display_name ILIKE ${likePattern}
+              OR title ILIKE ${likePattern}
+              OR COALESCE(peer_numio_number, '') ILIKE ${likePattern}
+              OR COALESCE(peer_name, '') ILIKE ${likePattern}
+              OR payload::text ILIKE ${likePattern}
+            )
+          ORDER BY owner_numio_number ASC, deleted_at DESC
+          LIMIT 500
+        `,
+      ]);
+
+      const c = (countRows[0] ?? {}) as Record<string, unknown>;
+      res.json({
+        counts: {
+          total: Number(c.total ?? 0),
+          messages: Number(c.messages ?? 0),
+          threads: Number(c.threads ?? 0),
+          calls: Number(c.calls ?? 0),
+          usersCount: Number(c.users_count ?? 0),
+        },
+        users: (userRows as Array<Record<string, unknown>>).map((u) => ({
+          ownerNumioNumber: String(u.owner_numio_number ?? ''),
+          ownerDisplayName: String(u.owner_display_name ?? u.owner_numio_number ?? ''),
+          total: Number(u.total ?? 0),
+          messages: Number(u.messages ?? 0),
+          threads: Number(u.threads ?? 0),
+          calls: Number(u.calls ?? 0),
+          latestDeletedAt: toIsoTimestamp(u.latest_deleted_at),
+        })),
+        items: (itemRows as Array<Record<string, unknown>>).map((row) => ({
+          id: String(row.id),
+          ownerUserId: row.owner_user_id ? String(row.owner_user_id) : null,
+          ownerNumioNumber: String(row.owner_numio_number ?? ''),
+          ownerDisplayName: String(row.owner_display_name ?? row.owner_numio_number ?? ''),
+          itemType: (String(row.item_type) === 'thread' || String(row.item_type) === 'call'
+            ? String(row.item_type)
+            : 'message') as AdminTrashItemType,
+          title: String(row.title ?? ''),
+          peerNumioNumber: row.peer_numio_number ? String(row.peer_numio_number) : null,
+          peerName: row.peer_name ? String(row.peer_name) : null,
+          payload:
+            row.payload && typeof row.payload === 'object'
+              ? (row.payload as Record<string, unknown>)
+              : {},
+          deletedAt: toIsoTimestamp(row.deleted_at),
+        })),
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تحميل قسم المهملات.');
+    }
+  });
+
+  app.delete('/api/admin/trash/:id', requireAdmin, async (req: Request, res: Response) => {
+    const id = String(req.params.id ?? '').trim();
+    if (!UUID_REGEX.test(id)) {
+      res.status(400).json({ error: 'معرّف العنصر غير صالح.' });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const sql = getSql();
+      const deleted = (await sql`
+        DELETE FROM admin_trash
+        WHERE id = ${id}
+        RETURNING owner_numio_number, item_type
+      `) as Array<Record<string, unknown>>;
+
+      if (deleted.length === 0) {
+        res.status(404).json({ error: 'العنصر غير موجود في المهملات.' });
+        return;
+      }
+
+      await writeAdminAuditLog({
+        actorLabel: adminActorLabel(req),
+        action: 'حذف نهائي من المهملات',
+        target: String(deleted[0].owner_numio_number ?? id),
+        details: `نوع العنصر: ${String(deleted[0].item_type ?? '')}`,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر حذف العنصر نهائياً.');
+    }
+  });
+
+  app.delete('/api/admin/trash', requireAdmin, async (req: Request, res: Response) => {
+    const rawOwner = String(req.query.owner ?? '').trim();
+    const clearAll = String(req.query.all ?? '') === 'true';
+
+    try {
+      await ensureSchema();
+      const sql = getSql();
+
+      if (rawOwner) {
+        const ownerNum = normalizeNumioNumber(rawOwner);
+        if (!ownerNum) {
+          res.status(400).json({ error: 'رقم المستخدم غير صالح.' });
+          return;
+        }
+        const deleted = (await sql`
+          DELETE FROM admin_trash
+          WHERE owner_numio_number = ${ownerNum}
+          RETURNING id
+        `) as Array<Record<string, unknown>>;
+
+        await writeAdminAuditLog({
+          actorLabel: adminActorLabel(req),
+          action: 'تفريغ مهملات مستخدم',
+          target: ownerNum,
+          details: `عدد العناصر المحذوفة نهائياً: ${deleted.length}`,
+        });
+        res.json({ ok: true, deletedCount: deleted.length });
+        return;
+      }
+
+      if (clearAll) {
+        const deleted = (await sql`
+          DELETE FROM admin_trash
+          RETURNING id
+        `) as Array<Record<string, unknown>>;
+
+        await writeAdminAuditLog({
+          actorLabel: adminActorLabel(req),
+          action: 'إفراغ سلة المهملات بالكامل',
+          target: 'all',
+          details: `عدد العناصر المحذوفة نهائياً: ${deleted.length}`,
+        });
+        res.json({ ok: true, deletedCount: deleted.length });
+        return;
+      }
+
+      res.status(400).json({ error: 'يرجى تحديد المستخدم أو اختيار إفراغ المهملات بالكامل.' });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تفريغ المهملات.');
     }
   });
 
