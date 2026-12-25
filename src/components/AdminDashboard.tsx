@@ -184,11 +184,14 @@ function actionLabel(action: string): string {
 }
 
 function generatePreviewNumber(prefixes: string[]): string {
-  const list = prefixes.length > 0 ? prefixes : ['01'];
+  const valid = prefixes.filter((p) => /^\d{1,3}$/.test(p));
+  const list = valid.length > 0 ? valid : ['01'];
   const prefix = list[Math.floor(Math.random() * list.length)];
-  const rest = Math.floor(Math.random() * 1_000_000_000)
-    .toString()
-    .padStart(9, '0');
+  const remaining = Math.max(0, 11 - prefix.length);
+  let rest = '';
+  for (let i = 0; i < remaining; i++) {
+    rest += Math.floor(Math.random() * 10).toString();
+  }
   return `${prefix}${rest}`;
 }
 
@@ -662,15 +665,15 @@ export function AdminDashboard({
   const handleAddPrefix = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = toEnglishDigits(newPrefix).replace(/\D/g, '');
-    if (!/^\d{2}$/.test(clean)) {
-      showToast('أدخل رقمين بالضبط (مثل 05 أو 12).', 'err');
+    if (!/^\d{1,3}$/.test(clean)) {
+      showToast('أدخل من رقم واحد إلى 3 أرقام فقط (مثل 5 أو 05 أو 550).', 'err');
       return;
     }
     if (prefixesDraft.includes(clean)) {
       showToast(`البداية ${clean} مضافة بالفعل.`, 'err');
       return;
     }
-    const next = [...prefixesDraft, clean].sort();
+    const next = [...prefixesDraft, clean].sort((a, b) => a.length - b.length || a.localeCompare(b));
     setPrefixesDraft(next);
     setNewPrefix('');
     setPreviewNumber(generatePreviewNumber(next));
@@ -1107,7 +1110,7 @@ export function AdminDashboard({
                         <div key={row.prefix} className="space-y-1">
                           <div className="flex items-center justify-between text-[12px] tabular-nums">
                             <span dir="ltr" className="font-semibold text-[#0D1117]">
-                              {row.prefix}•••••••••
+                              {row.prefix}{'•'.repeat(Math.max(0, 11 - row.prefix.length))}
                             </span>
                             <span className="text-[#525D6A]">{row.count} حساب</span>
                           </div>
@@ -1992,7 +1995,7 @@ export function AdminDashboard({
                   <div>
                     <h2 className="text-[14.5px] font-bold text-[#0D1117]">بدايات الأرقام المسموحة</h2>
                     <p className="text-[12px] text-[#687382]">
-                      الأرقام الجديدة تُولَّد حصراً باستخدام هذه البادئات (رقمان).
+                      الأرقام الجديدة تُولَّد حصراً باستخدام هذه البادئات (خانة واحدة أو خانتين أو 3 خانات).
                     </p>
                   </div>
                 </div>
@@ -2002,11 +2005,11 @@ export function AdminDashboard({
                     type="text"
                     inputMode="numeric"
                     dir="ltr"
-                    maxLength={2}
+                    maxLength={3}
                     value={newPrefix}
-                    onChange={(e) => setNewPrefix(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 2))}
-                    placeholder="05"
-                    className="h-9.5 w-24 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] text-center text-[15px] font-bold tracking-[0.12em] tabular-nums focus:border-[#1D63ED] focus:bg-white focus:outline-none"
+                    onChange={(e) => setNewPrefix(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 3))}
+                    placeholder="550"
+                    className="h-9.5 w-28 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] text-center text-[15px] font-bold tracking-[0.12em] tabular-nums focus:border-[#1D63ED] focus:bg-white focus:outline-none"
                   />
                   <button
                     type="submit"

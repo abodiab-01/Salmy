@@ -6,6 +6,7 @@ import {
   createSession,
   hashPassword,
   isAdminNumber,
+  normalizeCallPrivacy,
   normalizeNumioNumber,
   requireAuth,
   revokeOtherUserSessions,
@@ -41,6 +42,7 @@ import {
   getSiteConfig,
   getSql,
   isDatabaseConfigured,
+  matchesAllowedPrefix,
   saveAllowedPrefixes,
   saveSiteConfig,
   writeAdminAuditLog,
@@ -61,9 +63,17 @@ const adminPasscodeSchema = z.object({
 
 const adminPrefixesSchema = z.object({
   prefixes: z
-    .array(z.string().trim().regex(/^\d{2}$/, 'كل خانة يجب أن تتكون من رقمين فقط (مثال: 01 أو 55).'))
-    .min(1, 'يجب تحديد خانة واحدة مسموحة على الأقل.')
-    .max(50, 'الحد الأقصى هو 50 خانة مسموحة.'),
+    .array(
+      z
+        .string()
+        .trim()
+        .regex(
+          /^\d{1,3}$/,
+          'كل بادئة يجب أن تتكون من خانة واحدة إلى 3 خانات فقط (مثال: 5 أو 01 أو 550).'
+        )
+    )
+    .min(1, 'يجب تحديد بادئة واحدة مسموحة على الأقل.')
+    .max(50, 'الحد الأقصى هو 50 بادئة مسموحة.'),
 });
 
 const signupSchema = z.object({
@@ -113,9 +123,10 @@ const updateAccountSchema = z
       .email('يرجى إدخال بريد إلكتروني صحيح.')
       .max(120)
       .optional(),
+    whoCanCall: z.enum(['nobody', 'contacts', 'everyone']).optional(),
   })
   .refine(
-    (data) => Boolean(data.displayName || data.password || data.email),
+    (data) => Boolean(data.displayName || data.password || data.email || data.whoCanCall),
     'يرجى إدخال قيمة واحدة على الأقل للتحديث.'
   );
 
@@ -590,7 +601,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     res.json({ threads: [] });
   });
 
-  // Generate a unique 11-digit Numio number randomly from configured 2-digit prefixes
+  // Generate a unique 11-digit Numio number randomly from configured allowed prefixes (1-3 digits)
   app.get('/api/auth/generate-number', async (_req: Request, res: Response) => {
     try {
       const result = await generateUniqueNumioNumber();
@@ -631,10 +642,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         return;
       }
       const allowedPrefixes = await getAllowedPrefixes();
-      const prefix = numioNumber.slice(0, 2);
-      if (!allowedPrefixes.includes(prefix)) {
+      if (!matchesAllowedPrefix(numioNumber, allowedPrefixes)) {
         res.status(400).json({
-          error: `بداية الرقم (${prefix}) غير ضمن الخانات المسموحة حالياً. اضغط "تغيير الرقم" لتوليد رقم مسموح.`,
+          error:
+            'الرقم المختار غير مطابق للبادئات المسموحة حالياً. اضغط "توليد رقم آخر" للحصول على رقم مسموح.',
         });
         return;
       }
@@ -681,6 +692,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           email: normalizedEmail,
           hasPassword: Boolean(passwordHash),
           totpEnabled: false,
+          whoCanCall: 'contacts',
           isAdmin: isAdminNumber(numioNumber),
         },
       });
@@ -709,7 +721,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const sql = getSql();
 
       const rows = await sql`
-        SELECT id, numio_number, display_name, email, password_hash, totp_enabled, totp_secret_encrypted, is_banned, ban_reason
+        SELECT id, numio_number, display_name, email, password_hash, totp_enabled, totp_secret_encrypted, who_can_call, is_banned, ban_reason
         FROM users
         WHERE numio_number = ${numioNumber}
         LIMIT 1
@@ -770,6 +782,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           email: userRow.email ? String(userRow.email) : null,
           hasPassword: true,
           totpEnabled,
+          whoCanCall: normalizeCallPrivacy(userRow.who_can_call),
           isAdmin: isAdminNumber(String(userRow.numio_number)),
         },
       });
@@ -813,8 +826,12 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         await revokeOtherUserSessions(userId, req.sessionTokenHash);
       }
 
+      if (parsed.data.whoCanCall) {
+        await sql`UPDATE users SET who_can_call = ${parsed.data.whoCanCall} WHERE id = ${userId}`;
+      }
+
       const updatedRows = await sql`
-        SELECT id, numio_number, display_name, email, password_hash, totp_enabled
+        SELECT id, numio_number, display_name, email, password_hash, totp_enabled, who_can_call
         FROM users WHERE id = ${userId} LIMIT 1
       `;
       const row = updatedRows[0];
@@ -827,6 +844,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           email: row.email ? String(row.email) : null,
           hasPassword: Boolean(row.password_hash),
           totpEnabled: Boolean(row.totp_enabled),
+          whoCanCall: normalizeCallPrivacy(row.who_can_call),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -869,7 +887,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const sql = getSql();
       const userId = req.user!.id;
       const rows = await sql`
-        SELECT id, numio_number, display_name, email, password_hash, totp_pending_secret_encrypted
+        SELECT id, numio_number, display_name, email, password_hash, totp_pending_secret_encrypted, who_can_call
         FROM users
         WHERE id = ${userId}
         LIMIT 1
@@ -904,6 +922,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           email: row.email ? String(row.email) : null,
           hasPassword: Boolean(row.password_hash),
           totpEnabled: true,
+          whoCanCall: normalizeCallPrivacy(row.who_can_call),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -923,7 +942,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const sql = getSql();
       const userId = req.user!.id;
       const rows = await sql`
-        SELECT id, numio_number, display_name, email, password_hash, totp_secret_encrypted
+        SELECT id, numio_number, display_name, email, password_hash, totp_secret_encrypted, who_can_call
         FROM users
         WHERE id = ${userId}
         LIMIT 1
@@ -954,6 +973,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           email: row.email ? String(row.email) : null,
           hasPassword: Boolean(row.password_hash),
           totpEnabled: false,
+          whoCanCall: normalizeCallPrivacy(row.who_can_call),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });

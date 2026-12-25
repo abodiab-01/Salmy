@@ -67,6 +67,8 @@ export interface ApiContact {
   createdAt: string;
 }
 
+export type CallPrivacySetting = 'nobody' | 'contacts' | 'everyone';
+
 export interface ApiUser {
   id: string;
   numioNumber: string;
@@ -74,6 +76,7 @@ export interface ApiUser {
   email: string | null;
   hasPassword: boolean;
   totpEnabled?: boolean;
+  whoCanCall?: CallPrivacySetting;
   isAdmin?: boolean;
 }
 
@@ -320,7 +323,12 @@ export async function loginWithApi(payload: {
 
 export async function updateAccountSettings(
   token: string,
-  payload: { displayName?: string; password?: string; email?: string }
+  payload: {
+    displayName?: string;
+    password?: string;
+    email?: string;
+    whoCanCall?: CallPrivacySetting;
+  }
 ): Promise<ApiUser> {
   const data = await requestJson<{ user: ApiUser }>('/api/auth/account', {
     method: 'PATCH',

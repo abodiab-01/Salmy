@@ -1,7 +1,11 @@
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import crypto from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
-import { authenticateSessionToken, type AuthenticatedUser } from './auth.ts';
+import {
+  authenticateSessionToken,
+  normalizeCallPrivacy,
+  type AuthenticatedUser,
+} from './auth.ts';
 import { ensureSchema, getSiteConfig, getSql, isDatabaseConfigured } from './db.ts';
 import type {
   CallMeta,
@@ -595,6 +599,24 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         return;
       }
 
+      // Enforce callee's call privacy setting (nobody / contacts / everyone)
+      const calleePrivacyRows = await sql`
+        SELECT who_can_call FROM users WHERE id = ${peerUserId} LIMIT 1
+      `;
+      const whoCanCall = normalizeCallPrivacy(calleePrivacyRows[0]?.who_can_call);
+
+      // Resolve how the callee saved the caller's nickname (also verifies contact membership)
+      const nicknameRows = await sql`
+        SELECT nickname FROM contacts
+        WHERE owner_user_id = ${peerUserId} AND contact_numio_number = ${caller.numioNumber}
+        LIMIT 1
+      `;
+
+      if (whoCanCall === 'nobody' || (whoCanCall === 'contacts' && nicknameRows.length === 0)) {
+        safeSend(ws, { type: 'call:unavailable', callId, reason: 'privacy' });
+        return;
+      }
+
       if (!isUserOnline(peerUserId)) {
         safeSend(ws, { type: 'call:unavailable', callId, reason: 'offline', peerNumioNumber });
         return;
@@ -605,12 +627,6 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         return;
       }
 
-      // Resolve how the callee saved the caller's nickname
-      const nicknameRows = await sql`
-        SELECT nickname FROM contacts
-        WHERE owner_user_id = ${peerUserId} AND contact_numio_number = ${caller.numioNumber}
-        LIMIT 1
-      `;
       if (nicknameRows.length > 0 && String(nicknameRows[0].nickname).trim()) {
         callerLabelForPeer = String(nicknameRows[0].nickname).trim();
       }

@@ -78,11 +78,13 @@ export function AuthModal({
     try {
       const data = await generateNumioNumber();
       setGeneratedNumber(data.numioNumber);
-    } catch {
-      const digits = new Uint32Array(11);
-      crypto.getRandomValues(digits);
-      const fallback = Array.from(digits, (n) => String(n % 10)).join('');
-      setGeneratedNumber(fallback);
+    } catch (err) {
+      setGeneratedNumber('');
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : 'تعذر توليد رقم من البادئات المسموحة حالياً. اضغط «توليد رقم آخر».'
+      );
     } finally {
       setLoadingNumber(false);
     }
@@ -100,7 +102,7 @@ export function AuthModal({
       if (initialNumber && /^\d{11}$/.test(initialNumber)) {
         setGeneratedNumber(initialNumber);
         setLoadingNumber(false);
-      } else if (!generatedNumberRef.current) {
+      } else {
         void fetchNewNumber();
       }
     }
@@ -126,7 +128,7 @@ export function AuthModal({
     if (prefillLoginNumber) {
       setLoginNumber(prefillLoginNumber);
     }
-    if (next === 'signup' && !generatedNumberRef.current) {
+    if (next === 'signup') {
       void fetchNewNumber();
     }
   };

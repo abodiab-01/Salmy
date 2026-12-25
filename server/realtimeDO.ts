@@ -1,6 +1,10 @@
 import { DurableObject } from 'cloudflare:workers';
 import crypto from 'node:crypto';
-import { authenticateSessionToken, type AuthenticatedUser } from './auth.ts';
+import {
+  authenticateSessionToken,
+  normalizeCallPrivacy,
+  type AuthenticatedUser,
+} from './auth.ts';
 import { ensureSchema, formatDatabaseError, getSiteConfig, getSql, isDatabaseConfigured } from './db.ts';
 import type { CallMeta, CallStatus, CallType, RealtimeMessagePayload } from './realtimeTypes.ts';
 import { syncWorkerEnv, type WorkerEnv } from './workerEnv.ts';
@@ -721,6 +725,22 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
         return;
       }
 
+      const calleePrivacyRows = await sql`
+        SELECT who_can_call FROM users WHERE id = ${peerUserId} LIMIT 1
+      `;
+      const whoCanCall = normalizeCallPrivacy(calleePrivacyRows[0]?.who_can_call);
+
+      const nicknameRows = await sql`
+        SELECT nickname FROM contacts
+        WHERE owner_user_id = ${peerUserId} AND contact_numio_number = ${caller.numioNumber}
+        LIMIT 1
+      `;
+
+      if (whoCanCall === 'nobody' || (whoCanCall === 'contacts' && nicknameRows.length === 0)) {
+        safeSend(ws, { type: 'call:unavailable', callId, reason: 'privacy' });
+        return;
+      }
+
       if (!this.isUserOnline(peerUserId)) {
         safeSend(ws, { type: 'call:unavailable', callId, reason: 'offline', peerNumioNumber });
         return;
@@ -731,11 +751,6 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
         return;
       }
 
-      const nicknameRows = await sql`
-        SELECT nickname FROM contacts
-        WHERE owner_user_id = ${peerUserId} AND contact_numio_number = ${caller.numioNumber}
-        LIMIT 1
-      `;
       if (nicknameRows.length > 0 && String(nicknameRows[0].nickname).trim()) {
         callerLabelForPeer = String(nicknameRows[0].nickname).trim();
       }

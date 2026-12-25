@@ -10,6 +10,7 @@ import {
 import { ApiUser } from '../lib/api';
 import { SoundSettingsSection } from './SoundSettingsSection';
 import { SecuritySection } from './SecuritySection';
+import { PrivacySection } from './PrivacySection';
 
 interface AccountViewProps {
   token: string;
@@ -180,6 +181,15 @@ export function AccountView({
             token={token}
             user={user}
             onUserUpdated={onUserUpdated}
+          />
+        </div>
+
+        <div className="w-full px-4 py-6 sm:px-8 lg:px-12">
+          <PrivacySection
+            token={token}
+            user={user}
+            onUserUpdated={onUserUpdated}
+            onNotify={onNotify}
           />
         </div>
 

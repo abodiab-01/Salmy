@@ -22,6 +22,13 @@ const PERMANENT_SESSION_EXPIRES_AT = '2099-12-31T23:59:59.000Z';
 const SESSION_REFRESH_INTERVAL_MS = 5 * 60 * 1000; // throttle sliding DB writes to once per 5 min
 const MAX_ACTIVE_SESSIONS_PER_USER = 25;
 
+export type CallPrivacySetting = 'nobody' | 'contacts' | 'everyone';
+
+export function normalizeCallPrivacy(value: unknown): CallPrivacySetting {
+  if (value === 'nobody' || value === 'everyone') return value;
+  return 'contacts';
+}
+
 export interface AuthenticatedUser {
   id: string;
   numioNumber: string;
@@ -29,6 +36,7 @@ export interface AuthenticatedUser {
   email: string | null;
   hasPassword: boolean;
   totpEnabled: boolean;
+  whoCanCall: CallPrivacySetting;
   isAdmin: boolean;
 }
 
@@ -242,6 +250,7 @@ export async function authenticateSessionToken(
       u.email,
       u.password_hash,
       u.totp_enabled,
+      u.who_can_call,
       u.is_banned
     FROM sessions s
     INNER JOIN users u ON u.id = s.user_id
@@ -278,6 +287,7 @@ export async function authenticateSessionToken(
       email: row.email ? String(row.email) : null,
       hasPassword: Boolean(row.password_hash),
       totpEnabled: Boolean(row.totp_enabled),
+      whoCanCall: normalizeCallPrivacy(row.who_can_call),
       isAdmin: isAdminNumber(String(row.numio_number ?? '')),
     },
     sessionId,
@@ -325,6 +335,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
         u.email,
         u.password_hash,
         u.totp_enabled,
+        u.who_can_call,
         u.is_banned
       FROM sessions s
       INNER JOIN users u ON u.id = s.user_id
@@ -401,6 +412,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       email: row.email ? String(row.email) : null,
       hasPassword: Boolean(row.password_hash),
       totpEnabled: Boolean(row.totp_enabled),
+      whoCanCall: normalizeCallPrivacy(row.who_can_call),
       isAdmin: isAdminNumber(String(row.numio_number ?? '')),
     };
     req.sessionId = sessionId;

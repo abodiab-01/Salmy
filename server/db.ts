@@ -175,18 +175,29 @@ export function sanitizePrefixes(input: unknown): string[] {
   for (const item of input) {
     if (typeof item !== 'string') continue;
     const clean = item.trim();
-    if (/^\d{2}$/.test(clean)) {
+    if (/^\d{1,3}$/.test(clean)) {
       unique.add(clean);
     }
   }
-  const list = Array.from(unique).sort();
+  const list = Array.from(unique).sort((a, b) => a.length - b.length || a.localeCompare(b));
   return list.length > 0 ? list : [...DEFAULT_ALLOWED_PREFIXES];
 }
 
+export function matchesAllowedPrefix(numioNumber: string, allowedPrefixes: string[]): boolean {
+  if (!/^\d{11}$/.test(numioNumber)) return false;
+  const pool = allowedPrefixes.length > 0 ? allowedPrefixes : DEFAULT_ALLOWED_PREFIXES;
+  return pool.some((prefix) => /^\d{1,3}$/.test(prefix) && numioNumber.startsWith(prefix));
+}
+
 export function generateRandomNumioNumber(prefixes: string[]): string {
-  const pool = prefixes.length > 0 ? prefixes : DEFAULT_ALLOWED_PREFIXES;
+  const valid = prefixes.map((p) => p.trim()).filter((p) => /^\d{1,3}$/.test(p));
+  const pool = valid.length > 0 ? valid : DEFAULT_ALLOWED_PREFIXES;
   const prefix = pool[crypto.randomInt(0, pool.length)];
-  const suffix = crypto.randomInt(0, 1_000_000_000).toString().padStart(9, '0');
+  const remainingLen = Math.max(0, 11 - prefix.length);
+  let suffix = '';
+  for (let i = 0; i < remainingLen; i++) {
+    suffix += crypto.randomInt(0, 10).toString();
+  }
   return `${prefix}${suffix}`;
 }
 
@@ -207,10 +218,10 @@ export async function getAllowedPrefixes(): Promise<string[]> {
 
 export async function saveAllowedPrefixes(prefixes: string[]): Promise<string[]> {
   const clean = Array.from(
-    new Set(prefixes.map((p) => p.trim()).filter((p) => /^\d{2}$/.test(p)))
-  ).sort();
+    new Set(prefixes.map((p) => p.trim()).filter((p) => /^\d{1,3}$/.test(p)))
+  ).sort((a, b) => a.length - b.length || a.localeCompare(b));
   if (clean.length === 0) {
-    throw new Error('يجب تحديد خانة واحدة على الأقل.');
+    throw new Error('يجب تحديد بادئة واحدة مسموحة على الأقل (من خانة واحدة إلى 3 خانات).');
   }
   await ensureSchema();
   const sql = getSql();
@@ -309,7 +320,7 @@ export async function generateUniqueNumioNumber(): Promise<{
 }
 
 const EXPECTED_SCHEMA_TABLES = 12;
-const EXPECTED_MIGRATED_COLUMNS = 27;
+const EXPECTED_MIGRATED_COLUMNS = 28;
 
 export async function ensureSchema(): Promise<void> {
   const sql = getSql();
@@ -333,7 +344,7 @@ export async function ensureSchema(): Promise<void> {
         (SELECT COUNT(*)::int FROM information_schema.columns
          WHERE table_schema = 'public'
            AND (
-             (table_name = 'users' AND column_name IN ('numio_number','email','totp_enabled','totp_secret_encrypted','totp_pending_secret_encrypted','is_banned','ban_reason','banned_at','last_seen_at'))
+             (table_name = 'users' AND column_name IN ('numio_number','email','totp_enabled','totp_secret_encrypted','totp_pending_secret_encrypted','is_banned','ban_reason','banned_at','last_seen_at','who_can_call'))
              OR (table_name = 'sessions' AND column_name IN ('encrypted_payload','key_version','last_active_at','revoked_at'))
              OR (table_name = 'admin_sessions' AND column_name IN ('encrypted_payload','key_version','last_active_at','revoked_at'))
              OR (table_name = 'threads' AND column_name IN ('peer_user_id','peer_numio_number','pinned_message_id'))
@@ -389,6 +400,7 @@ export async function ensureSchema(): Promise<void> {
       sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_reason TEXT`,
       sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at TIMESTAMPTZ`,
       sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ`,
+      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS who_can_call TEXT NOT NULL DEFAULT 'contacts'`,
       sql`ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL`,
       sql`ALTER TABLE users ALTER COLUMN contact_method DROP NOT NULL`,
       sql`ALTER TABLE users ALTER COLUMN contact_value DROP NOT NULL`,

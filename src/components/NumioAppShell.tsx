@@ -1182,7 +1182,9 @@ export function NumioAppShell({
                   ? 'المكالمات متوقفة مؤقتاً من قبل الإدارة'
                   : event.reason === 'blocked'
                     ? 'لا يمكن إجراء مكالمة مع هذا المستخدم'
-                    : 'تعذر الوصول للمستخدم حالياً';
+                    : event.reason === 'privacy'
+                      ? 'إعدادات خصوصية المستخدم لا تسمح باستقبال المكالمة'
+                      : 'تعذر الوصول للمستخدم حالياً';
         setCallSession((prev) =>
           prev && prev.callId === event.callId
             ? { ...prev, phase: 'unavailable', statusMessage: reasonText }

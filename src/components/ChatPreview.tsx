@@ -24,10 +24,7 @@ export function ChatPreview({ onReserveNumber, onStartLogin }: ChatPreviewProps)
       const data = await generateNumioNumber();
       setCandidateNumber(data.numioNumber);
     } catch {
-      const digits = new Uint32Array(11);
-      crypto.getRandomValues(digits);
-      const fallback = Array.from(digits, (n) => String(n % 10)).join('');
-      setCandidateNumber(fallback);
+      setCandidateNumber('');
     } finally {
       setLoading(false);
     }
