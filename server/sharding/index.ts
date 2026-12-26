@@ -7,11 +7,17 @@ export {
 export type { DeleteRecordParams, ReadRecordParams, WriteRecordParams } from './databaseManager.ts';
 export { StorageManager, getStorageManager } from './storageManager.ts';
 export {
+  OBJECT_STORAGE_ENV_KEYS,
+  OBJECT_STORAGE_ENV_SLOTS,
   POOL_TO_STORAGE_KEY,
+  buildObjectStorageUrl,
   buildSafeStorageConfigSummary,
+  buildStorageConfig,
+  parseObjectStorageEnv,
   parseStorageConfig,
 } from './storageConfig.ts';
 export type {
+  ObjectStorageSlotSpec,
   ParsedStorageConfigResult,
   ParsedStorageEndpoint,
   PoolConfigSource,

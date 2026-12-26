@@ -57,10 +57,17 @@ export function buildS3SigV4Headers(params: {
   const { amzDate, dateStamp } = formatAmzDate(params.now ?? new Date());
   const payloadHash = sha256Hex(params.body ?? Buffer.alloc(0));
 
-  const canonicalUri = parsed.pathname
-    .split('/')
-    .map((seg) => encodeRfc3986(seg))
-    .join('/') || '/';
+  const canonicalUri =
+    parsed.pathname
+      .split('/')
+      .map((seg) => {
+        try {
+          return encodeRfc3986(decodeURIComponent(seg));
+        } catch {
+          return encodeRfc3986(seg);
+        }
+      })
+      .join('/') || '/';
 
   const queryEntries: Array<[string, string]> = [];
   parsed.searchParams.forEach((val, key) => {

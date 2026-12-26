@@ -227,7 +227,9 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
         : 'STORAGE_CONFIG غير مُعد';
 
   const sourceBadgeLabel = (src?: string) => {
-    if (src === 'storage_config') return 'مصدر حصري: STORAGE_CONFIG';
+    if (src === 'hybrid') return 'مصدر: STORAGE_CONFIG + متغيرات S3';
+    if (src === 'storage_config') return 'مصدر: STORAGE_CONFIG (PostgreSQL)';
+    if (src === 's3_env') return 'مصدر: متغيرات بيئة S3 (1..5)';
     return 'غير مُعد';
   };
 
@@ -269,7 +271,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
               )}
             </div>
             <p className="mt-1.5 text-[12px] text-[#525D6A]">
-              المصدر المركزي والحصري هو <span className="font-mono font-semibold text-[#0D1117]">STORAGE_CONFIG</span> (JSON) للمجموعات الأربع المعزولة: <span className="font-mono">database · images · panel · panel_images</span> (لا توجد أي بدائل تلقائية أو كلمات مرور مكشوفة).
+              قواعد PostgreSQL (<span className="font-mono">database · panel</span>) تُقرأ حصرياً من <span className="font-mono font-semibold text-[#0D1117]">STORAGE_CONFIG</span>، ومستودعات Object Storage (<span className="font-mono">images: 1..3 · panel_images: 4..5</span>) تُقرأ من متغيرات البيئة المستقلة دون أي أسرار داخل JSON.
             </p>
           </div>
 
@@ -472,6 +474,16 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                             {node.config.region && (
                               <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#525D6A]">
                                 {node.config.region}
+                              </span>
+                            )}
+                            {node.config.bucket && (
+                              <span className="rounded bg-[#EEF6F0] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#17693E]">
+                                {node.config.bucket}
+                              </span>
+                            )}
+                            {node.config.envSlot && (
+                              <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#525D6A]">
+                                slot #{node.config.envSlot}
                               </span>
                             )}
                             {authTypeLabel(node.config.authType) && (

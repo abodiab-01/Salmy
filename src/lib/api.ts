@@ -1262,6 +1262,9 @@ export interface ShardNodeSnapshot {
     virtualShardCount: number;
     configured: boolean;
     region?: string;
+    bucket?: string;
+    envSlot?: number;
+    configSource?: 'storage_config' | 's3_env';
     authType?: 'none' | 'bearer' | 's3_sigv4';
   };
   status: ShardNodeStatus;
@@ -1399,7 +1402,21 @@ export interface ShardingRegistryEntry {
   updatedAt: string;
 }
 
-export type ShardConfigSource = 'storage_config' | 'unconfigured';
+export type ShardConfigSource = 'storage_config' | 's3_env' | 'hybrid' | 'unconfigured';
+export type PoolConfigSource = 'storage_config' | 's3_env' | 'unconfigured';
+
+export interface ObjectStorageEnvSlotSummary {
+  slot: number;
+  poolGroup: Extract<ShardPoolGroup, 'site_media' | 'panel_media'>;
+  configKey: 'images' | 'panel_images';
+  id: string;
+  configured: boolean;
+  valid: boolean;
+  bucket: string | null;
+  region: string | null;
+  redactedEndpoint: string;
+  missingKeys: string[];
+}
 
 export interface ShardingOverviewResponse {
   generatedAt: string;
@@ -1429,6 +1446,7 @@ export interface ShardingOverviewResponse {
       messageAr: string;
     }>;
   };
+  objectStorageEnvStatus?: ObjectStorageEnvSlotSummary[];
   consistencyDisclaimerAr: string;
   availabilityDisclaimerAr: string;
   pools: Array<{
@@ -1440,7 +1458,7 @@ export interface ShardingOverviewResponse {
       requiredSlotNames: string[];
       supportsObjectStorage: boolean;
     };
-    configSource: ShardConfigSource;
+    configSource: PoolConfigSource;
     nodes: ShardNodeSnapshot[];
     totalConfiguredNodes: number;
     healthyNodes: number;

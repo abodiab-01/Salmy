@@ -248,21 +248,25 @@ async function run() {
     console.log(`[${ok ? 'PASS' : 'FAIL'}] #${id} ${title}: ${detail}`);
   };
 
-  const bearerToken = 'int_test_bearer_token_001';
-  const s3Key = 'AKIA_INT_TEST_001';
-  const s3Secret = 'int_test_s3_secret_001';
-  const s3Region = 'eu-central-1';
+  const slotCreds = {
+    1: { key: 'AKIA_INT_1', secret: 'int_secret_1', region: 'eu-central-1' },
+    2: { key: 'AKIA_INT_2', secret: 'int_secret_2', region: 'eu-west-1' },
+    3: { key: 'AKIA_INT_3', secret: 'int_secret_3', region: 'us-east-1' },
+    4: { key: 'AKIA_INT_4', secret: 'int_secret_4', region: 'eu-central-1' },
+    5: { key: 'AKIA_INT_5', secret: 'int_secret_5', region: 'me-south-1' },
+  };
   const objectStore = new Map();
 
   const mediaServer = http.createServer((req, res) => {
     const key = req.url || '/';
-    const isBearer = key.startsWith('/site-media/');
-    const isSigV4 = key.startsWith('/panel-media/');
-    const authorized = isBearer
-      ? req.headers.authorization === `Bearer ${bearerToken}`
-      : isSigV4
-        ? verifySigV4(req, s3Key, s3Secret, s3Region)
-        : false;
+    let authorized = false;
+    const m = key.match(/^\/slot-(\d+)\/site-media-01\//);
+    if (m) {
+      const cred = slotCreds[Number(m[1])];
+      if (cred) {
+        authorized = verifySigV4(req, cred.key, cred.secret, cred.region);
+      }
+    }
     if (!authorized) {
       res.writeHead(401);
       res.end('unauthorized');
@@ -313,37 +317,63 @@ async function run() {
 
   const baseConfigObj = {
     database: [
-      { id: 'site-1', url: 'postgresql://u:pw1@site1.internal:5432/salmy', region: 'eu-central-1', weight: 1 },
-      { id: 'site-2', url: 'postgresql://u:pw2@site2.internal:5432/salmy', region: 'eu-west-1', weight: 1 },
-      { id: 'site-3', url: 'postgresql://u:pw3@site3.internal:5432/salmy', region: 'us-east-1', weight: 1 },
-    ],
-    images: [
-      { id: 'img-1', url: `${mediaBase}/site-media`, region: 'eu-central-1', auth: { type: 'bearer', token: bearerToken } },
+      { id: 'site-db-1', url: 'postgresql://u:pw1@site1.internal:5432/salmy', region: 'eu-central-1', weight: 1 },
+      { id: 'site-db-2', url: 'postgresql://u:pw2@site2.internal:5432/salmy', region: 'eu-west-1', weight: 1 },
+      { id: 'site-db-3', url: 'postgresql://u:pw3@site3.internal:5432/salmy', region: 'us-east-1', weight: 1 },
     ],
     panel: [
-      { id: 'panel-1', url: 'postgresql://p:ppw1@panel1.internal:5432/panel', region: 'eu-central-1', weight: 1 },
-      { id: 'panel-2', url: 'postgresql://p:ppw2@panel2.internal:5432/panel', region: 'eu-west-1', weight: 1 },
+      { id: 'panel-db-1', url: 'postgresql://p:ppw1@panel1.internal:5432/panel', region: 'eu-central-1', weight: 1 },
+      { id: 'panel-db-2', url: 'postgresql://p:ppw2@panel2.internal:5432/panel', region: 'eu-west-1', weight: 1 },
+    ],
+    images: [
+      { id: 'site-images-1', envSlot: 1, weight: 1, enabled: true },
+      { id: 'site-images-2', envSlot: 2, weight: 1, enabled: true },
+      { id: 'site-images-3', envSlot: 3, weight: 1, enabled: true },
     ],
     panel_images: [
-      {
-        id: 'pimg-1',
-        url: `${mediaBase}/panel-media`,
-        region: 'eu-central-1',
-        auth: { type: 's3_sigv4', accessKeyId: s3Key, secretAccessKey: s3Secret, region: s3Region, service: 's3' },
-      },
+      { id: 'panel-images-1', envSlot: 4, weight: 1, enabled: true },
+      { id: 'panel-images-2', envSlot: 5, weight: 1, enabled: true },
     ],
   };
   const cfgJson = JSON.stringify(baseConfigObj);
+  const s3Env = {
+    AWS_ENDPOINT_URL_S3_1: `${mediaBase}/slot-1`,
+    AWS_ACCESS_KEY_ID_1: slotCreds[1].key,
+    AWS_SECRET_ACCESS_KEY_1: slotCreds[1].secret,
+    AWS_REGION_1: slotCreds[1].region,
+    S3_BUCKET_1: 'site-media-01',
+    AWS_ENDPOINT_URL_S3_2: `${mediaBase}/slot-2`,
+    AWS_ACCESS_KEY_ID_2: slotCreds[2].key,
+    AWS_SECRET_ACCESS_KEY_2: slotCreds[2].secret,
+    AWS_REGION_2: slotCreds[2].region,
+    S3_BUCKET_2: 'site-media-01',
+    AWS_ENDPOINT_URL_S3_3: `${mediaBase}/slot-3/site-media-01`,
+    AWS_ACCESS_KEY_ID_3: slotCreds[3].key,
+    AWS_SECRET_ACCESS_KEY_3: slotCreds[3].secret,
+    AWS_REGION_3: slotCreds[3].region,
+    S3_BUCKET_3: 'site-media-01',
+    AWS_ENDPOINT_URL_S3_4: `${mediaBase}/slot-4`,
+    AWS_ACCESS_KEY_ID_4: slotCreds[4].key,
+    AWS_SECRET_ACCESS_KEY_4: slotCreds[4].secret,
+    AWS_REGION_4: slotCreds[4].region,
+    S3_BUCKET_4: 'site-media-01',
+    AWS_ENDPOINT_URL_S3_5: `${mediaBase}/slot-5`,
+    AWS_ACCESS_KEY_ID_5: slotCreds[5].key,
+    AWS_SECRET_ACCESS_KEY_5: slotCreds[5].secret,
+    AWS_REGION_5: slotCreds[5].region,
+    S3_BUCKET_5: 'site-media-01',
+  };
+  const fullEnv = { STORAGE_CONFIG: cfgJson, ...s3Env };
 
   const mockShards = new Map([
-    ['site_data:site-1', createMemoryShardSql('site-1')],
-    ['site_data:site-2', createMemoryShardSql('site-2')],
-    ['site_data:site-3', createMemoryShardSql('site-3')],
-    ['panel_data:panel-1', createMemoryShardSql('panel-1')],
-    ['panel_data:panel-2', createMemoryShardSql('panel-2')],
+    ['site_data:site-db-1', createMemoryShardSql('site-db-1')],
+    ['site_data:site-db-2', createMemoryShardSql('site-db-2')],
+    ['site_data:site-db-3', createMemoryShardSql('site-db-3')],
+    ['panel_data:panel-db-1', createMemoryShardSql('panel-db-1')],
+    ['panel_data:panel-db-2', createMemoryShardSql('panel-db-2')],
   ]);
 
-  const sm = new StorageManager({ STORAGE_CONFIG: cfgJson });
+  const sm = new StorageManager(fullEnv);
   attachMocks(sm, mockShards);
 
   const appStores = {
@@ -449,7 +479,7 @@ async function run() {
       },
       {
         name: 'peer_mirror_message',
-        shardId: 'site_data:site-2',
+        shardId: 'site_data:site-db-2',
         execute: async () => {
           throw new Error('simulated peer mirror failure');
         },
@@ -593,22 +623,27 @@ async function run() {
       const adminRes = await fetch(`http://127.0.0.1:${port}/api/admin/status`);
       const adminJson = await adminRes.json();
 
-      // Test workerEnv strips legacy keys and preserves STORAGE_CONFIG
+      // Test workerEnv syncs STORAGE_CONFIG + all 25 S3 vars while ignoring legacy DB keys
       const prevDataUrl1 = process.env.DATA_URL1;
       syncWorkerEnv({
-        STORAGE_CONFIG: cfgJson,
+        ...fullEnv,
         DATABASE_URL: 'postgresql://should-be-ignored@x/db',
+        DATABASE_URL_1: 'postgresql://should-be-ignored@x1/db',
         DATA_URL1: 'postgresql://should-be-ignored@y/db',
         SESSION_SECRET: 'worker-secret-test',
       });
-      const workerPreservedStorage = process.env.STORAGE_CONFIG === cfgJson;
+      const workerPreservedStorage =
+        process.env.STORAGE_CONFIG === cfgJson &&
+        process.env.AWS_ENDPOINT_URL_S3_1 === s3Env.AWS_ENDPOINT_URL_S3_1 &&
+        process.env.S3_BUCKET_5 === 'site-media-01';
       const workerIgnoredLegacy =
         process.env.DATABASE_URL === 'postgresql://legacy:pw@old.internal/db' &&
+        process.env.DATABASE_URL_1 === undefined &&
         process.env.DATA_URL1 === prevDataUrl1;
 
       check(
         6,
-        'فحص Express /api/health ومزامنة Worker (تجاهل DATABASE_URL وDATA_URL*)',
+        'فحص Express /api/health ومزامنة Worker (STORAGE_CONFIG + 25 متغير S3 وتجاهل DATABASE_URL*)',
         hJson.databaseConfigured === false &&
           hJson.storageConfigured === false &&
           hJson.configSource === 'unconfigured' &&
@@ -617,6 +652,8 @@ async function run() {
           workerIgnoredLegacy,
         `healthDbCfg=${hJson.databaseConfigured}, source=${hJson.configSource}, workerStorageSynced=${workerPreservedStorage}, workerIgnoredLegacy=${workerIgnoredLegacy}`
       );
+      // Clean synced S3 keys from process.env after test
+      for (const k of Object.keys(s3Env)) delete process.env[k];
     } finally {
       if (httpAppServer) {
         await new Promise((r) => httpAppServer.close(r));
@@ -630,7 +667,7 @@ async function run() {
     }
 
     // 7. Restart recovery from persistent Shard Registry
-    const smRestart = new StorageManager({ STORAGE_CONFIG: cfgJson });
+    const smRestart = new StorageManager(fullEnv);
     attachMocks(smRestart, mockShards);
     const rebuilt = await smRestart.getRegistry().rebuildFromPersistentStores();
     const recoveredUser = await smRestart.read({
@@ -649,7 +686,7 @@ async function run() {
       `rebuiltEntries=${rebuilt.entriesLoaded}, userAShardMatch=${recoveredUser?.shardId === writeUserA.shardId}`
     );
 
-    // 8. Scale-out add site-4 + rebalance plan / execute / rollback
+    // 8. Scale-out add site-db-4 + rebalance plan / execute / rollback
     const extraData = [];
     for (let i = 0; i < 30; i += 1) {
       const id = crypto.randomUUID();
@@ -668,11 +705,11 @@ async function run() {
       ...baseConfigObj,
       database: [
         ...baseConfigObj.database,
-        { id: 'site-4', url: 'postgresql://u:pw4@site4.internal:5432/salmy', region: 'me-south-1', weight: 1 },
+        { id: 'site-db-4', url: 'postgresql://u:pw4@site4.internal:5432/salmy', region: 'me-south-1', weight: 1 },
       ],
     });
-    mockShards.set('site_data:site-4', createMemoryShardSql('site-4'));
-    const smScale = new StorageManager({ STORAGE_CONFIG: cfg4 });
+    mockShards.set('site_data:site-db-4', createMemoryShardSql('site-db-4'));
+    const smScale = new StorageManager({ STORAGE_CONFIG: cfg4, ...s3Env });
     attachMocks(smScale, mockShards);
     await smScale.getRegistry().rebuildFromPersistentStores();
     const plan = smScale.planRebalance('site_data');
@@ -754,12 +791,12 @@ async function run() {
     );
 
     // 11. Zero panel <-> site data leak + Migration script dry-run & idempotent execute on mock source
-    const siteLeakInPanel = ['panel_data:panel-1', 'panel_data:panel-2'].some((id) =>
+    const siteLeakInPanel = ['panel_data:panel-db-1', 'panel_data:panel-db-2'].some((id) =>
       Array.from(mockShards.get(id).state.registry.values()).some(
         (r) => r.pool_group === 'site_data' || r.pool_group === 'site_media'
       )
     );
-    const panelLeakInSite = ['site_data:site-1', 'site_data:site-2', 'site_data:site-3'].some((id) =>
+    const panelLeakInSite = ['site_data:site-db-1', 'site_data:site-db-2', 'site_data:site-db-3'].some((id) =>
       Array.from(mockShards.get(id).state.registry.values()).some(
         (r) => r.pool_group === 'panel_data' || r.pool_group === 'panel_media'
       )
@@ -854,7 +891,7 @@ async function run() {
         if (/\bgetSql\s*\(/.test(line)) {
           violations.push(`${file}:${idx + 1} calls getSql()`);
         }
-        if (/process\.env\.(DATABASE_URL|DATA_URL\d*|DATA_IMG\d*|DATA_PANEL\d*|IMG_PANEL\d*)\b/.test(line)) {
+        if (/process\.env\.(DATABASE_URL(?:_\d+)?|DATA_URL\d*|DATA_IMG\d*|DATA_PANEL\d*|IMG_PANEL\d*)\b/.test(line)) {
           violations.push(`${file}:${idx + 1} reads legacy env var`);
         }
       });

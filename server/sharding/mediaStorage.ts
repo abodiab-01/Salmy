@@ -51,16 +51,20 @@ function assertSameOriginHttpUrl(locationUri: string, configuredBaseUrl: string)
   if (target.origin !== base.origin) {
     throw new Error('نطاق رابط الوسائط لا يطابق المستودع المهيأ.');
   }
+  const basePath = base.pathname.replace(/\/+$/, '');
+  if (basePath && !(target.pathname === basePath || target.pathname.startsWith(`${basePath}/`))) {
+    throw new Error('مسار الـ Bucket داخل رابط الوسائط لا يطابق المستودع المهيأ.');
+  }
   return target;
 }
 
 /**
  * Content-addressed, deduplicated media storage router for:
- * - `site_media` (`images` in `STORAGE_CONFIG`)
- * - `panel_media` (`panel_images` in `STORAGE_CONFIG`)
+ * - `site_media` (`images`: Object Storage env slots 1, 2, 3)
+ * - `panel_media` (`panel_images`: Object Storage env slots 4, 5)
  *
  * Strictly prevents duplicate file uploads across shards using SHA-256 content hashes.
- * Supports authenticated private Object Storage endpoints (S3 SigV4 & Bearer token).
+ * Uses Path-Style HTTP requests signed with AWS Signature Version 4 (S3 SigV4) or Bearer token.
  */
 export async function storeDeduplicatedMedia(
   manager: DatabaseManager,

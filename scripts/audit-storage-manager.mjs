@@ -244,22 +244,30 @@ async function runAudit() {
   const s3Region = 'eu-central-1';
   const s3SessionToken = 'super_secret_session_tok_1122';
 
-  // Local HTTP Object Storage server enforcing Bearer on /images-1 and S3 SigV4 on /images-2 and /panel-img-1
+  // Local HTTP Object Storage server enforcing independent S3 SigV4 credentials on 5 paths (all using bucket `site-media-01`!)
   const objectStore = new Map();
-  const authStats = { bearerOk: 0, sigV4Ok: 0, rejected: 0, methods: [] };
+  const authStats = { sigV4Ok: 0, rejected: 0, methods: [], perSlotOk: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 } };
+  const slotCreds = {
+    1: { key: 'AKIA_SLOT_1', secret: 'secret_s3_slot_1_aaa', region: 'eu-central-1' },
+    2: { key: 'AKIA_SLOT_2', secret: 'secret_s3_slot_2_bbb', region: 'eu-west-1' },
+    3: { key: 'AKIA_SLOT_3', secret: 'secret_s3_slot_3_ccc', region: 'us-east-1' },
+    4: { key: 'AKIA_SLOT_4', secret: 'secret_s3_slot_4_ddd', region: 'eu-central-1' },
+    5: { key: 'AKIA_SLOT_5', secret: 'secret_s3_slot_5_eee', region: 'me-south-1' },
+  };
 
   const server = http.createServer((req, res) => {
     const key = req.url || '/';
     let authorized = false;
-    if (key.startsWith('/images-1/')) {
-      authorized = req.headers.authorization === `Bearer ${bearerToken}`;
-      if (authorized) authStats.bearerOk += 1;
-    } else if (key.startsWith('/images-2/') || key.startsWith('/panel-img-1/')) {
-      authorized = verifySigV4Header(req, s3KeyId, s3Secret, s3Region, 's3');
-      if (authorized && req.headers['x-amz-security-token'] === s3SessionToken) {
-        authStats.sigV4Ok += 1;
-      } else {
-        authorized = false;
+    const slotMatch = key.match(/^\/slot-(\d+)\/site-media-01\//);
+    if (slotMatch) {
+      const slotNum = Number(slotMatch[1]);
+      const cred = slotCreds[slotNum];
+      if (cred) {
+        authorized = verifySigV4Header(req, cred.key, cred.secret, cred.region, 's3');
+        if (authorized) {
+          authStats.sigV4Ok += 1;
+          authStats.perSlotOk[slotNum] += 1;
+        }
       }
     }
 
@@ -323,45 +331,49 @@ async function runAudit() {
         { id: 'db2', url: 'postgresql://u2:secretDbPass2@db2.internal:5432/site' },
         { id: 'db3', url: 'postgresql://u3:secretDbPass3@db3.internal:5432/site' },
       ],
-      images: [
-        {
-          id: 'img1',
-          url: `${baseObjUrl}/images-1`,
-          auth: { type: 'bearer', token: bearerToken },
-        },
-        {
-          id: 'img2',
-          url: `${baseObjUrl}/images-2`,
-          auth: {
-            type: 's3_sigv4',
-            accessKeyId: s3KeyId,
-            secretAccessKey: s3Secret,
-            region: s3Region,
-            service: 's3',
-            sessionToken: s3SessionToken,
-          },
-        },
-      ],
       panel: [
         { id: 'p1', url: 'postgresql://p1:secretPanelPass1@panel1.internal:5432/panel' },
         { id: 'p2', url: 'postgresql://p2:secretPanelPass2@panel2.internal:5432/panel' },
       ],
+      images: [
+        { id: 'site-images-1', envSlot: 1, weight: 1, enabled: true },
+        { id: 'site-images-2', envSlot: 2, weight: 1, enabled: true },
+        { id: 'site-images-3', envSlot: 3, weight: 1, enabled: true },
+      ],
       panel_images: [
-        {
-          id: 'pimg1',
-          url: `${baseObjUrl}/panel-img-1`,
-          auth: {
-            type: 's3_sigv4',
-            accessKeyId: s3KeyId,
-            secretAccessKey: s3Secret,
-            region: s3Region,
-            service: 's3',
-            sessionToken: s3SessionToken,
-          },
-        },
+        { id: 'panel-images-1', envSlot: 4, weight: 1, enabled: true },
+        { id: 'panel-images-2', envSlot: 5, weight: 1, enabled: true },
       ],
     };
     const cfgJson = JSON.stringify(baseCfg);
+    const s3Env = {
+      AWS_ENDPOINT_URL_S3_1: `${baseObjUrl}/slot-1`,
+      AWS_ACCESS_KEY_ID_1: slotCreds[1].key,
+      AWS_SECRET_ACCESS_KEY_1: slotCreds[1].secret,
+      AWS_REGION_1: slotCreds[1].region,
+      S3_BUCKET_1: 'site-media-01',
+      AWS_ENDPOINT_URL_S3_2: `${baseObjUrl}/slot-2/site-media-01`, // intentional suffix to prove NO bucket duplication
+      AWS_ACCESS_KEY_ID_2: slotCreds[2].key,
+      AWS_SECRET_ACCESS_KEY_2: slotCreds[2].secret,
+      AWS_REGION_2: slotCreds[2].region,
+      S3_BUCKET_2: 'site-media-01',
+      AWS_ENDPOINT_URL_S3_3: `${baseObjUrl}/slot-3`,
+      AWS_ACCESS_KEY_ID_3: slotCreds[3].key,
+      AWS_SECRET_ACCESS_KEY_3: slotCreds[3].secret,
+      AWS_REGION_3: slotCreds[3].region,
+      S3_BUCKET_3: 'site-media-01',
+      AWS_ENDPOINT_URL_S3_4: `${baseObjUrl}/slot-4`,
+      AWS_ACCESS_KEY_ID_4: slotCreds[4].key,
+      AWS_SECRET_ACCESS_KEY_4: slotCreds[4].secret,
+      AWS_REGION_4: slotCreds[4].region,
+      S3_BUCKET_4: 'site-media-01',
+      AWS_ENDPOINT_URL_S3_5: `${baseObjUrl}/slot-5`,
+      AWS_ACCESS_KEY_ID_5: slotCreds[5].key,
+      AWS_SECRET_ACCESS_KEY_5: slotCreds[5].secret,
+      AWS_REGION_5: slotCreds[5].region,
+      S3_BUCKET_5: 'site-media-01',
+    };
+    const fullEnv = { STORAGE_CONFIG: cfgJson, ...s3Env };
 
     const mockShards = new Map([
       ['site_data:db1', createMemoryShardSql('db1')],
@@ -371,7 +383,7 @@ async function runAudit() {
       ['panel_data:p2', createMemoryShardSql('p2')],
     ]);
 
-    const sm = new StorageManager({ STORAGE_CONFIG: cfgJson });
+    const sm = new StorageManager(fullEnv);
     attachMockClients(sm.dbManager, mockShards);
 
     // 1. Real distribution across database shards (no per-type pin, no record duplication)
@@ -426,7 +438,7 @@ async function runAudit() {
     );
 
     // 3. Restart recovery from persistent Shard Registry + update + deleteRecord()
-    const smRestart = new StorageManager({ STORAGE_CONFIG: cfgJson });
+    const smRestart = new StorageManager(fullEnv);
     attachMockClients(smRestart.dbManager, mockShards);
     const rebuilt = await smRestart.getRegistry().rebuildFromPersistentStores();
     const sampleList = Array.from(recordMap.values());
@@ -463,7 +475,7 @@ async function runAudit() {
       readFn: async ({ shard }) => dataStores.get(shard.config.id).get(`${sampleToDelete.entityType}:${sampleToDelete.id}`),
     });
     // Also verify after another restart that tombstoned record stays deleted
-    const smAfterDeleteRestart = new StorageManager({ STORAGE_CONFIG: cfgJson });
+    const smAfterDeleteRestart = new StorageManager(fullEnv);
     attachMockClients(smAfterDeleteRestart.dbManager, mockShards);
     await smAfterDeleteRestart.getRegistry().rebuildFromPersistentStores();
     const readDeletedAfterRestart = await smAfterDeleteRestart.read({
@@ -514,7 +526,7 @@ async function runAudit() {
     const db4Mock = createMemoryShardSql('db4');
     mockShards.set('site_data:db4', db4Mock);
     const dataStores4 = new Map([...dataStores.entries(), ['site_data:db4', new Map()]]);
-    const smScale = new StorageManager({ STORAGE_CONFIG: cfg4Json });
+    const smScale = new StorageManager({ STORAGE_CONFIG: cfg4Json, ...s3Env });
     attachMockClients(smScale.dbManager, mockShards);
     await smScale.getRegistry().rebuildFromPersistentStores();
     const plan = smScale.planRebalance('site_data');
@@ -579,7 +591,7 @@ async function runAudit() {
     );
 
     // 6. Primary failure -> REAL fallback switch without duplication + ambiguous abort
-    const fbSm = new StorageManager({ STORAGE_CONFIG: cfgJson });
+    const fbSm = new StorageManager(fullEnv);
     const fbMocks = new Map([
       ['site_data:db1', createMemoryShardSql('db1')],
       ['site_data:db2', createMemoryShardSql('db2')],
@@ -701,7 +713,7 @@ async function runAudit() {
         { id: 'db3', url: baseCfg.database[2].url, weight: 1, enabled: true },
       ],
     };
-    const syncOut = sm.reloadFromEnv({ STORAGE_CONFIG: JSON.stringify(updatedCfg) });
+    const syncOut = sm.reloadFromEnv({ STORAGE_CONFIG: JSON.stringify(updatedCfg), ...s3Env });
     const siteNodesAfter = sm.getOverview().pools.find((p) => p.spec.id === 'site_data').nodes;
     const db1Snap = siteNodesAfter.find((n) => n.config.id === 'site_data:db1');
     const db2Snap = siteNodesAfter.find((n) => n.config.id === 'site_data:db2');
@@ -719,9 +731,9 @@ async function runAudit() {
       `updated=${JSON.stringify(syncOut.updatedNodes)}, db1Weight=${db1Snap.config.weight}, db1Draining=${db1Snap.draining}, db2Weight=${db2Snap.config.weight}`
     );
 
-    // 10. Authenticated private Object Storage (Bearer + S3 SigV4): PUT, GET (readMedia), dedup, DELETE (deleteMedia) + restart
+    // 10. Authenticated private Object Storage (5 independent S3 SigV4 slots sharing bucket name `site-media-01`)
     const imgBytes = Buffer.from('PRIVATE_AUTH_PNG_BYTES_987654');
-    const unauthCheck = await fetch(`${baseObjUrl}/images-1/unauthorized.png`, { method: 'PUT', body: imgBytes });
+    const unauthCheck = await fetch(`${baseObjUrl}/slot-1/site-media-01/unauthorized.png`, { method: 'PUT', body: imgBytes });
     const up1 = await sm.storeMedia({
       poolGroup: 'site_media',
       buffer: imgBytes,
@@ -741,9 +753,9 @@ async function runAudit() {
       fileName: 'banner.png',
       mimeType: 'image/png',
     });
-    // Force another upload that hits the other site_media shard so BOTH Bearer and SigV4 get exercised!
+    // Force another upload that hits another site_media shard so multiple slots get verified!
     let otherMediaUpload = null;
-    for (let i = 0; i < 20; i += 1) {
+    for (let i = 0; i < 30; i += 1) {
       const candidate = await sm.storeMedia({
         poolGroup: 'site_media',
         buffer: Buffer.from(`MULTI_MEDIA_AUTH_TEST_${i}`),
@@ -760,7 +772,7 @@ async function runAudit() {
     const readPanel = await sm.readMedia({ poolGroup: 'panel_media', objectId: upPanel.objectId });
 
     // Read after restart using fresh StorageManager
-    const smMediaRestart = new StorageManager({ STORAGE_CONFIG: cfgJson });
+    const smMediaRestart = new StorageManager(fullEnv);
     attachMockClients(smMediaRestart.dbManager, mockShards);
     await smMediaRestart.getRegistry().rebuildFromPersistentStores();
     const readAfterRestartMedia = await smMediaRestart.readMedia({
@@ -771,19 +783,19 @@ async function runAudit() {
     const del1 = await smMediaRestart.deleteMedia({ poolGroup: 'site_media', objectId: up1.objectId });
     const readDeletedMedia = await smMediaRestart.readMedia({ poolGroup: 'site_media', objectId: up1.objectId });
 
-    // Strict rejection: PostgreSQL URLs inside `images` / `panel_images` MUST be rejected
-    const pgInImages = parseStorageConfig(
+    // Strict rejection: inline URLs / credentials inside `images` / `panel_images` in JSON MUST be rejected
+    const inlineInJson = parseStorageConfig(
       JSON.stringify({
         database: [baseCfg.database[0]],
-        images: [baseCfg.database[0]],
+        images: [{ url: 'https://forbidden-in-json.example/site-media-01', auth: { type: 's3_sigv4', accessKeyId: 'a', secretAccessKey: 'b', region: 'r' } }],
         panel: [baseCfg.panel[0]],
-        panel_images: [baseCfg.panel[0]],
+        panel_images: [{ url: 'postgresql://u:p@forbidden/db' }],
       })
     );
 
     record(
       10,
-      'مستودعات images وpanel_images الخاصة (Bearer + S3 SigV4 / قراءة / حذف / dedup / منع Postgres في الصور)',
+      'مستودعات Object Storage الـ 5 المستقلة (S3 SigV4 / bucket site-media-01 / منع الأسرار داخل JSON)',
       unauthCheck.status === 401 &&
         up2.deduplicated === true &&
         read1?.buffer.equals(imgBytes) &&
@@ -792,40 +804,25 @@ async function runAudit() {
         readAfterRestartMedia?.buffer.equals(imgBytes) &&
         del1?.deleted === true &&
         readDeletedMedia === null &&
-        authStats.bearerOk > 0 &&
-        authStats.sigV4Ok > 0 &&
-        pgInImages.valid === false &&
-        pgInImages.groupValid.images === false &&
-        pgInImages.groupValid.panel_images === false
+        authStats.sigV4Ok >= 5 &&
+        !up1.storageKey.includes('/site-media-01/site-media-01/') &&
+        inlineInJson.valid === false &&
+        inlineInJson.groupValid.images === false &&
+        inlineInJson.groupValid.panel_images === false
         ? 'PASS'
         : 'FAIL',
-      `unauth401=${unauthCheck.status === 401}, bearerOk=${authStats.bearerOk}, sigV4Ok=${authStats.sigV4Ok}, restartReadOk=${Boolean(readAfterRestartMedia)}, deletedNull=${readDeletedMedia === null}, pgRejectedInMedia=${!pgInImages.groupValid.images && !pgInImages.groupValid.panel_images}`
+      `unauth401=${unauthCheck.status === 401}, sigV4Ok=${authStats.sigV4Ok}, noDoubleBucket=${!up1.storageKey.includes('/site-media-01/site-media-01/')}, restartReadOk=${Boolean(readAfterRestartMedia)}, deletedNull=${readDeletedMedia === null}, inlineJsonRejected=${!inlineInJson.groupValid.images && !inlineInJson.groupValid.panel_images}`
     );
 
     // 11. Strict domain isolation: 1 writable site_data node + 2 panel_data nodes MUST NEVER leak site_data into panel_data
     const isoCfg = JSON.stringify({
       database: [{ id: 'only_db1', url: 'postgresql://u:pw@db1.iso:5432/site' }],
-      images: [{ id: 'iso_img', url: `${baseObjUrl}/images-1`, auth: { type: 'bearer', token: bearerToken } }],
       panel: [
         { id: 'iso_p1', url: 'postgresql://p:pw@p1.iso:5432/panel' },
         { id: 'iso_p2', url: 'postgresql://p:pw@p2.iso:5432/panel' },
       ],
-      panel_images: [
-        {
-          id: 'iso_pimg',
-          url: `${baseObjUrl}/panel-img-1`,
-          auth: {
-            type: 's3_sigv4',
-            accessKeyId: s3KeyId,
-            secretAccessKey: s3Secret,
-            region: s3Region,
-            service: 's3',
-            sessionToken: s3SessionToken,
-          },
-        },
-      ],
     });
-    const isoSm = new StorageManager({ STORAGE_CONFIG: isoCfg });
+    const isoSm = new StorageManager({ STORAGE_CONFIG: isoCfg, ...s3Env });
     const isoMocks = new Map([
       ['site_data:only_db1', createMemoryShardSql('only_db1')],
       ['panel_data:iso_p1', createMemoryShardSql('iso_p1')],
@@ -924,7 +921,7 @@ async function runAudit() {
       `badJson=${!badJson.valid}, badWeight=${!badWeight.valid}, mixedRejected=${!mixedValidAndBad.valid && !mixedValidAndBad.groupValid.database && mixedValidAndBad.counts.database === 0}, httpInDbRejected=${!httpInDatabase.valid}, authOnPgRejected=${!authOnPostgres.valid}, dupDeduped=${dupUrls.counts.database}`
     );
 
-    // 14. Secret redaction check (DB passwords + Bearer + S3 credentials + sessionToken)
+    // 14. Secret redaction check (DB passwords + all 5 S3 access/secret keys)
     const snapJson = JSON.stringify(sm.getOverview());
     const leaked = [
       'secretDbPass1',
@@ -932,10 +929,7 @@ async function runAudit() {
       'secretDbPass3',
       'secretPanelPass1',
       'secretPanelPass2',
-      bearerToken,
-      s3KeyId,
-      s3Secret,
-      s3SessionToken,
+      ...Object.values(slotCreds).flatMap((c) => [c.key, c.secret]),
     ].filter((s) => snapJson.includes(s));
     record(
       14,

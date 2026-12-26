@@ -2,7 +2,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   // Isolated staging Worker configuration — completely separate from production wrangler.jsonc
   // Upload staging-only secrets with: npx wrangler secret put <KEY> --config wrangler.staging.jsonc
-  // Point staging DATABASE_URL to a SEPARATE Neon branch/database (never production!)
+  // Point staging STORAGE_CONFIG to SEPARATE staging PostgreSQL branches/databases and separate S3 buckets (never production!)
+  // Upload staging-only Object Storage secrets: AWS_ENDPOINT_URL_S3_{1..5}, AWS_ACCESS_KEY_ID_{1..5}, AWS_SECRET_ACCESS_KEY_{1..5}, AWS_REGION_{1..5}, S3_BUCKET_{1..5}
   "name": "numio-staging",
   "main": "server/worker.ts",
   "workers_dev": true,

@@ -9,7 +9,7 @@ import {
 import {
   POOL_TO_STORAGE_KEY,
   buildSafeStorageConfigSummary,
-  parseStorageConfig,
+  buildStorageConfig,
   type ParsedStorageConfigResult,
   type PoolConfigSource,
 } from './storageConfig.ts';
@@ -86,9 +86,13 @@ interface DiscoveredEnvEntry {
   envKey: string;
   slotIndex: number;
   rawUrl: string;
+  redactedEndpoint?: string;
   weight?: number;
   draining?: boolean;
   region?: string;
+  bucket?: string;
+  envSlot?: number;
+  configSource: Exclude<PoolConfigSource, 'unconfigured'>;
   auth?: ObjectStorageAuthConfig;
   authHash?: string;
 }
@@ -226,7 +230,7 @@ export class DatabaseManager {
   private poolConfigSources = new Map<PoolGroup, PoolConfigSource>();
 
   constructor(env: Record<string, string | undefined> = process.env) {
-    this.parsedStorageConfig = parseStorageConfig(env.STORAGE_CONFIG);
+    this.parsedStorageConfig = buildStorageConfig(env);
     for (const spec of POOL_GROUP_SPECS) {
       this.rings.set(spec.id, new ConsistentHashRing());
       this.poolConfigSources.set(spec.id, 'unconfigured');
@@ -250,7 +254,7 @@ export class DatabaseManager {
 
     const fingerprintParts: string[] = [];
 
-    this.parsedStorageConfig = parseStorageConfig(env.STORAGE_CONFIG);
+    this.parsedStorageConfig = buildStorageConfig(env);
 
     for (const spec of POOL_GROUP_SPECS) {
       const storageEntries = this.parsedStorageConfig.groups[spec.id] ?? [];
@@ -258,15 +262,19 @@ export class DatabaseManager {
       let source: PoolConfigSource = 'unconfigured';
 
       if (storageEntries.length > 0 && this.parsedStorageConfig.groupValid[POOL_TO_STORAGE_KEY[spec.id]]) {
-        source = 'storage_config';
+        source = storageEntries[0].configSource;
         entries = storageEntries.map((item) => ({
           nodeId: `${spec.id}:${item.id}`,
           envKey: item.label,
           slotIndex: item.slotIndex,
           rawUrl: item.rawUrl,
+          redactedEndpoint: item.redactedEndpoint,
           weight: item.weight,
           draining: !item.enabled,
           region: item.region,
+          bucket: item.bucket,
+          envSlot: item.envSlot,
+          configSource: item.configSource,
           auth: item.auth,
           authHash: item.authHash,
         }));
@@ -285,7 +293,9 @@ export class DatabaseManager {
         const draining = Boolean(entry.draining);
         const auth: ObjectStorageAuthConfig = entry.auth ?? { type: 'none' };
         const authHash = entry.authHash ?? hashDsn(JSON.stringify(auth));
-        fingerprintParts.push(`${nodeId}=${dsnHash}:w${weight}:d${draining ? 1 : 0}:a${authHash}:r${entry.region ?? ''}`);
+        fingerprintParts.push(
+          `${nodeId}=${dsnHash}:w${weight}:d${draining ? 1 : 0}:a${authHash}:r${entry.region ?? ''}:b${entry.bucket ?? ''}:s${entry.envSlot ?? ''}`
+        );
 
         const existing = this.nodes.get(nodeId);
         if (!existing) {
@@ -295,13 +305,16 @@ export class DatabaseManager {
             poolGroup: spec.id,
             slotIndex: entry.slotIndex,
             backendKind,
-            redactedEndpoint: configured ? redactEndpoint(entry.rawUrl) : 'غير مُعد',
+            redactedEndpoint: configured ? (entry.redactedEndpoint ?? redactEndpoint(entry.rawUrl)) : 'غير مُعد',
             connectionDsnHash: dsnHash,
             isLegacyFallback: false,
             weight,
             virtualShardCount: DEFAULT_VIRTUAL_SHARDS,
             configured,
             ...(entry.region ? { region: entry.region } : {}),
+            ...(entry.bucket ? { bucket: entry.bucket } : {}),
+            ...(entry.envSlot ? { envSlot: entry.envSlot } : {}),
+            configSource: entry.configSource,
             authType: auth.type,
           };
 
@@ -352,6 +365,9 @@ export class DatabaseManager {
             existing.config.envKey !== entry.envKey ||
             existing.config.slotIndex !== entry.slotIndex ||
             existing.config.region !== entry.region ||
+            existing.config.bucket !== entry.bucket ||
+            existing.config.envSlot !== entry.envSlot ||
+            existing.config.configSource !== entry.configSource ||
             existing.authHash !== authHash;
 
           if (dsnChanged || weightChanged || drainingChanged || metaChanged) {
@@ -359,7 +375,7 @@ export class DatabaseManager {
               existing.rawUrl = entry.rawUrl;
               existing.client = null;
               existing.config.backendKind = backendKind;
-              existing.config.redactedEndpoint = configured ? redactEndpoint(entry.rawUrl) : 'غير مُعد';
+              existing.config.redactedEndpoint = configured ? (entry.redactedEndpoint ?? redactEndpoint(entry.rawUrl)) : 'غير مُعد';
               existing.config.connectionDsnHash = dsnHash;
               existing.config.configured = configured;
               existing.circuit = {
@@ -379,6 +395,17 @@ export class DatabaseManager {
             } else {
               delete existing.config.region;
             }
+            if (entry.bucket) {
+              existing.config.bucket = entry.bucket;
+            } else {
+              delete existing.config.bucket;
+            }
+            if (entry.envSlot) {
+              existing.config.envSlot = entry.envSlot;
+            } else {
+              delete existing.config.envSlot;
+            }
+            existing.config.configSource = entry.configSource;
             existing.draining = draining;
             existing.auth = auth;
             existing.authHash = authHash;
@@ -435,8 +462,20 @@ export class DatabaseManager {
   }
 
   getConfigErrorMessage(poolGroup?: PoolGroup): string | null {
+    if (poolGroup === 'site_media' || poolGroup === 'panel_media') {
+      const storageKey = POOL_TO_STORAGE_KEY[poolGroup];
+      if (!this.parsedStorageConfig.groupValid[storageKey]) {
+        const diag = this.parsedStorageConfig.diagnostics.find((d) => d.group === storageKey);
+        return diag?.messageAr ?? `إعداد مستودعات ${storageKey} غير صالح.`;
+      }
+      if (!this.isPoolConfigured(poolGroup)) {
+        const slotHint = poolGroup === 'site_media' ? '1 و2 و3' : '4 و5';
+        return `مستودعات Object Storage لمجموعة ${storageKey} (المتغيرات ${slotHint}) غير مهيأة.`;
+      }
+      return null;
+    }
     if (!this.parsedStorageConfig.present) {
-      return 'متغير البيئة STORAGE_CONFIG غير مضبوط. يرجى إعداد STORAGE_CONFIG كمصدر وحيد لقواعد البيانات ومستودعات الملفات.';
+      return 'متغير البيئة STORAGE_CONFIG غير مضبوط. يرجى إعداد STORAGE_CONFIG كمصدر وحيد لقواعد PostgreSQL.';
     }
     if (poolGroup) {
       const storageKey = POOL_TO_STORAGE_KEY[poolGroup];
@@ -454,7 +493,7 @@ export class DatabaseManager {
     if (!this.parsedStorageConfig.valid) {
       return (
         this.parsedStorageConfig.diagnostics.find((d) => d.level === 'error')?.messageAr ??
-        'إعداد STORAGE_CONFIG غير صالح.'
+        'إعداد STORAGE_CONFIG أو متغيرات Object Storage غير صالحة.'
       );
     }
     return null;
@@ -1746,9 +1785,16 @@ export class DatabaseManager {
     });
 
     const sourceSet = new Set(pools.map((p) => p.configSource));
-    const overallConfigSource: ShardingMonitoringSnapshot['configSource'] = sourceSet.has('storage_config')
-      ? 'storage_config'
-      : 'unconfigured';
+    const hasPg = sourceSet.has('storage_config');
+    const hasS3 = sourceSet.has('s3_env');
+    const overallConfigSource: ShardingMonitoringSnapshot['configSource'] =
+      hasPg && hasS3
+        ? 'hybrid'
+        : hasPg
+          ? 'storage_config'
+          : hasS3
+            ? 's3_env'
+            : 'unconfigured';
 
     return {
       generatedAt: new Date().toISOString(),
@@ -1756,6 +1802,7 @@ export class DatabaseManager {
       legacyFallbackActive: false,
       configSource: overallConfigSource,
       storageConfigStatus: buildSafeStorageConfigSummary(this.parsedStorageConfig),
+      objectStorageEnvStatus: this.parsedStorageConfig.objectStorageSlots,
       consistencyDisclaimerAr:
         'العمليات متعددة القواعد تعتمد على نمط Saga التعويضي ومفاتيح Idempotency، ولا تدّعي معاملات ذرية 2PC موحدة عبر قواعد بيانات مستقلة.',
       availabilityDisclaimerAr:

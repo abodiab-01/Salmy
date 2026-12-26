@@ -3,7 +3,7 @@
  *
  * SAFETY:
  * - Refuses to run unless TEST_DATABASE_URL and ALLOW_TEST_DB_WRITES=1 are explicitly set.
- * - Refuses to run if TEST_DATABASE_URL matches DATABASE_URL (protects production).
+ * - Refuses to run if TEST_DATABASE_URL appears inside STORAGE_CONFIG (protects production).
  * - Never logs secret values or database URLs.
  * - Deletes all synthetic users/threads/messages/call_logs it created in finally().
  *
@@ -21,7 +21,7 @@ import { neon } from '@neondatabase/serverless';
 import { WebSocket } from 'ws';
 
 const testDbUrl = process.env.TEST_DATABASE_URL?.trim() || '';
-const prodDbUrl = process.env.DATABASE_URL?.trim() || '';
+const prodStorageConfig = process.env.STORAGE_CONFIG?.trim() || '';
 const allowWrites = process.env.ALLOW_TEST_DB_WRITES === '1';
 const externalBaseUrl = process.env.TARGET_BASE_URL?.trim().replace(/\/+$/, '') || '';
 
@@ -30,8 +30,8 @@ if (!testDbUrl || !allowWrites) {
   process.exit(0);
 }
 
-if (prodDbUrl && testDbUrl === prodDbUrl) {
-  console.error('[ABORT] TEST_DATABASE_URL matches DATABASE_URL. Refusing to write to production database.');
+if (prodStorageConfig && prodStorageConfig.includes(testDbUrl)) {
+  console.error('[ABORT] TEST_DATABASE_URL appears inside STORAGE_CONFIG. Refusing to write to production database.');
   process.exit(1);
 }
 
@@ -142,7 +142,10 @@ async function run() {
           ...process.env,
           NODE_ENV: 'development',
           PORT: String(port),
-          DATABASE_URL: testDbUrl,
+          STORAGE_CONFIG: JSON.stringify({
+            database: [{ id: 'test-site-db-1', url: testDbUrl, weight: 1, enabled: true }],
+            panel: [{ id: 'test-panel-db-1', url: testDbUrl, weight: 1, enabled: true }],
+          }),
           SESSION_SECRET: process.env.TEST_SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
         },
         stdio: ['ignore', 'pipe', 'pipe'],

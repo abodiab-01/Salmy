@@ -268,7 +268,7 @@ try {
   const { RealtimeHubDO } = await import(pathToFileURL(bundlePath).href);
 
   const ctx = new MockDOState();
-  const env = { NODE_ENV: 'production', DATABASE_URL: 'postgres://mock.local/test' };
+  const env = { NODE_ENV: 'production', STORAGE_CONFIG: JSON.stringify({ database: [], panel: [] }) };
   const hub = new RealtimeHubDO(ctx, env);
 
   const upgrade = async (headers = {}) => {

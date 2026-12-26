@@ -1,3 +1,5 @@
+import { OBJECT_STORAGE_ENV_KEYS } from './sharding/storageConfig.ts';
+
 export interface WorkerEnv {
   ASSETS?: { fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> };
   REALTIME_HUB?: {
@@ -19,6 +21,7 @@ export interface WorkerEnv {
 const SYNCED_ENV_KEYS: ReadonlyArray<string> = [
   'NODE_ENV',
   'STORAGE_CONFIG',
+  ...OBJECT_STORAGE_ENV_KEYS,
   'SESSION_SECRET',
   'ADMIN_NUMBER',
   'ADMIN_ACCOUNT_PASSWORD',
@@ -31,7 +34,9 @@ const SYNCED_ENV_KEYS: ReadonlyArray<string> = [
 /**
  * Mirrors Cloudflare Worker env/secrets onto process.env so shared Node server
  * modules (db, auth, admin, sessionVault, sharding, app) stay identical on Render and Workers.
- * STORAGE_CONFIG is the sole storage configuration source (no legacy DATABASE_URL or DATA_URL* syncing).
+ * PostgreSQL comes exclusively from `STORAGE_CONFIG`, and Object Storage comes exclusively
+ * from `AWS_ENDPOINT_URL_S3_{1..5}`, `AWS_ACCESS_KEY_ID_{1..5}`, `AWS_SECRET_ACCESS_KEY_{1..5}`,
+ * `AWS_REGION_{1..5}`, and `S3_BUCKET_{1..5}`. Legacy DB env vars are never synced.
  */
 export function syncWorkerEnv(env: WorkerEnv): void {
   const proc = globalThis.process;

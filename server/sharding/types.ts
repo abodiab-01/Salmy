@@ -26,7 +26,7 @@ export const POOL_GROUP_SPECS: ReadonlyArray<PoolGroupSpec> = [
   {
     id: 'site_data',
     labelAr: 'بيانات الموقع العامة',
-    descriptionAr: 'توزيع المستخدمين والمحادثات والرسائل والإعدادات أفقياً عبر قواعد PostgreSQL في مجموعة database.',
+    descriptionAr: 'توزيع المستخدمين والمحادثات والرسائل والإعدادات أفقياً عبر قواعد PostgreSQL (site-db-1..3) من STORAGE_CONFIG.',
     envPrefixes: ['database'],
     requiredSlotNames: [],
     supportsObjectStorage: false,
@@ -34,7 +34,7 @@ export const POOL_GROUP_SPECS: ReadonlyArray<PoolGroupSpec> = [
   {
     id: 'site_media',
     labelAr: 'صور الملفات والوسائط',
-    descriptionAr: 'تخزين صور الملفات الشخصية ومرفقات الموقع عبر Object Storage (مجموعة images) دون تكرار ببصمة SHA-256.',
+    descriptionAr: 'تخزين صور الملفات ومرفقات الموقع عبر Object Storage (المستودعات 1 و2 و3 من متغيرات البيئة) دون تكرار ببصمة SHA-256.',
     envPrefixes: ['images'],
     requiredSlotNames: [],
     supportsObjectStorage: true,
@@ -42,7 +42,7 @@ export const POOL_GROUP_SPECS: ReadonlyArray<PoolGroupSpec> = [
   {
     id: 'panel_data',
     labelAr: 'بيانات لوحة التحكم',
-    descriptionAr: 'توزيع بيانات لوحة التحكم وسجل التدقيق وسلة المحذوفات عبر مجموعة panel المستقلة تماماً عن الموقع.',
+    descriptionAr: 'توزيع بيانات لوحة التحكم وسجل التدقيق وسلة المحذوفات عبر قواعد PostgreSQL (panel-db-1..2) من STORAGE_CONFIG المستقلة تماماً.',
     envPrefixes: ['panel'],
     requiredSlotNames: [],
     supportsObjectStorage: false,
@@ -50,7 +50,7 @@ export const POOL_GROUP_SPECS: ReadonlyArray<PoolGroupSpec> = [
   {
     id: 'panel_media',
     labelAr: 'صور ومرفقات لوحة التحكم',
-    descriptionAr: 'توزيع ملفات ومرفقات لوحة التحكم عبر Object Storage (مجموعة panel_images) دون تكرار.',
+    descriptionAr: 'توزيع ملفات ومرفقات لوحة التحكم عبر Object Storage (المستودعات 4 و5 من متغيرات البيئة) دون تكرار.',
     envPrefixes: ['panel_images'],
     requiredSlotNames: [],
     supportsObjectStorage: true,
@@ -73,6 +73,9 @@ export interface ShardNodeConfig {
   virtualShardCount: number;
   configured: boolean;
   region?: string;
+  bucket?: string;
+  envSlot?: number;
+  configSource?: 'storage_config' | 's3_env';
   authType?: 'none' | 'bearer' | 's3_sigv4';
 }
 
@@ -265,11 +268,24 @@ export interface SagaExecutionResult {
   note: string;
 }
 
+export interface ObjectStorageEnvSlotSummary {
+  slot: number;
+  poolGroup: Extract<PoolGroup, 'site_media' | 'panel_media'>;
+  configKey: 'images' | 'panel_images';
+  id: string;
+  configured: boolean;
+  valid: boolean;
+  bucket: string | null;
+  region: string | null;
+  redactedEndpoint: string;
+  missingKeys: string[];
+}
+
 export interface ShardingMonitoringSnapshot {
   generatedAt: string;
   architectureMode: 'sharded' | 'invalid_config' | 'unconfigured';
   legacyFallbackActive: boolean;
-  configSource: 'storage_config' | 'unconfigured';
+  configSource: 'storage_config' | 's3_env' | 'hybrid' | 'unconfigured';
   storageConfigStatus: {
     present: boolean;
     valid: boolean;
@@ -293,11 +309,12 @@ export interface ShardingMonitoringSnapshot {
       messageAr: string;
     }>;
   };
+  objectStorageEnvStatus?: ObjectStorageEnvSlotSummary[];
   consistencyDisclaimerAr: string;
   availabilityDisclaimerAr: string;
   pools: Array<{
     spec: PoolGroupSpec;
-    configSource: 'storage_config' | 'unconfigured';
+    configSource: 'storage_config' | 's3_env' | 'unconfigured';
     nodes: ShardNodeSnapshot[];
     totalConfiguredNodes: number;
     healthyNodes: number;
