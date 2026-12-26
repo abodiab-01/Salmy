@@ -4,10 +4,10 @@ import { ShardUnavailableError } from './sharding/databaseManager.ts';
 import { getStorageManager } from './sharding/storageManager.ts';
 
 export const MISSING_STORAGE_CONFIG_MESSAGE =
-  'لم يتم إعداد متغير STORAGE_CONFIG بشكل صحيح بعد. أضف إعدادات JSON الصالحة في STORAGE_CONFIG (database / images / panel / panel_images) كمصدر وحيد للتخزين.';
+  'لم يتم إعداد قواعد البيانات بعد. أضف متغير STORAGE_CONFIG بصيغة JSON متضمناً القسم "database" (DATABASE_URL1، DATABASE_URL2، ...).';
 
 export const MISSING_PANEL_STORAGE_MESSAGE =
-  'مجموعة قواعد لوحة التحكم (panel) غير مهيأة داخل STORAGE_CONFIG. يرجى إضافة رابط PostgreSQL صالح ضمن panel في STORAGE_CONFIG.';
+  'لم يتم إعداد قواعد البيانات بعد. أضف متغير STORAGE_CONFIG بصيغة JSON متضمناً القسم "database" لتشغيل لوحة التحكم.';
 
 export class DatabaseConfigError extends Error {
   constructor(message = MISSING_STORAGE_CONFIG_MESSAGE) {
@@ -46,7 +46,7 @@ function redactDatabaseErrorText(raw: unknown): string {
 
 /**
  * Extracts diagnostic metadata (name, redacted message, PG code/detail/hint, cause)
- * without ever exposing STORAGE_CONFIG credentials, passwords, or session tokens in logs.
+ * without ever exposing database credentials, passwords, AWS keys, or session tokens in logs.
  */
 export function formatDatabaseError(err: unknown): FormattedDatabaseError {
   const obj = typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : null;
@@ -638,8 +638,8 @@ async function initPanelNodeSchema(sql: NeonQueryFunction<false, false>): Promis
 }
 
 /**
- * Ensures all configured `site_data` shards have the site schema initialized.
- * Strictly driven by `STORAGE_CONFIG` (never reads `DATABASE_URL`).
+ * Ensures all PostgreSQL shards declared in `STORAGE_CONFIG.database` have the site schema initialized.
+ * Never reads standalone `DATABASE_URL*` environment variables.
  */
 export async function ensureSchema(): Promise<void> {
   const storage = getStorageManager();

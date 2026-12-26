@@ -3,7 +3,7 @@
  *
  * SAFETY:
  * - Refuses to run unless TEST_DATABASE_URL and ALLOW_TEST_DB_WRITES=1 are explicitly set.
- * - Refuses to run if TEST_DATABASE_URL appears inside STORAGE_CONFIG (protects production).
+ * - Refuses to run if TEST_DATABASE_URL matches any DATABASE_URL<N> env var (protects production).
  * - Never logs secret values or database URLs.
  * - Deletes all synthetic users/threads/messages/call_logs it created in finally().
  *
@@ -21,7 +21,6 @@ import { neon } from '@neondatabase/serverless';
 import { WebSocket } from 'ws';
 
 const testDbUrl = process.env.TEST_DATABASE_URL?.trim() || '';
-const prodStorageConfig = process.env.STORAGE_CONFIG?.trim() || '';
 const allowWrites = process.env.ALLOW_TEST_DB_WRITES === '1';
 const externalBaseUrl = process.env.TARGET_BASE_URL?.trim().replace(/\/+$/, '') || '';
 
@@ -30,8 +29,17 @@ if (!testDbUrl || !allowWrites) {
   process.exit(0);
 }
 
-if (prodStorageConfig && prodStorageConfig.includes(testDbUrl)) {
-  console.error('[ABORT] TEST_DATABASE_URL appears inside STORAGE_CONFIG. Refusing to write to production database.');
+let prodUrls = [];
+try {
+  const parsedCfg = process.env.STORAGE_CONFIG ? JSON.parse(process.env.STORAGE_CONFIG) : null;
+  if (parsedCfg && parsedCfg.database && typeof parsedCfg.database === 'object') {
+    prodUrls = Object.values(parsedCfg.database).filter((v) => typeof v === 'string');
+  }
+} catch {
+  // ignore parse errors
+}
+if (prodUrls.some((v) => v.trim() === testDbUrl)) {
+  console.error('[ABORT] TEST_DATABASE_URL matches a database inside STORAGE_CONFIG. Refusing to write to production database.');
   process.exit(1);
 }
 
@@ -142,10 +150,7 @@ async function run() {
           ...process.env,
           NODE_ENV: 'development',
           PORT: String(port),
-          STORAGE_CONFIG: JSON.stringify({
-            database: [{ id: 'test-site-db-1', url: testDbUrl, weight: 1, enabled: true }],
-            panel: [{ id: 'test-panel-db-1', url: testDbUrl, weight: 1, enabled: true }],
-          }),
+          STORAGE_CONFIG: JSON.stringify({ database: { DATABASE_URL1: testDbUrl } }),
           SESSION_SECRET: process.env.TEST_SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
         },
         stdio: ['ignore', 'pipe', 'pipe'],

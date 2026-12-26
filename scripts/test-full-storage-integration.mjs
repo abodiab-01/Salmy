@@ -315,62 +315,56 @@ async function run() {
   const mediaPort = mediaServer.address().port;
   const mediaBase = `http://127.0.0.1:${mediaPort}`;
 
-  const baseConfigObj = {
-    database: [
-      { id: 'site-db-1', url: 'postgresql://u:pw1@site1.internal:5432/salmy', region: 'eu-central-1', weight: 1 },
-      { id: 'site-db-2', url: 'postgresql://u:pw2@site2.internal:5432/salmy', region: 'eu-west-1', weight: 1 },
-      { id: 'site-db-3', url: 'postgresql://u:pw3@site3.internal:5432/salmy', region: 'us-east-1', weight: 1 },
-    ],
-    panel: [
-      { id: 'panel-db-1', url: 'postgresql://p:ppw1@panel1.internal:5432/panel', region: 'eu-central-1', weight: 1 },
-      { id: 'panel-db-2', url: 'postgresql://p:ppw2@panel2.internal:5432/panel', region: 'eu-west-1', weight: 1 },
-    ],
-    images: [
-      { id: 'site-images-1', envSlot: 1, weight: 1, enabled: true },
-      { id: 'site-images-2', envSlot: 2, weight: 1, enabled: true },
-      { id: 'site-images-3', envSlot: 3, weight: 1, enabled: true },
-    ],
-    panel_images: [
-      { id: 'panel-images-1', envSlot: 4, weight: 1, enabled: true },
-      { id: 'panel-images-2', envSlot: 5, weight: 1, enabled: true },
-    ],
+  const pgConfig = {
+    DATABASE_URL1: 'postgresql://u:pw1@site1.internal:5432/salmy',
+    DATABASE_URL2: 'postgresql://u:pw2@site2.internal:5432/salmy',
+    DATABASE_URL3: 'postgresql://u:pw3@site3.internal:5432/salmy',
   };
-  const cfgJson = JSON.stringify(baseConfigObj);
-  const s3Env = {
-    AWS_ENDPOINT_URL_S3_1: `${mediaBase}/slot-1`,
-    AWS_ACCESS_KEY_ID_1: slotCreds[1].key,
-    AWS_SECRET_ACCESS_KEY_1: slotCreds[1].secret,
-    AWS_REGION_1: slotCreds[1].region,
-    S3_BUCKET_1: 'site-media-01',
-    AWS_ENDPOINT_URL_S3_2: `${mediaBase}/slot-2`,
-    AWS_ACCESS_KEY_ID_2: slotCreds[2].key,
-    AWS_SECRET_ACCESS_KEY_2: slotCreds[2].secret,
-    AWS_REGION_2: slotCreds[2].region,
-    S3_BUCKET_2: 'site-media-01',
-    AWS_ENDPOINT_URL_S3_3: `${mediaBase}/slot-3/site-media-01`,
-    AWS_ACCESS_KEY_ID_3: slotCreds[3].key,
-    AWS_SECRET_ACCESS_KEY_3: slotCreds[3].secret,
-    AWS_REGION_3: slotCreds[3].region,
-    S3_BUCKET_3: 'site-media-01',
-    AWS_ENDPOINT_URL_S3_4: `${mediaBase}/slot-4`,
-    AWS_ACCESS_KEY_ID_4: slotCreds[4].key,
-    AWS_SECRET_ACCESS_KEY_4: slotCreds[4].secret,
-    AWS_REGION_4: slotCreds[4].region,
-    S3_BUCKET_4: 'site-media-01',
-    AWS_ENDPOINT_URL_S3_5: `${mediaBase}/slot-5`,
-    AWS_ACCESS_KEY_ID_5: slotCreds[5].key,
-    AWS_SECRET_ACCESS_KEY_5: slotCreds[5].secret,
-    AWS_REGION_5: slotCreds[5].region,
-    S3_BUCKET_5: 'site-media-01',
+  const osConfig = {
+    OBJECT_STORAGE1: {
+      AWS_ENDPOINT_URL_S3: `${mediaBase}/slot-1`,
+      AWS_ACCESS_KEY_ID: slotCreds[1].key,
+      AWS_SECRET_ACCESS_KEY: slotCreds[1].secret,
+      AWS_REGION: slotCreds[1].region,
+      S3_BUCKET: 'site-media-01',
+    },
+    OBJECT_STORAGE2: {
+      AWS_ENDPOINT_URL_S3: `${mediaBase}/slot-2`,
+      AWS_ACCESS_KEY_ID: slotCreds[2].key,
+      AWS_SECRET_ACCESS_KEY: slotCreds[2].secret,
+      AWS_REGION: slotCreds[2].region,
+      S3_BUCKET: 'site-media-01',
+    },
+    OBJECT_STORAGE3: {
+      AWS_ENDPOINT_URL_S3: `${mediaBase}/slot-3/site-media-01`,
+      AWS_ACCESS_KEY_ID: slotCreds[3].key,
+      AWS_SECRET_ACCESS_KEY: slotCreds[3].secret,
+      AWS_REGION: slotCreds[3].region,
+      S3_BUCKET: 'site-media-01',
+    },
+    OBJECT_STORAGE4: {
+      AWS_ENDPOINT_URL_S3: `${mediaBase}/slot-4`,
+      AWS_ACCESS_KEY_ID: slotCreds[4].key,
+      AWS_SECRET_ACCESS_KEY: slotCreds[4].secret,
+      AWS_REGION: slotCreds[4].region,
+      S3_BUCKET: 'site-media-01',
+    },
+    OBJECT_STORAGE5: {
+      AWS_ENDPOINT_URL_S3: `${mediaBase}/slot-5`,
+      AWS_ACCESS_KEY_ID: slotCreds[5].key,
+      AWS_SECRET_ACCESS_KEY: slotCreds[5].secret,
+      AWS_REGION: slotCreds[5].region,
+      S3_BUCKET: 'site-media-01',
+    },
   };
-  const fullEnv = { STORAGE_CONFIG: cfgJson, ...s3Env };
+  const fullEnv = {
+    STORAGE_CONFIG: JSON.stringify({ database: pgConfig, object_storage: osConfig }),
+  };
 
   const mockShards = new Map([
-    ['site_data:site-db-1', createMemoryShardSql('site-db-1')],
-    ['site_data:site-db-2', createMemoryShardSql('site-db-2')],
-    ['site_data:site-db-3', createMemoryShardSql('site-db-3')],
-    ['panel_data:panel-db-1', createMemoryShardSql('panel-db-1')],
-    ['panel_data:panel-db-2', createMemoryShardSql('panel-db-2')],
+    ['db-1', createMemoryShardSql('db-1')],
+    ['db-2', createMemoryShardSql('db-2')],
+    ['db-3', createMemoryShardSql('db-3')],
   ]);
 
   const sm = new StorageManager(fullEnv);
@@ -479,7 +473,7 @@ async function run() {
       },
       {
         name: 'peer_mirror_message',
-        shardId: 'site_data:site-db-2',
+        shardId: 'db-2',
         execute: async () => {
           throw new Error('simulated peer mirror failure');
         },
@@ -599,20 +593,23 @@ async function run() {
     });
     check(
       5,
-      'استقلالية بيانات لوحة التحكم (panel_data: حساب الإدارة/التدقيق/السلة)',
-      pAdmin.shardId.startsWith('panel_data:') &&
-        pLog.shardId.startsWith('panel_data:') &&
-        pTrash.shardId.startsWith('panel_data:'),
+      'توزيع بيانات لوحة التحكم عبر نفس مجموعة القواعد الديناميكية (دون تخصيص قاعدة)',
+      pAdmin.shardId.startsWith('db-') &&
+        pLog.shardId.startsWith('db-') &&
+        pTrash.shardId.startsWith('db-'),
       `admin=${pAdmin.shardId}, log=${pLog.shardId}, trash=${pTrash.shardId}`
     );
 
-    // 6. Express /api/health + Worker env sync strips DATABASE_URL & DATA_URL*
-    const savedStorageCfg = process.env.STORAGE_CONFIG;
-    const savedDbUrl = process.env.DATABASE_URL;
+    // 6. Express /api/health + Worker env sync mirrors ONLY STORAGE_CONFIG and ignores standalone storage vars
+    const savedEnv = { ...process.env };
     try {
       delete process.env.STORAGE_CONFIG;
+      delete process.env.DATABASE_URL1;
+      delete process.env.OBJECT_STORAGE1;
+      delete process.env.AWS_ACCESS_KEY_ID_1;
       process.env.DATABASE_URL = 'postgresql://legacy:pw@old.internal/db';
-      getStorageManager().reloadFromEnv(process.env);
+      process.env.DATABASE_URL1 = 'postgresql://standalone:pw@old1.internal/db';
+      getStorageManager().reloadFromEnv();
       const app = createExpressApp(createRealtimeStub());
       httpAppServer = await new Promise((resolve) => {
         const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -623,47 +620,45 @@ async function run() {
       const adminRes = await fetch(`http://127.0.0.1:${port}/api/admin/status`);
       const adminJson = await adminRes.json();
 
-      // Test workerEnv syncs STORAGE_CONFIG + all 25 S3 vars while ignoring legacy DB keys
       const prevDataUrl1 = process.env.DATA_URL1;
       syncWorkerEnv({
-        ...fullEnv,
+        STORAGE_CONFIG: fullEnv.STORAGE_CONFIG,
         DATABASE_URL: 'postgresql://should-be-ignored@x/db',
-        DATABASE_URL_1: 'postgresql://should-be-ignored@x1/db',
+        DATABASE_URL6: 'postgresql://should-be-ignored6@x/db',
+        OBJECT_STORAGE1: 'true',
+        AWS_ACCESS_KEY_ID_1: 'AK_IGNORE',
         DATA_URL1: 'postgresql://should-be-ignored@y/db',
         SESSION_SECRET: 'worker-secret-test',
       });
-      const workerPreservedStorage =
-        process.env.STORAGE_CONFIG === cfgJson &&
-        process.env.AWS_ENDPOINT_URL_S3_1 === s3Env.AWS_ENDPOINT_URL_S3_1 &&
-        process.env.S3_BUCKET_5 === 'site-media-01';
-      const workerIgnoredLegacy =
+      const workerSyncedOnlyStorageConfig = process.env.STORAGE_CONFIG === fullEnv.STORAGE_CONFIG;
+      const workerIgnoredStandalone =
         process.env.DATABASE_URL === 'postgresql://legacy:pw@old.internal/db' &&
-        process.env.DATABASE_URL_1 === undefined &&
+        process.env.DATABASE_URL6 === undefined &&
+        process.env.OBJECT_STORAGE1 === undefined &&
+        process.env.AWS_ACCESS_KEY_ID_1 === undefined &&
         process.env.DATA_URL1 === prevDataUrl1;
 
       check(
         6,
-        'فحص Express /api/health ومزامنة Worker (STORAGE_CONFIG + 25 متغير S3 وتجاهل DATABASE_URL*)',
+        'فحص Express /api/health ومزامنة Worker لـ STORAGE_CONFIG فقط وتجاهل المتغيرات المستقلة',
         hJson.databaseConfigured === false &&
           hJson.storageConfigured === false &&
           hJson.configSource === 'unconfigured' &&
           adminJson.databaseConfigured === false &&
-          workerPreservedStorage &&
-          workerIgnoredLegacy,
-        `healthDbCfg=${hJson.databaseConfigured}, source=${hJson.configSource}, workerStorageSynced=${workerPreservedStorage}, workerIgnoredLegacy=${workerIgnoredLegacy}`
+          workerSyncedOnlyStorageConfig &&
+          workerIgnoredStandalone,
+        `healthDbCfg=${hJson.databaseConfigured}, source=${hJson.configSource}, workerSyncedStorageConfig=${workerSyncedOnlyStorageConfig}, workerIgnoredStandalone=${workerIgnoredStandalone}`
       );
-      // Clean synced S3 keys from process.env after test
-      for (const k of Object.keys(s3Env)) delete process.env[k];
     } finally {
       if (httpAppServer) {
         await new Promise((r) => httpAppServer.close(r));
         httpAppServer = null;
       }
-      if (savedStorageCfg === undefined) delete process.env.STORAGE_CONFIG;
-      else process.env.STORAGE_CONFIG = savedStorageCfg;
-      if (savedDbUrl === undefined) delete process.env.DATABASE_URL;
-      else process.env.DATABASE_URL = savedDbUrl;
-      getStorageManager().reloadFromEnv(process.env);
+      for (const k of Object.keys(process.env)) {
+        if (!(k in savedEnv)) delete process.env[k];
+      }
+      Object.assign(process.env, savedEnv);
+      getStorageManager().reloadFromEnv();
     }
 
     // 7. Restart recovery from persistent Shard Registry
@@ -701,15 +696,16 @@ async function run() {
       });
       extraData.push({ id, shardId: w.shardId });
     }
-    const cfg4 = JSON.stringify({
-      ...baseConfigObj,
-      database: [
-        ...baseConfigObj.database,
-        { id: 'site-db-4', url: 'postgresql://u:pw4@site4.internal:5432/salmy', region: 'me-south-1', weight: 1 },
-      ],
+    mockShards.set('db-6', createMemoryShardSql('db-6'));
+    const smScale = new StorageManager({
+      STORAGE_CONFIG: JSON.stringify({
+        database: {
+          ...pgConfig,
+          DATABASE_URL6: 'postgresql://u:pw6@site6.internal:5432/salmy',
+        },
+        object_storage: osConfig,
+      }),
     });
-    mockShards.set('site_data:site-db-4', createMemoryShardSql('site-db-4'));
-    const smScale = new StorageManager({ STORAGE_CONFIG: cfg4, ...s3Env });
     attachMocks(smScale, mockShards);
     await smScale.getRegistry().rebuildFromPersistentStores();
     const plan = smScale.planRebalance('site_data');
@@ -790,17 +786,9 @@ async function run() {
       `writeExecCount=${writeExecCount}, replay=${wReplay.idempotentReplay}`
     );
 
-    // 11. Zero panel <-> site data leak + Migration script dry-run & idempotent execute on mock source
-    const siteLeakInPanel = ['panel_data:panel-db-1', 'panel_data:panel-db-2'].some((id) =>
-      Array.from(mockShards.get(id).state.registry.values()).some(
-        (r) => r.pool_group === 'site_data' || r.pool_group === 'site_media'
-      )
-    );
-    const panelLeakInSite = ['site_data:site-db-1', 'site_data:site-db-2', 'site_data:site-db-3'].some((id) =>
-      Array.from(mockShards.get(id).state.registry.values()).some(
-        (r) => r.pool_group === 'panel_data' || r.pool_group === 'panel_media'
-      )
-    );
+    // 11. Registry logical domain scoping + Migration script dry-run & idempotent execute on mock source
+    const allTrackedShards = new Set(Array.from(sm.getRegistry().listEntries({ limit: 500 }).items).map((e) => e.shardId));
+    const unifiedUsedMultipleShards = allTrackedShards.size >= 2;
 
     const legacySourceTables = {
       users: [{ id: 'u-mig-1', numio_number: '9990001' }],
@@ -855,52 +843,59 @@ async function run() {
     };
     const migDry = await runMigration(
       { sourceUrl: 'postgresql://ro:pw@legacy.internal:5432/old', dryRun: true, execute: false, verify: false, batchSize: 50 },
-      { sourceSql: mockLegacySource, storageManager: sm, env: { STORAGE_CONFIG: cfgJson } }
+      { sourceSql: mockLegacySource, storageManager: sm, env: fullEnv }
     );
     const migExec1 = await runMigration(
       { sourceUrl: 'postgresql://ro:pw@legacy.internal:5432/old', dryRun: false, execute: true, verify: true, batchSize: 50 },
-      { sourceSql: mockLegacySource, storageManager: sm, env: { STORAGE_CONFIG: cfgJson } }
+      { sourceSql: mockLegacySource, storageManager: sm, env: fullEnv }
     );
     const migExec2 = await runMigration(
       { sourceUrl: 'postgresql://ro:pw@legacy.internal:5432/old', dryRun: false, execute: true, verify: true, batchSize: 50 },
-      { sourceSql: mockLegacySource, storageManager: sm, env: { STORAGE_CONFIG: cfgJson } }
+      { sourceSql: mockLegacySource, storageManager: sm, env: fullEnv }
     );
     const totalSkippedOnRerun = migExec2.tables.reduce((s, t) => s + t.skippedDuplicates, 0);
     check(
       11,
-      'عزل تام بين لوحة التحكم والموقع + اختبار أداة الترحيل (dry-run / execute / idempotent rerun)',
-      !siteLeakInPanel &&
-        !panelLeakInSite &&
+      'التوزيع الموحّد في Registry + اختبار أداة الترحيل (dry-run / execute / idempotent rerun)',
+      unifiedUsedMultipleShards &&
         migDry.exitCode === 0 &&
         migExec1.exitCode === 0 &&
         migExec2.exitCode === 0 &&
         totalSkippedOnRerun === 4,
-      `siteLeakInPanel=${siteLeakInPanel}, panelLeakInSite=${panelLeakInSite}, dryOk=${migDry.exitCode === 0}, execOk=${migExec1.exitCode === 0}, skippedOnRerun=${totalSkippedOnRerun}/4`
+      `multiShardUsed=${unifiedUsedMultipleShards}, dryOk=${migDry.exitCode === 0}, execOk=${migExec1.exitCode === 0}, skippedOnRerun=${totalSkippedOnRerun}/4`
     );
 
-    // 12. Static code check: zero getSql() or DATABASE_URL fallback in runtime server files
+    // 12. Static code check: zero getSql(), zero direct DATABASE_URL*/OBJECT_STORAGE*/AWS_*/S3_BUCKET* env reads, exactly 1 STORAGE_CONFIG env read
     const serverFiles = ['server.ts', ...(await collectRuntimeFiles('server'))];
     const violations = [];
+    let storageConfigEnvReads = 0;
     for (const file of serverFiles) {
       const content = await fs.readFile(file, 'utf8');
       const lines = content.split('\n');
       lines.forEach((line, idx) => {
         const trimmed = line.trim();
         if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return;
-        // Allow explanatory string mentioning DATABASE_URL inside error message or workerEnv exclusion list
         if (/\bgetSql\s*\(/.test(line)) {
           violations.push(`${file}:${idx + 1} calls getSql()`);
         }
-        if (/process\.env\.(DATABASE_URL(?:_\d+)?|DATA_URL\d*|DATA_IMG\d*|DATA_PANEL\d*|IMG_PANEL\d*)\b/.test(line)) {
-          violations.push(`${file}:${idx + 1} reads legacy env var`);
+        if (/(?:process\.env|sourceEnv|env)\.(DATABASE_URL\d*|DATABASE_URL_\d+|OBJECT_STORAGE\d*|AWS_[A-Z0-9_]+|S3_BUCKET(?:_\d+)?|DATA_URL\d*|DATA_IMG\d*|DATA_PANEL\d*|IMG_PANEL\d*)\b/.test(line)) {
+          violations.push(`${file}:${idx + 1} reads standalone storage env var`);
+        }
+        if (/(?:process\.env|sourceEnv)\.STORAGE_CONFIG\b/.test(line)) {
+          storageConfigEnvReads += 1;
+          if (!file.endsWith('configurationManager.ts')) {
+            violations.push(`${file}:${idx + 1} reads STORAGE_CONFIG outside configurationManager.ts`);
+          }
         }
       });
     }
     check(
       12,
-      'فحص الكود الساكن: صفر استدعاءات getSql() أو قراءة DATABASE_URL/DATA_URL* في وقت التشغيل',
-      violations.length === 0,
-      violations.length === 0 ? `scannedFiles=${serverFiles.length}, violations=0` : violations.join('; ')
+      'فحص الكود الساكن: قراءة STORAGE_CONFIG واحدة فقط في ConfigurationManager وصفر قراءات تخزين مستقلة',
+      violations.length === 0 && storageConfigEnvReads === 1,
+      violations.length === 0
+        ? `scannedFiles=${serverFiles.length}, storageConfigEnvReads=${storageConfigEnvReads}, violations=0`
+        : violations.join('; ')
     );
 
     const passed = results.filter((r) => r.ok).length;

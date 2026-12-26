@@ -7,23 +7,23 @@ export {
 export type { DeleteRecordParams, ReadRecordParams, WriteRecordParams } from './databaseManager.ts';
 export { StorageManager, getStorageManager } from './storageManager.ts';
 export {
-  OBJECT_STORAGE_ENV_KEYS,
-  OBJECT_STORAGE_ENV_SLOTS,
-  POOL_TO_STORAGE_KEY,
+  OBJECT_STORAGE_KEY_REGEX,
+  POSTGRES_KEY_REGEX,
+  REQUIRED_OBJECT_STORAGE_FIELDS,
+  STORAGE_CONFIG_ENV_KEY,
   buildObjectStorageUrl,
   buildSafeStorageConfigSummary,
-  buildStorageConfig,
-  parseObjectStorageEnv,
-  parseStorageConfig,
-} from './storageConfig.ts';
+  loadStorageConfig,
+  parseStorageConfigJson,
+  validatePostgresDsn,
+} from './configurationManager.ts';
 export type {
-  ObjectStorageSlotSpec,
-  ParsedStorageConfigResult,
-  ParsedStorageEndpoint,
-  PoolConfigSource,
+  DiscoveredStorageResource,
+  DynamicStorageConfigResult,
+  RequiredObjectStorageField,
   StorageConfigDiagnostic,
-  StorageConfigGroupKey,
-} from './storageConfig.ts';
+  StorageDiagnosticGroup,
+} from './configurationManager.ts';
 export {
   buildObjectStorageHeaders,
   buildS3SigV4Headers,

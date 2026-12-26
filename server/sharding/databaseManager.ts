@@ -7,12 +7,10 @@ import {
   type ObjectStorageAuthConfig,
 } from './s3Auth.ts';
 import {
-  POOL_TO_STORAGE_KEY,
   buildSafeStorageConfigSummary,
-  buildStorageConfig,
-  type ParsedStorageConfigResult,
-  type PoolConfigSource,
-} from './storageConfig.ts';
+  loadStorageConfig,
+  type DynamicStorageConfigResult,
+} from './configurationManager.ts';
 import {
   fetchNodeMigrationHistory,
   inspectNodeSchema,
@@ -84,6 +82,7 @@ interface InternalNodeState {
 interface DiscoveredEnvEntry {
   nodeId: string;
   envKey: string;
+  poolGroup: PoolGroup;
   slotIndex: number;
   rawUrl: string;
   redactedEndpoint?: string;
@@ -92,7 +91,7 @@ interface DiscoveredEnvEntry {
   region?: string;
   bucket?: string;
   envSlot?: number;
-  configSource: Exclude<PoolConfigSource, 'unconfigured'>;
+  configSource: 'storage_config_database' | 'storage_config_object_storage';
   auth?: ObjectStorageAuthConfig;
   authHash?: string;
 }
@@ -209,15 +208,15 @@ export class ShardUnavailableError extends Error {
 }
 
 /**
- * Central Horizontal Database Manager driven exclusively by `STORAGE_CONFIG`.
- * Manages all four isolated pool groups (`database`, `images`, `panel`, `panel_images`),
- * connection caching, consistent hashing rings with virtual shards, circuit breakers,
- * domain-isolated Shard Registry, idempotency protection, startup schema inspection,
- * gradual rebalancing, and monitoring telemetry.
+ * Central Horizontal Database & Object Storage Manager driven exclusively by the single
+ * `STORAGE_CONFIG` JSON environment variable parsed by Configuration Manager:
+ * - `STORAGE_CONFIG.database`:       `DATABASE_URL1`, `DATABASE_URL2`, ..., `DATABASE_URL<N>`
+ * - `STORAGE_CONFIG.object_storage`: `OBJECT_STORAGE1`, `OBJECT_STORAGE2`, ..., `OBJECT_STORAGE<N>`
  */
 export class DatabaseManager {
   private nodes = new Map<string, InternalNodeState>();
-  private rings = new Map<PoolGroup, ConsistentHashRing>();
+  private postgresRing = new ConsistentHashRing();
+  private objectStorageRing = new ConsistentHashRing();
   private registry: ShardRegistry;
   private recentSchemaReport: SchemaInspectionReport | null = null;
   private recentConsistencyReport: ConsistencyReport | null = null;
@@ -226,24 +225,32 @@ export class DatabaseManager {
   private rebalancePlans = new Map<string, RebalancePlan>();
   private writeJournal = new Map<string, PendingJournalEntry>();
   private lastEnvFingerprint = '';
-  private parsedStorageConfig: ParsedStorageConfigResult;
-  private poolConfigSources = new Map<PoolGroup, PoolConfigSource>();
+  private parsedStorageConfig: DynamicStorageConfigResult;
 
-  constructor(env: Record<string, string | undefined> = process.env) {
-    this.parsedStorageConfig = buildStorageConfig(env);
-    for (const spec of POOL_GROUP_SPECS) {
-      this.rings.set(spec.id, new ConsistentHashRing());
-      this.poolConfigSources.set(spec.id, 'unconfigured');
-    }
+  constructor(env?: Record<string, string | undefined>) {
+    this.parsedStorageConfig = loadStorageConfig(env);
     this.registry = new ShardRegistry((poolGroup) => this.getRegistryBackends(poolGroup), 2);
     this.syncFromEnv(env);
   }
 
+  private getRingForPool(poolGroup: PoolGroup): ConsistentHashRing {
+    return poolGroup === 'site_media' || poolGroup === 'panel_media'
+      ? this.objectStorageRing
+      : this.postgresRing;
+  }
+
+  private matchesPoolKind(node: InternalNodeState, poolGroup: PoolGroup): boolean {
+    if (poolGroup === 'site_media' || poolGroup === 'panel_media') {
+      return node.config.backendKind === 'object_storage';
+    }
+    return node.config.backendKind === 'postgres';
+  }
+
   /**
-   * Re-scans environment variables and auto-discovers any newly added shards
-   * without dropping existing healthy node metrics or active connections.
+   * Re-reads the unified `STORAGE_CONFIG` JSON via Configuration Manager and reconciles
+   * active PostgreSQL and Object Storage nodes without dropping healthy node metrics.
    */
-  syncFromEnv(env: Record<string, string | undefined> = process.env): {
+  syncFromEnv(env?: Record<string, string | undefined>): {
     addedNodes: string[];
     updatedNodes: string[];
     totalConfigured: number;
@@ -251,42 +258,47 @@ export class DatabaseManager {
     const addedNodes: string[] = [];
     const updatedNodes: string[] = [];
     const activeIds = new Set<string>();
-
     const fingerprintParts: string[] = [];
 
-    this.parsedStorageConfig = buildStorageConfig(env);
+    this.parsedStorageConfig = loadStorageConfig(env);
 
-    for (const spec of POOL_GROUP_SPECS) {
-      const storageEntries = this.parsedStorageConfig.groups[spec.id] ?? [];
-      let entries: DiscoveredEnvEntry[] = [];
-      let source: PoolConfigSource = 'unconfigured';
+    const discoveredEntries: DiscoveredEnvEntry[] = [
+      ...this.parsedStorageConfig.postgresNodes.map((item) => ({
+        nodeId: item.id,
+        envKey: item.envKey,
+        poolGroup: 'site_data' as PoolGroup,
+        slotIndex: item.slotIndex,
+        rawUrl: item.rawUrl,
+        redactedEndpoint: item.redactedEndpoint,
+        weight: item.weight,
+        draining: !item.enabled,
+        configSource: item.configSource,
+        auth: item.auth,
+        authHash: item.authHash,
+      })),
+      ...this.parsedStorageConfig.objectStorageNodes.map((item) => ({
+        nodeId: item.id,
+        envKey: item.envKey,
+        poolGroup: 'site_media' as PoolGroup,
+        slotIndex: item.slotIndex,
+        rawUrl: item.rawUrl,
+        redactedEndpoint: item.redactedEndpoint,
+        weight: item.weight,
+        draining: !item.enabled,
+        region: item.region,
+        bucket: item.bucket,
+        envSlot: item.envSlot,
+        configSource: item.configSource,
+        auth: item.auth,
+        authHash: item.authHash,
+      })),
+    ];
 
-      if (storageEntries.length > 0 && this.parsedStorageConfig.groupValid[POOL_TO_STORAGE_KEY[spec.id]]) {
-        source = storageEntries[0].configSource;
-        entries = storageEntries.map((item) => ({
-          nodeId: `${spec.id}:${item.id}`,
-          envKey: item.label,
-          slotIndex: item.slotIndex,
-          rawUrl: item.rawUrl,
-          redactedEndpoint: item.redactedEndpoint,
-          weight: item.weight,
-          draining: !item.enabled,
-          region: item.region,
-          bucket: item.bucket,
-          envSlot: item.envSlot,
-          configSource: item.configSource,
-          auth: item.auth,
-          authHash: item.authHash,
-        }));
-      }
-
-      this.poolConfigSources.set(spec.id, source);
-      const ring = this.rings.get(spec.id)!;
-
-      for (const entry of entries) {
-        const nodeId = entry.nodeId;
-        activeIds.add(nodeId);
-        const backendKind = detectBackendKind(entry.rawUrl);
+    for (const entry of discoveredEntries) {
+      const nodeId = entry.nodeId;
+      const ring = this.getRingForPool(entry.poolGroup);
+      activeIds.add(nodeId);
+      const backendKind = detectBackendKind(entry.rawUrl);
         const configured = backendKind !== 'unconfigured';
         const dsnHash = configured ? hashDsn(entry.rawUrl) : '';
         const weight = entry.weight ?? 1;
@@ -302,7 +314,7 @@ export class DatabaseManager {
           const config: ShardNodeConfig = {
             id: nodeId,
             envKey: entry.envKey,
-            poolGroup: spec.id,
+            poolGroup: entry.poolGroup,
             slotIndex: entry.slotIndex,
             backendKind,
             redactedEndpoint: configured ? (entry.redactedEndpoint ?? redactEndpoint(entry.rawUrl)) : 'غير مُعد',
@@ -429,13 +441,12 @@ export class DatabaseManager {
             updatedNodes.push(nodeId);
           }
         }
-      }
     }
 
-    // Remove nodes no longer present in STORAGE_CONFIG
+    // Remove nodes no longer present in dynamic environment variables
     for (const [nodeId, node] of this.nodes.entries()) {
       if (!activeIds.has(nodeId)) {
-        this.rings.get(node.config.poolGroup)?.removeNode(nodeId);
+        this.getRingForPool(node.config.poolGroup).removeNode(nodeId);
         this.nodes.delete(nodeId);
       }
     }
@@ -449,12 +460,12 @@ export class DatabaseManager {
     return this.registry;
   }
 
-  getParsedStorageConfig(): ParsedStorageConfigResult {
+  getParsedStorageConfig(): DynamicStorageConfigResult {
     return this.parsedStorageConfig;
   }
 
   isConfigured(): boolean {
-    return this.getConfiguredNodes('site_data').length > 0;
+    return this.getPostgresNodes('site_data').length > 0;
   }
 
   isPoolConfigured(poolGroup: PoolGroup): boolean {
@@ -463,37 +474,38 @@ export class DatabaseManager {
 
   getConfigErrorMessage(poolGroup?: PoolGroup): string | null {
     if (poolGroup === 'site_media' || poolGroup === 'panel_media') {
-      const storageKey = POOL_TO_STORAGE_KEY[poolGroup];
-      if (!this.parsedStorageConfig.groupValid[storageKey]) {
-        const diag = this.parsedStorageConfig.diagnostics.find((d) => d.group === storageKey);
-        return diag?.messageAr ?? `إعداد مستودعات ${storageKey} غير صالح.`;
-      }
       if (!this.isPoolConfigured(poolGroup)) {
-        const slotHint = poolGroup === 'site_media' ? '1 و2 و3' : '4 و5';
-        return `مستودعات Object Storage لمجموعة ${storageKey} (المتغيرات ${slotHint}) غير مهيأة.`;
-      }
-      return null;
-    }
-    if (!this.parsedStorageConfig.present) {
-      return 'متغير البيئة STORAGE_CONFIG غير مضبوط. يرجى إعداد STORAGE_CONFIG كمصدر وحيد لقواعد PostgreSQL.';
-    }
-    if (poolGroup) {
-      const storageKey = POOL_TO_STORAGE_KEY[poolGroup];
-      if (!this.parsedStorageConfig.groupValid[storageKey]) {
         const diag = this.parsedStorageConfig.diagnostics.find(
-          (d) => d.group === storageKey || d.group === 'root'
+          (d) => (d.group === 'object_storage' || d.group === 'root') && d.level === 'error'
         );
-        return diag?.messageAr ?? `إعداد المجموعة ${storageKey} داخل STORAGE_CONFIG غير صالح.`;
-      }
-      if (!this.isPoolConfigured(poolGroup)) {
-        return `المجموعة ${storageKey} غير مهيأة داخل STORAGE_CONFIG.`;
+        return (
+          diag?.messageAr ??
+          'لم يتم إعداد أي مستودع Object Storage صالح داخل متغير STORAGE_CONFIG (القسم object_storage).'
+        );
       }
       return null;
+    }
+
+    if (poolGroup === 'site_data' || poolGroup === 'panel_data') {
+      if (!this.isPoolConfigured(poolGroup)) {
+        const diag = this.parsedStorageConfig.diagnostics.find(
+          (d) => (d.group === 'postgres' || d.group === 'root') && d.level === 'error'
+        );
+        return (
+          diag?.messageAr ??
+          'لم يتم إعداد أي قاعدة بيانات PostgreSQL صالحة داخل متغير STORAGE_CONFIG (القسم database).'
+        );
+      }
+      return null;
+    }
+
+    if (!this.parsedStorageConfig.present) {
+      return 'متغير البيئة STORAGE_CONFIG غير مضبوط بعد. يجب وضع جميع روابط PostgreSQL ومستودعات Object Storage داخله بصيغة JSON.';
     }
     if (!this.parsedStorageConfig.valid) {
       return (
         this.parsedStorageConfig.diagnostics.find((d) => d.level === 'error')?.messageAr ??
-        'إعداد STORAGE_CONFIG أو متغيرات Object Storage غير صالحة.'
+        'بنية متغير STORAGE_CONFIG غير صالحة أو تحتوي إعدادات ناقصة.'
       );
     }
     return null;
@@ -501,13 +513,13 @@ export class DatabaseManager {
 
   getPoolNodes(poolGroup: PoolGroup): InternalNodeState[] {
     return Array.from(this.nodes.values())
-      .filter((n) => n.config.poolGroup === poolGroup)
+      .filter((n) => this.matchesPoolKind(n, poolGroup))
       .sort((a, b) => a.config.slotIndex - b.config.slotIndex || a.config.envKey.localeCompare(b.config.envKey));
   }
 
   getConfiguredNodes(poolGroup?: PoolGroup): InternalNodeState[] {
     return Array.from(this.nodes.values()).filter(
-      (n) => n.config.configured && (!poolGroup || n.config.poolGroup === poolGroup)
+      (n) => n.config.configured && (!poolGroup || this.matchesPoolKind(n, poolGroup))
     );
   }
 
@@ -562,9 +574,9 @@ export class DatabaseManager {
     fn: (client: NeonQueryFunction<false, false>, nodeId: string) => Promise<T>
   ): Promise<T> {
     const node = this.nodes.get(nodeId);
-    if (!node || !node.config.configured || node.config.backendKind !== 'postgres' || node.config.poolGroup !== poolGroup) {
+    if (!node || !node.config.configured || node.config.backendKind !== 'postgres') {
       throw new ShardUnavailableError(
-        `العقدة ${nodeId} غير مهيأة ضمن المجموعة ${poolGroup}.`,
+        `العقدة ${nodeId} غير مهيأة ضمن قواعد PostgreSQL.`,
         poolGroup,
         nodeId
       );
@@ -639,7 +651,7 @@ export class DatabaseManager {
       return { nodeId: existing.shardId, client, registered: true };
     }
 
-    const ring = this.rings.get(poolGroup)!;
+    const ring = this.getRingForPool(poolGroup);
     const candidates = ring.getPreferenceList(recordId, nodes.length);
     const chosenId =
       candidates.find((id) => {
@@ -754,32 +766,16 @@ export class DatabaseManager {
   }
 
   /**
-   * Returns persistent Shard Registry backends strictly isolated by logical domain:
-   * - `site_data` and `site_media` ONLY use `site_data` Postgres shards (NEVER `panel_data`).
-   * - `panel_data` and `panel_media` ONLY use `panel_data` Postgres shards (NEVER `site_data`).
+   * Returns persistent Shard Registry backends across all configured PostgreSQL nodes.
+   * Registry entries themselves stay strictly scoped by `(pool_group, entity_type, record_id)`
+   * so no two logical entity domains can ever collide or overwrite each other.
    */
-  private getRegistryBackends(poolGroup?: PoolGroup): RegistryBackendHandle[] {
-    let targetPool: 'site_data' | 'panel_data' | 'both' = 'both';
-    if (poolGroup === 'site_data' || poolGroup === 'site_media') {
-      targetPool = 'site_data';
-    } else if (poolGroup === 'panel_data' || poolGroup === 'panel_media') {
-      targetPool = 'panel_data';
-    }
+  private getRegistryBackends(_poolGroup?: PoolGroup): RegistryBackendHandle[] {
+    const candidates = Array.from(this.nodes.values()).filter(
+      (n) => n.config.configured && n.config.backendKind === 'postgres'
+    );
 
-    const candidates = Array.from(this.nodes.values()).filter((n) => {
-      if (!n.config.configured || n.config.backendKind !== 'postgres') return false;
-      if (targetPool === 'both') {
-        return n.config.poolGroup === 'site_data' || n.config.poolGroup === 'panel_data';
-      }
-      return n.config.poolGroup === targetPool;
-    });
-
-    candidates.sort((a, b) => {
-      if (a.config.poolGroup !== b.config.poolGroup) {
-        return a.config.poolGroup === 'site_data' ? -1 : 1;
-      }
-      return a.config.slotIndex - b.config.slotIndex;
-    });
+    candidates.sort((a, b) => a.config.slotIndex - b.config.slotIndex || a.config.id.localeCompare(b.config.id));
 
     return candidates.map((node) => ({
       nodeId: node.config.id,
@@ -940,8 +936,7 @@ export class DatabaseManager {
     routingKey: string,
     payloadBytes = 0
   ): ShardNodeSnapshot | null {
-    const ring = this.rings.get(poolGroup);
-    if (!ring) return null;
+    const ring = this.getRingForPool(poolGroup);
     const snapshots = this.getPoolSnapshots(poolGroup);
     const { target } = ring.selectWriteTarget(routingKey, snapshots, payloadBytes);
     return target;
@@ -1196,7 +1191,7 @@ export class DatabaseManager {
             (s) => s.availableForWrite && !triedNodeIds.has(s.config.id)
           );
           if (candidates.length > 0) {
-            const ring = this.rings.get(params.poolGroup)!;
+            const ring = this.getRingForPool(params.poolGroup);
             const { target } = ring.selectWriteTarget(
               `${params.entityType}:${recordId}:fallback:${attempt}`,
               candidates,
@@ -1533,7 +1528,7 @@ export class DatabaseManager {
    * without modifying or deleting any data.
    */
   planRebalance(poolGroup: PoolGroup, maxMoves = 500): RebalancePlan {
-    const ring = this.rings.get(poolGroup)!;
+    const ring = this.getRingForPool(poolGroup);
     const snapshots = this.getPoolSnapshots(poolGroup).filter((n) => n.availableForWrite);
     const allowedIds = new Set(snapshots.map((n) => n.config.id));
 
@@ -1767,12 +1762,19 @@ export class DatabaseManager {
 
     const pools = POOL_GROUP_SPECS.map((spec) => {
       const nodes = this.getPoolSnapshots(spec.id);
-      const ring = this.rings.get(spec.id)!;
+      const ring = this.getRingForPool(spec.id);
+      const configuredCount = nodes.filter((n) => n.config.configured).length;
+      const poolConfigSource: 'storage_config_database' | 'storage_config_object_storage' | 'unconfigured' =
+        configuredCount === 0
+          ? 'unconfigured'
+          : spec.supportsObjectStorage
+            ? 'storage_config_object_storage'
+            : 'storage_config_database';
       return {
         spec,
-        configSource: this.poolConfigSources.get(spec.id) ?? 'unconfigured',
+        configSource: poolConfigSource,
         nodes,
-        totalConfiguredNodes: nodes.filter((n) => n.config.configured).length,
+        totalConfiguredNodes: configuredCount,
         healthyNodes: nodes.filter((n) => n.status === 'healthy').length,
         degradedNodes: nodes.filter((n) => n.status === 'degraded' || n.status === 'draining').length,
         offlineNodes: nodes.filter((n) => n.status === 'offline').length,
@@ -1784,17 +1786,13 @@ export class DatabaseManager {
       };
     });
 
-    const sourceSet = new Set(pools.map((p) => p.configSource));
-    const hasPg = sourceSet.has('storage_config');
-    const hasS3 = sourceSet.has('s3_env');
+    const postgresDatabases = this.getPoolSnapshots('site_data');
+    const objectStorages = this.getPoolSnapshots('site_media');
+
     const overallConfigSource: ShardingMonitoringSnapshot['configSource'] =
-      hasPg && hasS3
-        ? 'hybrid'
-        : hasPg
-          ? 'storage_config'
-          : hasS3
-            ? 's3_env'
-            : 'unconfigured';
+      configuredRealShards.length > 0 || this.parsedStorageConfig.present
+        ? 'storage_config'
+        : 'unconfigured';
 
     return {
       generatedAt: new Date().toISOString(),
@@ -1802,6 +1800,9 @@ export class DatabaseManager {
       legacyFallbackActive: false,
       configSource: overallConfigSource,
       storageConfigStatus: buildSafeStorageConfigSummary(this.parsedStorageConfig),
+      postgresDatabases,
+      objectStorages,
+      postgresEnvStatus: this.parsedStorageConfig.postgresSlots,
       objectStorageEnvStatus: this.parsedStorageConfig.objectStorageSlots,
       consistencyDisclaimerAr:
         'العمليات متعددة القواعد تعتمد على نمط Saga التعويضي ومفاتيح Idempotency، ولا تدّعي معاملات ذرية 2PC موحدة عبر قواعد بيانات مستقلة.',
@@ -1825,14 +1826,14 @@ let singletonManager: DatabaseManager | null = null;
 
 export function getDatabaseManager(): DatabaseManager {
   if (!singletonManager) {
-    singletonManager = new DatabaseManager(process.env);
+    singletonManager = new DatabaseManager();
   }
   return singletonManager;
 }
 
 export async function runStartupShardingInit(): Promise<SchemaInspectionReport | null> {
   const manager = getDatabaseManager();
-  manager.syncFromEnv(process.env);
+  manager.syncFromEnv();
   const snapshot = manager.getMonitoringSnapshot();
   if (snapshot.storageConfigStatus.present && !snapshot.storageConfigStatus.valid) {
     console.warn(

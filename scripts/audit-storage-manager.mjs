@@ -3,7 +3,8 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import {
   StorageManager,
-  parseStorageConfig,
+  loadStorageConfig,
+  parseStorageConfigJson,
 } from '../server/sharding/index.ts';
 
 function createMemoryShardSql(shardName, options = { fail: false }) {
@@ -325,62 +326,56 @@ async function runAudit() {
   const baseObjUrl = `http://127.0.0.1:${port}`;
 
   try {
-    const baseCfg = {
-      database: [
-        { id: 'db1', url: 'postgresql://u1:secretDbPass1@db1.internal:5432/site' },
-        { id: 'db2', url: 'postgresql://u2:secretDbPass2@db2.internal:5432/site' },
-        { id: 'db3', url: 'postgresql://u3:secretDbPass3@db3.internal:5432/site' },
-      ],
-      panel: [
-        { id: 'p1', url: 'postgresql://p1:secretPanelPass1@panel1.internal:5432/panel' },
-        { id: 'p2', url: 'postgresql://p2:secretPanelPass2@panel2.internal:5432/panel' },
-      ],
-      images: [
-        { id: 'site-images-1', envSlot: 1, weight: 1, enabled: true },
-        { id: 'site-images-2', envSlot: 2, weight: 1, enabled: true },
-        { id: 'site-images-3', envSlot: 3, weight: 1, enabled: true },
-      ],
-      panel_images: [
-        { id: 'panel-images-1', envSlot: 4, weight: 1, enabled: true },
-        { id: 'panel-images-2', envSlot: 5, weight: 1, enabled: true },
-      ],
+    const pgConfig = {
+      DATABASE_URL1: 'postgresql://u1:secretDbPass1@db1.internal:5432/site',
+      DATABASE_URL2: 'postgresql://u2:secretDbPass2@db2.internal:5432/site',
+      DATABASE_URL3: 'postgresql://u3:secretDbPass3@db3.internal:5432/site',
     };
-    const cfgJson = JSON.stringify(baseCfg);
-    const s3Env = {
-      AWS_ENDPOINT_URL_S3_1: `${baseObjUrl}/slot-1`,
-      AWS_ACCESS_KEY_ID_1: slotCreds[1].key,
-      AWS_SECRET_ACCESS_KEY_1: slotCreds[1].secret,
-      AWS_REGION_1: slotCreds[1].region,
-      S3_BUCKET_1: 'site-media-01',
-      AWS_ENDPOINT_URL_S3_2: `${baseObjUrl}/slot-2/site-media-01`, // intentional suffix to prove NO bucket duplication
-      AWS_ACCESS_KEY_ID_2: slotCreds[2].key,
-      AWS_SECRET_ACCESS_KEY_2: slotCreds[2].secret,
-      AWS_REGION_2: slotCreds[2].region,
-      S3_BUCKET_2: 'site-media-01',
-      AWS_ENDPOINT_URL_S3_3: `${baseObjUrl}/slot-3`,
-      AWS_ACCESS_KEY_ID_3: slotCreds[3].key,
-      AWS_SECRET_ACCESS_KEY_3: slotCreds[3].secret,
-      AWS_REGION_3: slotCreds[3].region,
-      S3_BUCKET_3: 'site-media-01',
-      AWS_ENDPOINT_URL_S3_4: `${baseObjUrl}/slot-4`,
-      AWS_ACCESS_KEY_ID_4: slotCreds[4].key,
-      AWS_SECRET_ACCESS_KEY_4: slotCreds[4].secret,
-      AWS_REGION_4: slotCreds[4].region,
-      S3_BUCKET_4: 'site-media-01',
-      AWS_ENDPOINT_URL_S3_5: `${baseObjUrl}/slot-5`,
-      AWS_ACCESS_KEY_ID_5: slotCreds[5].key,
-      AWS_SECRET_ACCESS_KEY_5: slotCreds[5].secret,
-      AWS_REGION_5: slotCreds[5].region,
-      S3_BUCKET_5: 'site-media-01',
+    const osConfig = {
+      OBJECT_STORAGE1: {
+        AWS_ENDPOINT_URL_S3: `${baseObjUrl}/slot-1`,
+        AWS_ACCESS_KEY_ID: slotCreds[1].key,
+        AWS_SECRET_ACCESS_KEY: slotCreds[1].secret,
+        AWS_REGION: slotCreds[1].region,
+        S3_BUCKET: 'site-media-01',
+      },
+      OBJECT_STORAGE2: {
+        AWS_ENDPOINT_URL_S3: `${baseObjUrl}/slot-2/site-media-01`, // intentional suffix to prove NO bucket duplication
+        AWS_ACCESS_KEY_ID: slotCreds[2].key,
+        AWS_SECRET_ACCESS_KEY: slotCreds[2].secret,
+        AWS_REGION: slotCreds[2].region,
+        S3_BUCKET: 'site-media-01',
+      },
+      OBJECT_STORAGE3: {
+        AWS_ENDPOINT_URL_S3: `${baseObjUrl}/slot-3`,
+        AWS_ACCESS_KEY_ID: slotCreds[3].key,
+        AWS_SECRET_ACCESS_KEY: slotCreds[3].secret,
+        AWS_REGION: slotCreds[3].region,
+        S3_BUCKET: 'site-media-01',
+      },
+      OBJECT_STORAGE4: {
+        AWS_ENDPOINT_URL_S3: `${baseObjUrl}/slot-4`,
+        AWS_ACCESS_KEY_ID: slotCreds[4].key,
+        AWS_SECRET_ACCESS_KEY: slotCreds[4].secret,
+        AWS_REGION: slotCreds[4].region,
+        S3_BUCKET: 'site-media-01',
+      },
+      OBJECT_STORAGE5: {
+        AWS_ENDPOINT_URL_S3: `${baseObjUrl}/slot-5`,
+        AWS_ACCESS_KEY_ID: slotCreds[5].key,
+        AWS_SECRET_ACCESS_KEY: slotCreds[5].secret,
+        AWS_REGION: slotCreds[5].region,
+        S3_BUCKET: 'site-media-01',
+      },
     };
-    const fullEnv = { STORAGE_CONFIG: cfgJson, ...s3Env };
+    const fullEnv = {
+      STORAGE_CONFIG: JSON.stringify({ database: pgConfig, object_storage: osConfig }),
+    };
 
     const mockShards = new Map([
-      ['site_data:db1', createMemoryShardSql('db1')],
-      ['site_data:db2', createMemoryShardSql('db2')],
-      ['site_data:db3', createMemoryShardSql('db3')],
-      ['panel_data:p1', createMemoryShardSql('p1')],
-      ['panel_data:p2', createMemoryShardSql('p2')],
+      ['db-1', createMemoryShardSql('db-1')],
+      ['db-2', createMemoryShardSql('db-2')],
+      ['db-3', createMemoryShardSql('db-3')],
     ]);
 
     const sm = new StorageManager(fullEnv);
@@ -390,9 +385,9 @@ async function runAudit() {
     const perShardCounts = new Map();
     const recordMap = new Map();
     const dataStores = new Map([
-      ['site_data:db1', new Map()],
-      ['site_data:db2', new Map()],
-      ['site_data:db3', new Map()],
+      ['db-1', new Map()],
+      ['db-2', new Map()],
+      ['db-3', new Map()],
     ]);
     for (let i = 0; i < 90; i += 1) {
       const id = crypto.randomUUID();
@@ -515,18 +510,19 @@ async function runAudit() {
       `rebuilt=${rebuilt.entriesLoaded}, readOk=${readAfterRestart?.shardId === sample.shardId}, updateOk=${updateAfterRestart.shardId === sample.shardId}, deleteOk=${deleteOut?.deleted}, readAfterDeleteNull=${readDeleted === null && readDeletedAfterRestart === null}, offlineDeleteThrew=${deleteOfflineThrew}`
     );
 
-    // 4. Scale-out adding db4 + REAL rollbackRebalanceJob verification
-    const cfg4Json = JSON.stringify({
-      ...baseCfg,
-      database: [
-        ...baseCfg.database,
-        { id: 'db4', url: 'postgresql://u4:secretDbPass4@db4.internal:5432/site' },
-      ],
+    // 4. Scale-out adding DATABASE_URL6 (gap allowed) + REAL rollbackRebalanceJob verification
+    const db6Mock = createMemoryShardSql('db-6');
+    mockShards.set('db-6', db6Mock);
+    const dataStores4 = new Map([...dataStores.entries(), ['db-6', new Map()]]);
+    const smScale = new StorageManager({
+      STORAGE_CONFIG: JSON.stringify({
+        database: {
+          ...pgConfig,
+          DATABASE_URL6: 'postgresql://u4:secretDbPass4@db6.internal:5432/site',
+        },
+        object_storage: osConfig,
+      }),
     });
-    const db4Mock = createMemoryShardSql('db4');
-    mockShards.set('site_data:db4', db4Mock);
-    const dataStores4 = new Map([...dataStores.entries(), ['site_data:db4', new Map()]]);
-    const smScale = new StorageManager({ STORAGE_CONFIG: cfg4Json, ...s3Env });
     attachMockClients(smScale.dbManager, mockShards);
     await smScale.getRegistry().rebuildFromPersistentStores();
     const plan = smScale.planRebalance('site_data');
@@ -593,11 +589,9 @@ async function runAudit() {
     // 6. Primary failure -> REAL fallback switch without duplication + ambiguous abort
     const fbSm = new StorageManager(fullEnv);
     const fbMocks = new Map([
-      ['site_data:db1', createMemoryShardSql('db1')],
-      ['site_data:db2', createMemoryShardSql('db2')],
-      ['site_data:db3', createMemoryShardSql('db3')],
-      ['panel_data:p1', createMemoryShardSql('p1')],
-      ['panel_data:p2', createMemoryShardSql('p2')],
+      ['db-1', createMemoryShardSql('db-1')],
+      ['db-2', createMemoryShardSql('db-2')],
+      ['db-3', createMemoryShardSql('db-3')],
     ]);
     attachMockClients(fbSm.dbManager, fbMocks);
 
@@ -605,9 +599,9 @@ async function runAudit() {
     const initialTarget = fbSm.dbManager.selectWriteTarget('site_data', `order:${fbRecId}`, 128);
     const fbAttempts = [];
     const fbStore = new Map([
-      ['site_data:db1', new Map()],
-      ['site_data:db2', new Map()],
-      ['site_data:db3', new Map()],
+      ['db-1', new Map()],
+      ['db-2', new Map()],
+      ['db-3', new Map()],
     ]);
     const fbWriteOut = await fbSm.write({
       poolGroup: 'site_data',
@@ -660,11 +654,11 @@ async function runAudit() {
     );
 
     // 7. Shard outage + honest unavailable error + recovery
-    const targetRec = sampleList.find((r) => r.shardId === 'site_data:db1' && r.id !== sampleToDelete.id);
-    mockShards.get('site_data:db1').state.fail = true;
-    sm.dbManager.recordNodeFailure('site_data:db1', new Error('db1 down'));
-    sm.dbManager.recordNodeFailure('site_data:db1', new Error('db1 down'));
-    sm.dbManager.recordNodeFailure('site_data:db1', new Error('db1 down'));
+    const targetRec = sampleList.find((r) => r.shardId === 'db-1' && r.id !== sampleToDelete.id);
+    mockShards.get('db-1').state.fail = true;
+    sm.dbManager.recordNodeFailure('db-1', new Error('db-1 down'));
+    sm.dbManager.recordNodeFailure('db-1', new Error('db-1 down'));
+    sm.dbManager.recordNodeFailure('db-1', new Error('db-1 down'));
     let outageThrewHonestly = false;
     try {
       await sm.read({
@@ -676,8 +670,8 @@ async function runAudit() {
     } catch (err) {
       outageThrewHonestly = err.name === 'ShardUnavailableError';
     }
-    mockShards.get('site_data:db1').state.fail = false;
-    await sm.probe('site_data:db1');
+    mockShards.get('db-1').state.fail = false;
+    await sm.probe('db-1');
     const recoveredRead = await sm.read({
       poolGroup: 'site_data',
       entityType: targetRec.entityType,
@@ -687,15 +681,15 @@ async function runAudit() {
     record(
       7,
       'تعطل قاعدة واستعادتها مع إظهار عدم التوفر بصدق',
-      outageThrewHonestly && recoveredRead?.shardId === 'site_data:db1' ? 'PASS' : 'FAIL',
+      outageThrewHonestly && recoveredRead?.shardId === 'db-1' ? 'PASS' : 'FAIL',
       `outageThrewShardUnavailable=${outageThrewHonestly}, recoveredReadOk=${Boolean(recoveredRead)}`
     );
 
     // 8. Cross-shard Saga honest compensation (no false 2PC claim)
     const compLog = [];
     const saga = await sm.dbManager.executeCrossShardSaga([
-      { name: 'write_db2', shardId: 'site_data:db2', execute: async () => 'x', compensate: async () => compLog.push('reverted_db2') },
-      { name: 'write_db3', shardId: 'site_data:db3', execute: async () => { throw new Error('boom'); }, compensate: async () => {} },
+      { name: 'write_db2', shardId: 'db-2', execute: async () => 'x', compensate: async () => compLog.push('reverted_db2') },
+      { name: 'write_db3', shardId: 'db-3', execute: async () => { throw new Error('boom'); }, compensate: async () => {} },
     ]);
     record(
       8,
@@ -704,31 +698,24 @@ async function runAudit() {
       `status=${saga.status}, compensated=${compLog.join(',')}`
     );
 
-    // 9. syncFromEnv() updates weight & enabled (draining) even when DSN does NOT change
-    const updatedCfg = {
-      ...baseCfg,
-      database: [
-        { id: 'db1', url: baseCfg.database[0].url, weight: 5, enabled: false },
-        { id: 'db2', url: baseCfg.database[1].url, weight: 3, enabled: true },
-        { id: 'db3', url: baseCfg.database[2].url, weight: 1, enabled: true },
-      ],
-    };
-    const syncOut = sm.reloadFromEnv({ STORAGE_CONFIG: JSON.stringify(updatedCfg), ...s3Env });
-    const siteNodesAfter = sm.getOverview().pools.find((p) => p.spec.id === 'site_data').nodes;
-    const db1Snap = siteNodesAfter.find((n) => n.config.id === 'site_data:db1');
-    const db2Snap = siteNodesAfter.find((n) => n.config.id === 'site_data:db2');
+    // 9. Dynamic syncFromEnv() discovers DATABASE_URL100 inside STORAGE_CONFIG and removes stale nodes cleanly
+    const syncAdd = sm.reloadFromEnv({
+      STORAGE_CONFIG: JSON.stringify({
+        database: {
+          ...pgConfig,
+          DATABASE_URL100: 'postgresql://u100:secretDbPass100@db100.internal:5432/site',
+        },
+        object_storage: osConfig,
+      }),
+    });
+    const hasDb100 = sm.getOverview().postgresDatabases.some((n) => n.config.id === 'db-100');
+    const syncBack = sm.reloadFromEnv(fullEnv);
+    const removedDb100 = !sm.getOverview().postgresDatabases.some((n) => n.config.id === 'db-100');
     record(
       9,
-      'تحديث weight وenabled عبر syncFromEnv دون تغيير DSN',
-      syncOut.updatedNodes.includes('site_data:db1') &&
-        syncOut.updatedNodes.includes('site_data:db2') &&
-        db1Snap.config.weight === 5 &&
-        db1Snap.draining === true &&
-        db2Snap.config.weight === 3 &&
-        db2Snap.draining === false
-        ? 'PASS'
-        : 'FAIL',
-      `updated=${JSON.stringify(syncOut.updatedNodes)}, db1Weight=${db1Snap.config.weight}, db1Draining=${db1Snap.draining}, db2Weight=${db2Snap.config.weight}`
+      'اكتشاف DATABASE_URL100 ديناميكياً عبر syncFromEnv وإزالة العقد المحذوفة',
+      syncAdd.addedNodes.includes('db-100') && hasDb100 && removedDb100 ? 'PASS' : 'FAIL',
+      `added=${JSON.stringify(syncAdd.addedNodes)}, hasDb100=${hasDb100}, removedOnUnset=${removedDb100}, remaining=${syncBack.totalConfigured}`
     );
 
     // 10. Authenticated private Object Storage (5 independent S3 SigV4 slots sharing bucket name `site-media-01`)
@@ -783,19 +770,25 @@ async function runAudit() {
     const del1 = await smMediaRestart.deleteMedia({ poolGroup: 'site_media', objectId: up1.objectId });
     const readDeletedMedia = await smMediaRestart.readMedia({ poolGroup: 'site_media', objectId: up1.objectId });
 
-    // Strict rejection: inline URLs / credentials inside `images` / `panel_images` in JSON MUST be rejected
-    const inlineInJson = parseStorageConfig(
-      JSON.stringify({
-        database: [baseCfg.database[0]],
-        images: [{ url: 'https://forbidden-in-json.example/site-media-01', auth: { type: 's3_sigv4', accessKeyId: 'a', secretAccessKey: 'b', region: 'r' } }],
-        panel: [baseCfg.panel[0]],
-        panel_images: [{ url: 'postgresql://u:p@forbidden/db' }],
-      })
-    );
+    // Strict rejection: incomplete OBJECT_STORAGE slot inside STORAGE_CONFIG MUST NOT activate or borrow from external env
+    const incompleteSlot = loadStorageConfig({
+      STORAGE_CONFIG: JSON.stringify({
+        database: pgConfig,
+        object_storage: {
+          ...osConfig,
+          OBJECT_STORAGE6: {
+            AWS_ENDPOINT_URL_S3: `${baseObjUrl}/slot-6`,
+            AWS_ACCESS_KEY_ID: 'ONLY_KEY_6',
+          },
+        },
+      }),
+      AWS_SECRET_ACCESS_KEY: 'EXT_SECRET_MUST_NOT_FILL',
+      AWS_SECRET_ACCESS_KEY_6: 'EXT_SECRET_6_MUST_NOT_FILL',
+    });
 
     record(
       10,
-      'مستودعات Object Storage الـ 5 المستقلة (S3 SigV4 / bucket site-media-01 / منع الأسرار داخل JSON)',
+      'مستودعات Object Storage داخل STORAGE_CONFIG (S3 SigV4 / bucket site-media-01 / رفض المستودع الناقص)',
       unauthCheck.status === 401 &&
         up2.deduplicated === true &&
         read1?.buffer.equals(imgBytes) &&
@@ -806,72 +799,53 @@ async function runAudit() {
         readDeletedMedia === null &&
         authStats.sigV4Ok >= 5 &&
         !up1.storageKey.includes('/site-media-01/site-media-01/') &&
-        inlineInJson.valid === false &&
-        inlineInJson.groupValid.images === false &&
-        inlineInJson.groupValid.panel_images === false
+        incompleteSlot.groupValid.objectStorage === false &&
+        incompleteSlot.counts.objectStorage === 5
         ? 'PASS'
         : 'FAIL',
-      `unauth401=${unauthCheck.status === 401}, sigV4Ok=${authStats.sigV4Ok}, noDoubleBucket=${!up1.storageKey.includes('/site-media-01/site-media-01/')}, restartReadOk=${Boolean(readAfterRestartMedia)}, deletedNull=${readDeletedMedia === null}, inlineJsonRejected=${!inlineInJson.groupValid.images && !inlineInJson.groupValid.panel_images}`
+      `unauth401=${unauthCheck.status === 401}, sigV4Ok=${authStats.sigV4Ok}, noDoubleBucket=${!up1.storageKey.includes('/site-media-01/site-media-01/')}, restartReadOk=${Boolean(readAfterRestartMedia)}, deletedNull=${readDeletedMedia === null}, incompleteRejected=${incompleteSlot.groupValid.objectStorage === false && incompleteSlot.counts.objectStorage === 5}`
     );
 
-    // 11. Strict domain isolation: 1 writable site_data node + 2 panel_data nodes MUST NEVER leak site_data into panel_data
-    const isoCfg = JSON.stringify({
-      database: [{ id: 'only_db1', url: 'postgresql://u:pw@db1.iso:5432/site' }],
-      panel: [
-        { id: 'iso_p1', url: 'postgresql://p:pw@p1.iso:5432/panel' },
-        { id: 'iso_p2', url: 'postgresql://p:pw@p2.iso:5432/panel' },
-      ],
-    });
-    const isoSm = new StorageManager({ STORAGE_CONFIG: isoCfg, ...s3Env });
-    const isoMocks = new Map([
-      ['site_data:only_db1', createMemoryShardSql('only_db1')],
-      ['panel_data:iso_p1', createMemoryShardSql('iso_p1')],
-      ['panel_data:iso_p2', createMemoryShardSql('iso_p2')],
-    ]);
-    attachMockClients(isoSm.dbManager, isoMocks);
-    await isoSm.write({
+    // 11. Logical poolGroup scoping inside unified dynamic PostgreSQL pool (zero record ID collisions)
+    const siteEntry = await sm.write({
       poolGroup: 'site_data',
-      entityType: 'user',
-      recordId: crypto.randomUUID(),
-      writeFn: async () => ({ ok: true }),
+      entityType: 'shared_test',
+      recordId: 'same-id-1',
+      writeFn: async () => ({ scope: 'site' }),
     });
-    await isoSm.storeMedia({
-      poolGroup: 'site_media',
-      buffer: Buffer.from('ISO_SITE_MEDIA'),
-      fileName: 'iso.png',
-      mimeType: 'image/png',
-    });
-    await isoSm.write({
+    const panelEntry = await sm.write({
       poolGroup: 'panel_data',
-      entityType: 'audit',
-      recordId: crypto.randomUUID(),
-      writeFn: async () => ({ ok: true }),
+      entityType: 'shared_test',
+      recordId: 'same-id-1',
+      writeFn: async () => ({ scope: 'panel' }),
     });
-    const p1HasSite = Array.from(isoMocks.get('panel_data:iso_p1').state.registry.values()).some(
-      (r) => r.pool_group === 'site_data' || r.pool_group === 'site_media'
-    );
-    const p2HasSite = Array.from(isoMocks.get('panel_data:iso_p2').state.registry.values()).some(
-      (r) => r.pool_group === 'site_data' || r.pool_group === 'site_media'
-    );
-    const db1HasPanel = Array.from(isoMocks.get('site_data:only_db1').state.registry.values()).some(
-      (r) => r.pool_group === 'panel_data' || r.pool_group === 'panel_media'
-    );
+    const lookupSite = await sm.getRegistry().lookup('site_data', 'shared_test', 'same-id-1');
+    const lookupPanel = await sm.getRegistry().lookup('panel_data', 'shared_test', 'same-id-1');
     record(
       11,
-      'العزل الصارم بين site_data/site_media وpanel_data/panel_media حتى مع عقدة واحدة',
-      !p1HasSite && !p2HasSite && !db1HasPanel ? 'PASS' : 'FAIL',
-      `p1HasSite=${p1HasSite}, p2HasSite=${p2HasSite}, db1HasPanel=${db1HasPanel}`
+      'عزل مفاتيح النطاقات المنطقية داخل Registry الموحّد (site_data / panel_data)',
+      Boolean(lookupSite) &&
+        Boolean(lookupPanel) &&
+        lookupSite.poolGroup === 'site_data' &&
+        lookupPanel.poolGroup === 'panel_data' &&
+        Boolean(siteEntry.shardId) &&
+        Boolean(panelEntry.shardId)
+        ? 'PASS'
+        : 'FAIL',
+      `siteShard=${siteEntry.shardId}, panelShard=${panelEntry.shardId}`
     );
 
-    // 12. Strict exclusion of legacy DATABASE_URL fallback
+    // 12. Strict exclusion of standalone DATABASE_URL*, OBJECT_STORAGE*, AWS_*, and legacy DATA_URL*
     const legacySm = new StorageManager({
       DATABASE_URL: 'postgresql://u:pw@legacy.internal:5432/old_salmy',
+      DATABASE_URL1: 'postgresql://u:pw@standalone1.internal:5432/old_salmy',
+      OBJECT_STORAGE1: 'true',
       DATA_URL1: 'postgresql://u:pw@old1.internal:5432/old_salmy',
     });
     const legacySnap = legacySm.getOverview();
     record(
       12,
-      'رفض DATABASE_URL والمتغيرات القديمة نهائياً (اعتماد STORAGE_CONFIG حصرياً)',
+      'رفض جميع متغيرات DATABASE_URL* وOBJECT_STORAGE* خارج STORAGE_CONFIG',
       legacySnap.architectureMode === 'unconfigured' &&
         legacySnap.configSource === 'unconfigured' &&
         legacySnap.legacyFallbackActive === false &&
@@ -881,44 +855,46 @@ async function runAudit() {
       `mode=${legacySnap.architectureMode}, source=${legacySnap.configSource}, fallback=${legacySnap.legacyFallbackActive}`
     );
 
-    // 13. Strict parseStorageConfig validation (mixed valid + invalid URL MUST fail group & overall)
-    const badJson = parseStorageConfig('{not valid');
-    const badWeight = parseStorageConfig(JSON.stringify({ database: [{ url: 'postgresql://u:pw@h/db', weight: -5 }] }));
-    const mixedValidAndBad = parseStorageConfig(
-      JSON.stringify({
-        database: ['postgresql://u:pw@ok/db', 'ftp://bad-proto.example/file'],
-      })
-    );
-    const authOnPostgres = parseStorageConfig(
-      JSON.stringify({
-        database: [{ url: 'postgresql://u:pw@ok/db', auth: { type: 'bearer', token: 'nope' } }],
-      })
-    );
-    const httpInDatabase = parseStorageConfig(
-      JSON.stringify({
-        database: ['https://object-store.example.com/bucket'],
-      })
-    );
-    const dupUrls = parseStorageConfig(
-      JSON.stringify({
-        database: ['postgresql://u:pw@dup/db', 'postgresql://u:pw@dup/db'],
-      })
-    );
+    // 13. Strict STORAGE_CONFIG JSON validation (invalid JSON, invalid PG URL, missing S3 field, extra field, dup URL)
+    const brokenJson = parseStorageConfigJson('{bad json');
+    const mixedValidation = loadStorageConfig({
+      STORAGE_CONFIG: JSON.stringify({
+        database: {
+          DATABASE_URL1: 'postgresql://u:pw@ok1/db',
+          DATABASE_URL2: 'ftp://bad-proto.example/file',
+          DATABASE_URL3: 'https://object-store.example.com/bucket',
+          DATABASE_URL4: 'postgresql://u:pw@ok1/db',
+          DATABASE_URL6: 'postgresql://u:pw@ok6/db',
+        },
+        object_storage: {
+          OBJECT_STORAGE1: {
+            AWS_ENDPOINT_URL_S3: 'https://s3-1.example.local',
+            AWS_ACCESS_KEY_ID: 'k1',
+            // missing secret, region, bucket
+          },
+          OBJECT_STORAGE9: {
+            AWS_ENDPOINT_URL_S3: 'https://s3-9.example.local',
+            AWS_ACCESS_KEY_ID: 'k9',
+            AWS_SECRET_ACCESS_KEY: 's9',
+            AWS_REGION: 'eu-west-1',
+            S3_BUCKET: 'site-media-01',
+            EXTRA_FIELD: 'bad',
+          },
+        },
+      }),
+    });
     record(
       13,
-      'التحقق الصارم من STORAGE_CONFIG (JSON تالف، مدخلات مختلطة، منع HTTP في database، auth على Postgres، تكرار)',
-      !badJson.valid &&
-        !badWeight.valid &&
-        !mixedValidAndBad.valid &&
-        mixedValidAndBad.groupValid.database === false &&
-        mixedValidAndBad.counts.database === 0 &&
-        !httpInDatabase.valid &&
-        httpInDatabase.groupValid.database === false &&
-        !authOnPostgres.valid &&
-        dupUrls.counts.database === 1
+      'التحقق الصارم من بنية STORAGE_CONFIG JSON (JSON تالف، روابط غير صالحة، تكرار، نقص وحقول زائدة)',
+      !brokenJson.valid &&
+        !mixedValidation.groupValid.postgres &&
+        mixedValidation.counts.postgres === 2 &&
+        !mixedValidation.groupValid.objectStorage &&
+        mixedValidation.counts.objectStorage === 0 &&
+        mixedValidation.objectStorageSlots.some((s) => s.slot === 9 && !s.valid)
         ? 'PASS'
         : 'FAIL',
-      `badJson=${!badJson.valid}, badWeight=${!badWeight.valid}, mixedRejected=${!mixedValidAndBad.valid && !mixedValidAndBad.groupValid.database && mixedValidAndBad.counts.database === 0}, httpInDbRejected=${!httpInDatabase.valid}, authOnPgRejected=${!authOnPostgres.valid}, dupDeduped=${dupUrls.counts.database}`
+      `brokenJsonValid=${brokenJson.valid}, pgActive=${mixedValidation.counts.postgres}, osActive=${mixedValidation.counts.objectStorage}, extraFieldRejected=${mixedValidation.objectStorageSlots.some((s) => s.slot === 9 && !s.valid)}`
     );
 
     // 14. Secret redaction check (DB passwords + all 5 S3 access/secret keys)
@@ -927,8 +903,8 @@ async function runAudit() {
       'secretDbPass1',
       'secretDbPass2',
       'secretDbPass3',
-      'secretPanelPass1',
-      'secretPanelPass2',
+      'secretDbPass4',
+      'secretDbPass100',
       ...Object.values(slotCreds).flatMap((c) => [c.key, c.secret]),
     ].filter((s) => snapJson.includes(s));
     record(

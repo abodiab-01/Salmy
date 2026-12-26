@@ -51,11 +51,10 @@ export function registerShardingAdminRoutes(app: Express, deps: ShardingRouteDep
     res.json(storage.getOverview());
   });
 
-  // Safe non-persisting validator for admins testing a STORAGE_CONFIG JSON payload
-  app.post('/api/admin/sharding/validate-config', requireAdmin, (req: Request, res: Response) => {
-    const raw = typeof req.body?.rawJson === 'string' ? req.body.rawJson : '';
+  // Safe redacted validator for the active STORAGE_CONFIG JSON (never exposes secrets)
+  app.post('/api/admin/sharding/validate-config', requireAdmin, (_req: Request, res: Response) => {
     const storage = getStorageManager();
-    res.json(storage.validateRawConfig(raw));
+    res.json(storage.validateEnv());
   });
 
   // Safe non-destructive schema inspection (dry_run by default; apply_missing creates only missing metadata tables/indexes)
@@ -69,7 +68,7 @@ export function registerShardingAdminRoutes(app: Express, deps: ShardingRouteDep
     const mode = parsed.data.applyMissing ? 'apply_missing' : 'dry_run';
     try {
       const manager = getDatabaseManager();
-      manager.syncFromEnv(process.env);
+      manager.syncFromEnv();
       const report = await manager.inspectAllSchemas(mode);
 
       await writeAdminAuditLog({
@@ -94,7 +93,7 @@ export function registerShardingAdminRoutes(app: Express, deps: ShardingRouteDep
     }
     try {
       const manager = getDatabaseManager();
-      manager.syncFromEnv(process.env);
+      manager.syncFromEnv();
       const nodes = await manager.probeNodes(parsed.data.nodeId);
       res.json({ ok: true, nodes, snapshot: manager.getMonitoringSnapshot() });
     } catch {
@@ -158,7 +157,7 @@ export function registerShardingAdminRoutes(app: Express, deps: ShardingRouteDep
       return;
     }
     const manager = getDatabaseManager();
-    manager.syncFromEnv(process.env);
+    manager.syncFromEnv();
     const plan = manager.planRebalance(parsed.data.poolGroup as PoolGroup, parsed.data.maxMoves ?? 500);
     res.json(plan);
   });

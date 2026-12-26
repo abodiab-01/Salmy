@@ -268,7 +268,7 @@ try {
   const { RealtimeHubDO } = await import(pathToFileURL(bundlePath).href);
 
   const ctx = new MockDOState();
-  const env = { NODE_ENV: 'production', STORAGE_CONFIG: JSON.stringify({ database: [], panel: [] }) };
+  const env = { NODE_ENV: 'production' };
   const hub = new RealtimeHubDO(ctx, env);
 
   const upgrade = async (headers = {}) => {

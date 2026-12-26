@@ -13,6 +13,12 @@ export type CircuitState = 'closed' | 'open' | 'half_open';
 
 export type RegistryRecordStatus = 'active' | 'migrating' | 'deleted' | 'tombstoned';
 
+export type ConfigSourceKind =
+  | 'storage_config_database'
+  | 'storage_config_object_storage'
+  | 'storage_config'
+  | 'unconfigured';
+
 export interface PoolGroupSpec {
   id: PoolGroup;
   labelAr: string;
@@ -26,32 +32,36 @@ export const POOL_GROUP_SPECS: ReadonlyArray<PoolGroupSpec> = [
   {
     id: 'site_data',
     labelAr: 'بيانات الموقع العامة',
-    descriptionAr: 'توزيع المستخدمين والمحادثات والرسائل والإعدادات أفقياً عبر قواعد PostgreSQL (site-db-1..3) من STORAGE_CONFIG.',
-    envPrefixes: ['database'],
+    descriptionAr:
+      'توزيع المستخدمين والمحادثات والرسائل والإعدادات أفقياً عبر جميع قواعد PostgreSQL المعرّفة داخل STORAGE_CONFIG.database.',
+    envPrefixes: ['STORAGE_CONFIG.database'],
     requiredSlotNames: [],
     supportsObjectStorage: false,
   },
   {
     id: 'site_media',
     labelAr: 'صور الملفات والوسائط',
-    descriptionAr: 'تخزين صور الملفات ومرفقات الموقع عبر Object Storage (المستودعات 1 و2 و3 من متغيرات البيئة) دون تكرار ببصمة SHA-256.',
-    envPrefixes: ['images'],
+    descriptionAr:
+      'توزيع صور الملفات ومرفقات الموقع عبر جميع مستودعات Object Storage المعرّفة داخل STORAGE_CONFIG.object_storage مع تتبع الموقع في Registry وبصمة SHA-256.',
+    envPrefixes: ['STORAGE_CONFIG.object_storage'],
     requiredSlotNames: [],
     supportsObjectStorage: true,
   },
   {
     id: 'panel_data',
     labelAr: 'بيانات لوحة التحكم',
-    descriptionAr: 'توزيع بيانات لوحة التحكم وسجل التدقيق وسلة المحذوفات عبر قواعد PostgreSQL (panel-db-1..2) من STORAGE_CONFIG المستقلة تماماً.',
-    envPrefixes: ['panel'],
+    descriptionAr:
+      'توزيع بيانات لوحة التحكم وسجل التدقيق وسلة المحذوفات أفقياً عبر نفس مجموعة قواعد PostgreSQL داخل STORAGE_CONFIG.database دون تخصيص قاعدة لنوع واحد من البيانات.',
+    envPrefixes: ['STORAGE_CONFIG.database'],
     requiredSlotNames: [],
     supportsObjectStorage: false,
   },
   {
     id: 'panel_media',
     labelAr: 'صور ومرفقات لوحة التحكم',
-    descriptionAr: 'توزيع ملفات ومرفقات لوحة التحكم عبر Object Storage (المستودعات 4 و5 من متغيرات البيئة) دون تكرار.',
-    envPrefixes: ['panel_images'],
+    descriptionAr:
+      'توزيع ملفات ومرفقات لوحة التحكم عبر نفس مجموعة مستودعات Object Storage داخل STORAGE_CONFIG.object_storage مع تتبع موقع كل ملف في Registry.',
+    envPrefixes: ['STORAGE_CONFIG.object_storage'],
     requiredSlotNames: [],
     supportsObjectStorage: true,
   },
@@ -75,7 +85,7 @@ export interface ShardNodeConfig {
   region?: string;
   bucket?: string;
   envSlot?: number;
-  configSource?: 'storage_config' | 's3_env';
+  configSource?: 'storage_config_database' | 'storage_config_object_storage';
   authType?: 'none' | 'bearer' | 's3_sigv4';
 }
 
@@ -268,53 +278,69 @@ export interface SagaExecutionResult {
   note: string;
 }
 
-export interface ObjectStorageEnvSlotSummary {
+export interface PostgresEnvSlotSummary {
   slot: number;
-  poolGroup: Extract<PoolGroup, 'site_media' | 'panel_media'>;
-  configKey: 'images' | 'panel_images';
+  envKey: string;
   id: string;
   configured: boolean;
   valid: boolean;
+  duplicate: boolean;
+  redactedEndpoint: string;
+  errorAr: string | null;
+}
+
+export interface ObjectStorageEnvSlotSummary {
+  slot: number;
+  envKey: string;
+  id: string;
+  enabled: boolean;
+  configured: boolean;
+  valid: boolean;
+  duplicate: boolean;
   bucket: string | null;
   region: string | null;
   redactedEndpoint: string;
   missingKeys: string[];
+  errorAr: string | null;
 }
 
 export interface ShardingMonitoringSnapshot {
   generatedAt: string;
   architectureMode: 'sharded' | 'invalid_config' | 'unconfigured';
   legacyFallbackActive: boolean;
-  configSource: 'storage_config' | 's3_env' | 'hybrid' | 'unconfigured';
+  configSource: 'storage_config' | 'unconfigured';
   storageConfigStatus: {
     present: boolean;
     valid: boolean;
     parsedAt: string;
     totalEndpoints: number;
     counts: {
+      postgres: number;
+      objectStorage: number;
       database: number;
       images: number;
       panel: number;
       panel_images: number;
     };
-    groupValid?: {
-      database: boolean;
-      images: boolean;
-      panel: boolean;
-      panel_images: boolean;
+    groupValid: {
+      postgres: boolean;
+      objectStorage: boolean;
     };
     diagnostics: Array<{
       level: 'error' | 'warning';
-      group: 'database' | 'images' | 'panel' | 'panel_images' | 'root';
+      group: 'postgres' | 'object_storage' | 'root';
       messageAr: string;
     }>;
   };
-  objectStorageEnvStatus?: ObjectStorageEnvSlotSummary[];
+  postgresDatabases: ShardNodeSnapshot[];
+  objectStorages: ShardNodeSnapshot[];
+  postgresEnvStatus: PostgresEnvSlotSummary[];
+  objectStorageEnvStatus: ObjectStorageEnvSlotSummary[];
   consistencyDisclaimerAr: string;
   availabilityDisclaimerAr: string;
   pools: Array<{
     spec: PoolGroupSpec;
-    configSource: 'storage_config' | 's3_env' | 'unconfigured';
+    configSource: 'storage_config_database' | 'storage_config_object_storage' | 'unconfigured';
     nodes: ShardNodeSnapshot[];
     totalConfiguredNodes: number;
     healthyNodes: number;

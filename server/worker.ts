@@ -119,7 +119,7 @@ export default {
     ctx: ExecutionContext
   ): Promise<Response> {
     syncWorkerEnv(env);
-    getStorageManager().reloadFromEnv(process.env);
+    getStorageManager().reloadFromEnv();
     const url = new URL(request.url);
     const normalizedPath = url.pathname.replace(/\/+$/, '') || '/';
 

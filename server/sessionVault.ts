@@ -53,7 +53,7 @@ function deriveKeyRing(masterMaterial: Buffer, source: KeyRing['source']): KeyRi
  * 1) Uses SESSION_SECRET env var when configured (>= 16 chars) — highest priority.
  * 2) Otherwise atomically generates & persists a CSPRNG 32-byte key in PostgreSQL
  *    (app_settings) so sessions and encrypted 2FA secrets survive every redeploy.
- * 3) Falls back to ephemeral memory only when STORAGE_CONFIG is not configured yet.
+ * 3) Falls back to ephemeral memory only when PostgreSQL storage env vars are not configured yet.
  */
 export async function ensureSessionVaultReady(): Promise<void> {
   if (cachedKeys && cachedKeys.source !== 'ephemeral') {

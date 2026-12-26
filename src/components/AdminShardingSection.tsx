@@ -221,15 +221,15 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
 
   const modeLabel =
     overview?.architectureMode === 'sharded'
-      ? 'وضع التوزيع الأفقي نشط (حصري)'
+      ? 'وضع التوزيع الأفقي نشط (STORAGE_CONFIG)'
       : overview?.architectureMode === 'invalid_config'
-        ? 'إعداد STORAGE_CONFIG غير صالح'
-        : 'STORAGE_CONFIG غير مُعد';
+        ? 'خطأ في بنية STORAGE_CONFIG'
+        : 'متغير STORAGE_CONFIG غير مضبوط';
 
   const sourceBadgeLabel = (src?: string) => {
-    if (src === 'hybrid') return 'مصدر: STORAGE_CONFIG + متغيرات S3';
-    if (src === 'storage_config') return 'مصدر: STORAGE_CONFIG (PostgreSQL)';
-    if (src === 's3_env') return 'مصدر: متغيرات بيئة S3 (1..5)';
+    if (src === 'storage_config') return 'مصدر: STORAGE_CONFIG (JSON)';
+    if (src === 'storage_config_database') return 'STORAGE_CONFIG.database';
+    if (src === 'storage_config_object_storage') return 'STORAGE_CONFIG.object_storage';
     return 'غير مُعد';
   };
 
@@ -239,6 +239,11 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
     if (authType === 'none') return 'بدون مصادقة';
     return null;
   };
+
+  const pgNodes = overview?.postgresDatabases ?? [];
+  const osNodes = overview?.objectStorages ?? [];
+  const inactivePgSlots = (overview?.postgresEnvStatus ?? []).filter((s) => !s.valid);
+  const inactiveOsSlots = (overview?.objectStorageEnvStatus ?? []).filter((s) => !s.valid || !s.enabled);
 
   return (
     <div className="space-y-5">
@@ -271,7 +276,9 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
               )}
             </div>
             <p className="mt-1.5 text-[12px] text-[#525D6A]">
-              قواعد PostgreSQL (<span className="font-mono">database · panel</span>) تُقرأ حصرياً من <span className="font-mono font-semibold text-[#0D1117]">STORAGE_CONFIG</span>، ومستودعات Object Storage (<span className="font-mono">images: 1..3 · panel_images: 4..5</span>) تُقرأ من متغيرات البيئة المستقلة دون أي أسرار داخل JSON.
+              يقرأ النظام جميع قواعد PostgreSQL ومستودعات Object Storage حصرياً من متغير بيئة واحد فقط هو{' '}
+              <span className="font-mono font-semibold text-[#0D1117]">STORAGE_CONFIG</span>{' '}
+              بصيغة JSON، دون قراءة أي متغير تخزين مستقل خارج JSON ودون إظهار كلمات المرور أو مفاتيح AWS.
             </p>
           </div>
 
@@ -365,7 +372,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
           </div>
         )}
 
-        {/* STORAGE_CONFIG Validation Diagnostics */}
+        {/* Dynamic Environment Validation Diagnostics */}
         {overview?.storageConfigStatus && (
           <div
             className={`mt-3 rounded-lg border px-3 py-2.5 text-[11.5px] ${
@@ -379,11 +386,11 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
             <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
               <span>
                 {!overview.storageConfigStatus.present
-                  ? 'حالة STORAGE_CONFIG: غير مضبوط في متغيرات البيئة'
-                  : `حالة STORAGE_CONFIG: ${overview.storageConfigStatus.valid ? 'صالح بالكامل' : 'فشل التحقق'} (${overview.storageConfigStatus.totalEndpoints} عقدة)`}
+                  ? 'حالة STORAGE_CONFIG: غير مضبوط بعد'
+                  : `حالة التحقق من STORAGE_CONFIG: ${overview.storageConfigStatus.valid ? 'صالحة بالكامل' : 'توجد أخطاء أو إعدادات ناقصة'} (${overview.storageConfigStatus.totalEndpoints} مورد نشط)`}
               </span>
               <span className="font-mono text-[10.5px]">
-                database:{overview.storageConfigStatus.counts.database} · images:{overview.storageConfigStatus.counts.images} · panel:{overview.storageConfigStatus.counts.panel} · panel_images:{overview.storageConfigStatus.counts.panel_images}
+                PostgreSQL:{overview.storageConfigStatus.counts.postgres} · ObjectStorage:{overview.storageConfigStatus.counts.objectStorage}
               </span>
             </div>
             {overview.storageConfigStatus.diagnostics.map((d, idx) => (
@@ -395,216 +402,356 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
         )}
       </div>
 
-      {/* Pool Groups Grid */}
-      <div className="space-y-4">
-        {(overview?.pools ?? []).map((pool) => {
-          const isMedia = pool.spec.supportsObjectStorage;
-          return (
-            <section
-              key={pool.spec.id}
-              className="rounded-xl border border-[#E4E8EE] bg-white p-4"
+      {/* Unified PostgreSQL Databases Section */}
+      <section className="rounded-xl border border-[#E4E8EE] bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEF1F5] pb-3">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#F5F7FA] text-[#0D1117]">
+              <GitBranch className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-[14px] font-bold text-[#0D1117]">
+                  قواعد بيانات PostgreSQL المكتشفة تلقائياً
+                </h3>
+                <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 font-mono text-[10.5px] text-[#525D6A]">
+                  STORAGE_CONFIG.database
+                </span>
+                <span className="text-[11px] text-[#687382] tabular-nums">
+                  {pgNodes.filter((n) => n.status === 'healthy').length}/{pgNodes.length} صحية
+                </span>
+              </div>
+              <p className="text-[11.5px] text-[#687382]">
+                تشارك جميع القواعد المكتشفة أفقياً في حفظ بيانات الموقع ولوحة التحكم دون تخصيص قاعدة لنوع واحد أو تكرار السجلات.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 text-[11.5px]">
+            <span className="rounded-md border border-[#E4E8EE] bg-[#F8FAFC] px-2 py-1 text-[#525D6A] tabular-nums">
+              {formatBytes(pgNodes.reduce((s, n) => s + n.metrics.storageSizeBytes, 0))} ·{' '}
+              {pgNodes.reduce((s, n) => s + n.metrics.recordCount, 0).toLocaleString('en-US')} سجل
+            </span>
+            <button
+              type="button"
+              onClick={() => void handlePlanRebalance('site_data')}
+              disabled={planningPool === 'site_data'}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E4E8EE] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#0D1117] transition hover:bg-[#F5F7FA] disabled:opacity-50"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEF1F5] pb-3">
-                <div className="flex items-center gap-2.5">
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#F5F7FA] text-[#0D1117]">
-                    {isMedia ? (
-                      <HardDrive className="h-4 w-4" aria-hidden="true" />
-                    ) : (
-                      <GitBranch className="h-4 w-4" aria-hidden="true" />
-                    )}
-                  </span>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-[14px] font-bold text-[#0D1117]">{pool.spec.labelAr}</h3>
-                      <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 font-mono text-[10.5px] text-[#525D6A]">
-                        {pool.spec.id === 'site_data'
-                          ? 'database'
-                          : pool.spec.id === 'site_media'
-                            ? 'images'
-                            : pool.spec.id === 'panel_data'
-                              ? 'panel'
-                              : 'panel_images'}
+              <Scale className="h-3.5 w-3.5 text-[#1D63ED]" aria-hidden="true" />
+              خطة توزيع تجريبية
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {pgNodes.map((node) => {
+            const meta = STATUS_META[node.status];
+            const StatusIcon = meta.icon;
+            return (
+              <div
+                key={node.config.id}
+                className="rounded-lg border border-[#E4E8EE] bg-[#FCFDFE] p-3.5 transition"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded bg-[#EEF4FF] px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-[#1D63ED]">
+                        #{node.config.slotIndex}
                       </span>
-                      <span className="rounded border border-[#E4E8EE] bg-[#FCFDFE] px-1.5 py-0.5 text-[10px] font-medium text-[#525D6A]">
-                        {sourceBadgeLabel(pool.configSource)}
-                      </span>
-                      <span className="text-[11px] text-[#687382] tabular-nums">
-                        {pool.healthyNodes}/{pool.totalConfiguredNodes} صحية · {pool.virtualShardsTotal} Virtual Shard
+                      <span className="font-mono text-[13px] font-bold text-[#0D1117]">
+                        {node.config.envKey}
                       </span>
                     </div>
-                    <p className="text-[11.5px] text-[#687382]">{pool.spec.descriptionAr}</p>
+                    <p className="mt-0.5 truncate font-mono text-[10.5px] text-[#687382]" dir="ltr">
+                      {node.config.redactedEndpoint}
+                    </p>
+                  </div>
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold ${meta.badgeClass}`}
+                  >
+                    <StatusIcon className="h-3 w-3" aria-hidden="true" />
+                    {meta.label}
+                  </span>
+                </div>
+
+                <div className="mt-3">
+                  <div className="flex items-center justify-between text-[11px] text-[#525D6A]">
+                    <span>حالة Sharding / نسبة التوزيع</span>
+                    <span className="font-semibold text-[#0D1117] tabular-nums">
+                      {node.metrics.distributionPercent.toFixed(1)}%
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#EEF1F5]">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        node.status === 'offline'
+                          ? 'bg-[#B42318]'
+                          : node.status === 'degraded'
+                            ? 'bg-[#D97706]'
+                            : 'bg-[#1D63ED]'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(0, node.metrics.distributionPercent))}%` }}
+                    />
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 text-[11.5px]">
-                  <span className="rounded-md border border-[#E4E8EE] bg-[#F8FAFC] px-2 py-1 text-[#525D6A] tabular-nums">
-                    {formatBytes(pool.totalBytes)} · {pool.totalRecords.toLocaleString('en-US')} سجل
+                <div className="mt-3 grid grid-cols-3 gap-2 text-[11px]">
+                  <div>
+                    <span className="block text-[#687382]">السجلات</span>
+                    <span className="font-semibold text-[#0D1117] tabular-nums">
+                      {node.metrics.recordCount.toLocaleString('en-US')}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[#687382]">حجم البيانات</span>
+                    <span className="font-semibold text-[#0D1117] tabular-nums">
+                      {node.metrics.storageSizeBytes > 0 ? formatBytes(node.metrics.storageSizeBytes) : '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[#687382]">الاستجابة</span>
+                    <span className="font-semibold text-[#0D1117] tabular-nums">
+                      {node.metrics.avgLatencyMs > 0 ? `${node.metrics.avgLatencyMs}ms` : '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[#687382]">قراءة / كتابة</span>
+                    <span className="font-semibold text-[#0D1117] tabular-nums">
+                      {node.metrics.reads}/{node.metrics.writes}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[#687382]">VNodes</span>
+                    <span className="font-semibold text-[#0D1117] tabular-nums">
+                      {node.config.virtualShardCount}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[#687382]">المخطط</span>
+                    <span className="font-semibold text-[#0D1117] tabular-nums">
+                      {node.schemaVersion > 0 ? `v${node.schemaVersion}` : '—'}
+                    </span>
+                  </div>
+                </div>
+
+                {node.circuitBreaker.lastErrorMessage && (
+                  <p className="mt-2.5 truncate rounded bg-[#FFF2F0] px-2 py-1 text-[10.5px] text-[#B42318]">
+                    آخر خطأ: {node.circuitBreaker.lastErrorMessage}
+                  </p>
+                )}
+
+                <div className="mt-3 flex items-center justify-between border-t border-[#EEF1F5] pt-2.5">
+                  <span className="text-[10.5px] text-[#687382]">
+                    القاطع: {node.circuitBreaker.state} · {node.draining ? 'تفريغ (Draining)' : 'نشط'}
                   </span>
                   <button
                     type="button"
-                    onClick={() => void handlePlanRebalance(pool.spec.id)}
-                    disabled={planningPool === pool.spec.id}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#E4E8EE] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#0D1117] transition hover:bg-[#F5F7FA] disabled:opacity-50"
+                    disabled={drainingNodeId === node.config.id}
+                    onClick={() => void handleToggleDrain(node.config.id, !node.draining)}
+                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold text-[#1D63ED] transition hover:bg-[#EEF4FF] disabled:opacity-50"
                   >
-                    <Scale className="h-3.5 w-3.5 text-[#1D63ED]" aria-hidden="true" />
-                    خطة توزيع تجريبية
+                    {node.draining ? (
+                      <>
+                        <PlayCircle className="h-3 w-3" aria-hidden="true" />
+                        تفعيل الكتابة
+                      </>
+                    ) : (
+                      <>
+                        <PauseCircle className="h-3 w-3" aria-hidden="true" />
+                        وضع التفريغ
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
+            );
+          })}
 
-              <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-                {pool.nodes.map((node) => {
-                  const meta = STATUS_META[node.status];
-                  const StatusIcon = meta.icon;
-                  return (
-                    <div
-                      key={node.config.id}
-                      className={`rounded-lg border p-3.5 transition ${
-                        node.config.configured
-                          ? 'border-[#E4E8EE] bg-[#FCFDFE]'
-                          : 'border-dashed border-[#D7DEE8] bg-[#F8FAFC]'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-[13px] font-bold text-[#0D1117]">
-                              {node.config.envKey}
-                            </span>
-                            {node.config.region && (
-                              <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#525D6A]">
-                                {node.config.region}
-                              </span>
-                            )}
-                            {node.config.bucket && (
-                              <span className="rounded bg-[#EEF6F0] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#17693E]">
-                                {node.config.bucket}
-                              </span>
-                            )}
-                            {node.config.envSlot && (
-                              <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#525D6A]">
-                                slot #{node.config.envSlot}
-                              </span>
-                            )}
-                            {authTypeLabel(node.config.authType) && (
-                              <span className="rounded bg-[#EEF4FF] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#1D63ED]">
-                                {authTypeLabel(node.config.authType)}
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-0.5 truncate font-mono text-[10.5px] text-[#687382]" dir="ltr">
-                            {node.config.redactedEndpoint}
-                          </p>
-                        </div>
-                        <span
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold ${meta.badgeClass}`}
-                        >
-                          <StatusIcon className="h-3 w-3" aria-hidden="true" />
-                          {meta.label}
+          {pgNodes.length === 0 && (
+            <div className="col-span-full rounded-lg border border-dashed border-[#D7DEE8] bg-[#F8FAFC] p-6 text-center text-[12px] text-[#687382]">
+              لم يتم اكتشاف أي قاعدة PostgreSQL نشطة داخل <span className="font-mono font-semibold">STORAGE_CONFIG.database</span>. أضف <span className="font-mono font-semibold">DATABASE_URL1</span> و<span className="font-mono font-semibold">DATABASE_URL2</span> (أو أي رقم آخر) داخل JSON ثم أعد تشغيل التطبيق.
+            </div>
+          )}
+        </div>
+
+        {inactivePgSlots.length > 0 && (
+          <div className="mt-3 space-y-1.5 rounded-lg border border-[#F5C7C2] bg-[#FFF8F7] p-3 text-[11px] text-[#B42318]">
+            {inactivePgSlots.map((slot) => (
+              <p key={slot.envKey}>
+                • <strong>#{slot.slot} ({slot.envKey})</strong>: {slot.errorAr ?? 'غير صالح'}
+              </p>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Unified Object Storage Repositories Section */}
+      <section className="rounded-xl border border-[#E4E8EE] bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEF1F5] pb-3">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#F5F7FA] text-[#0D1117]">
+              <HardDrive className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-[14px] font-bold text-[#0D1117]">
+                  مستودعات Object Storage المكتشفة تلقائياً
+                </h3>
+                <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 font-mono text-[10.5px] text-[#525D6A]">
+                  STORAGE_CONFIG.object_storage
+                </span>
+                <span className="text-[11px] text-[#687382] tabular-nums">
+                  {osNodes.filter((n) => n.status === 'healthy').length}/{osNodes.length} صحية
+                </span>
+              </div>
+              <p className="text-[11.5px] text-[#687382]">
+                كل مستودع مستقل ببياناته الخمسة ويتم تتبع موقع كل ملف في Shard Registry دون افتراض مشاركة الملفات بين المستودعات.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 text-[11.5px]">
+            <span className="rounded-md border border-[#E4E8EE] bg-[#F8FAFC] px-2 py-1 text-[#525D6A] tabular-nums">
+              {formatBytes(osNodes.reduce((s, n) => s + n.metrics.storageSizeBytes, 0))} ·{' '}
+              {osNodes.reduce((s, n) => s + n.metrics.recordCount, 0).toLocaleString('en-US')} ملف
+            </span>
+            <button
+              type="button"
+              onClick={() => void handlePlanRebalance('site_media')}
+              disabled={planningPool === 'site_media'}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E4E8EE] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#0D1117] transition hover:bg-[#F5F7FA] disabled:opacity-50"
+            >
+              <Scale className="h-3.5 w-3.5 text-[#1D63ED]" aria-hidden="true" />
+              خطة توزيع تجريبية
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {osNodes.map((node) => {
+            const meta = STATUS_META[node.status];
+            const StatusIcon = meta.icon;
+            return (
+              <div
+                key={node.config.id}
+                className="rounded-lg border border-[#E4E8EE] bg-[#FCFDFE] p-3.5 transition"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded bg-[#EEF4FF] px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-[#1D63ED]">
+                        #{node.config.envSlot ?? node.config.slotIndex}
+                      </span>
+                      <span className="font-mono text-[13px] font-bold text-[#0D1117]">
+                        {node.config.envKey}
+                      </span>
+                      {authTypeLabel(node.config.authType) && (
+                        <span className="rounded bg-[#EEF4FF] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#1D63ED]">
+                          {authTypeLabel(node.config.authType)}
                         </span>
-                      </div>
-
-                      {/* Distribution Bar */}
-                      <div className="mt-3">
-                        <div className="flex items-center justify-between text-[11px] text-[#525D6A]">
-                          <span>نسبة التوزيع</span>
-                          <span className="font-semibold text-[#0D1117] tabular-nums">
-                            {node.metrics.distributionPercent.toFixed(1)}%
-                          </span>
-                        </div>
-                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#EEF1F5]">
-                          <div
-                            className={`h-full rounded-full transition-all ${
-                              node.status === 'offline'
-                                ? 'bg-[#B42318]'
-                                : node.status === 'degraded'
-                                  ? 'bg-[#D97706]'
-                                  : 'bg-[#1D63ED]'
-                            }`}
-                            style={{ width: `${Math.min(100, Math.max(0, node.metrics.distributionPercent))}%` }}
-                          />
-                        </div>
-                      </div>
-
-                      {/* Metrics Grid */}
-                      <div className="mt-3 grid grid-cols-3 gap-2 text-[11px]">
-                        <div>
-                          <span className="block text-[#687382]">السجلات / الحجم</span>
-                          <span className="font-semibold text-[#0D1117] tabular-nums">
-                            {node.metrics.recordCount.toLocaleString('en-US')} / {formatBytes(node.metrics.storageSizeBytes)}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="block text-[#687382]">قراءة / كتابة</span>
-                          <span className="font-semibold text-[#0D1117] tabular-nums">
-                            {node.metrics.reads}/{node.metrics.writes}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="block text-[#687382]">الاستجابة</span>
-                          <span className="font-semibold text-[#0D1117] tabular-nums">
-                            {node.metrics.avgLatencyMs > 0 ? `${node.metrics.avgLatencyMs}ms` : '—'}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="block text-[#687382]">الوزن / VNodes</span>
-                          <span className="font-semibold text-[#0D1117] tabular-nums">
-                            {node.config.weight} / {node.config.virtualShardCount}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="block text-[#687382]">أخطاء / إزالة تكرار</span>
-                          <span className="font-semibold text-[#0D1117] tabular-nums">
-                            {node.metrics.errors}/{node.metrics.dedupHits}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="block text-[#687382]">إصدار المخطط</span>
-                          <span className="font-semibold text-[#0D1117] tabular-nums">
-                            {node.schemaVersion > 0 ? `v${node.schemaVersion}` : '—'}
-                          </span>
-                        </div>
-                      </div>
-
-                      {node.circuitBreaker.lastErrorMessage && (
-                        <p className="mt-2.5 truncate rounded bg-[#FFF2F0] px-2 py-1 text-[10.5px] text-[#B42318]">
-                          آخر خطأ: {node.circuitBreaker.lastErrorMessage}
-                        </p>
-                      )}
-
-                      {node.config.configured && (
-                        <div className="mt-3 flex items-center justify-between border-t border-[#EEF1F5] pt-2.5">
-                          <span className="text-[10.5px] text-[#687382]">
-                            القاطع: {node.circuitBreaker.state} · {node.draining ? 'مُعطّلة للكتابة (Draining)' : 'مفعّلة'}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={drainingNodeId === node.config.id}
-                            onClick={() => void handleToggleDrain(node.config.id, !node.draining)}
-                            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold text-[#1D63ED] transition hover:bg-[#EEF4FF] disabled:opacity-50"
-                          >
-                            {node.draining ? (
-                              <>
-                                <PlayCircle className="h-3 w-3" aria-hidden="true" />
-                                تفعيل الكتابة
-                              </>
-                            ) : (
-                              <>
-                                <PauseCircle className="h-3 w-3" aria-hidden="true" />
-                                وضع التفريغ
-                              </>
-                            )}
-                          </button>
-                        </div>
                       )}
                     </div>
-                  );
-                })}
+                    <p className="mt-1 truncate font-mono text-[10.5px] text-[#687382]" dir="ltr">
+                      {node.config.redactedEndpoint}
+                    </p>
+                  </div>
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold ${meta.badgeClass}`}
+                  >
+                    <StatusIcon className="h-3 w-3" aria-hidden="true" />
+                    {meta.label}
+                  </span>
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
+                  <div>
+                    <span className="block text-[#687382]">Bucket</span>
+                    <span className="font-mono font-semibold text-[#17693E]">
+                      {node.config.bucket ?? '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[#687382]">Region</span>
+                    <span className="font-mono font-semibold text-[#0D1117]">
+                      {node.config.region ?? '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[#687382]">عدد الملفات</span>
+                    <span className="font-semibold text-[#0D1117] tabular-nums">
+                      {node.metrics.recordCount.toLocaleString('en-US')}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[#687382]">حجم الملفات</span>
+                    <span className="font-semibold text-[#0D1117] tabular-nums">
+                      {node.metrics.storageSizeBytes > 0 ? formatBytes(node.metrics.storageSizeBytes) : '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[#687382]">نسبة التوزيع</span>
+                    <span className="font-semibold text-[#0D1117] tabular-nums">
+                      {node.metrics.distributionPercent.toFixed(1)}%
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[#687382]">إزالة التكرار</span>
+                    <span className="font-semibold text-[#0D1117] tabular-nums">
+                      {node.metrics.dedupHits}
+                    </span>
+                  </div>
+                </div>
+
+                {node.circuitBreaker.lastErrorMessage && (
+                  <p className="mt-2.5 truncate rounded bg-[#FFF2F0] px-2 py-1 text-[10.5px] text-[#B42318]">
+                    آخر خطأ: {node.circuitBreaker.lastErrorMessage}
+                  </p>
+                )}
+
+                <div className="mt-3 flex items-center justify-between border-t border-[#EEF1F5] pt-2.5">
+                  <span className="text-[10.5px] text-[#687382]">
+                    القاطع: {node.circuitBreaker.state} · {node.draining ? 'تفريغ (Draining)' : 'نشط'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={drainingNodeId === node.config.id}
+                    onClick={() => void handleToggleDrain(node.config.id, !node.draining)}
+                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold text-[#1D63ED] transition hover:bg-[#EEF4FF] disabled:opacity-50"
+                  >
+                    {node.draining ? (
+                      <>
+                        <PlayCircle className="h-3 w-3" aria-hidden="true" />
+                        تفعيل الرفع
+                      </>
+                    ) : (
+                      <>
+                        <PauseCircle className="h-3 w-3" aria-hidden="true" />
+                        وضع التفريغ
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
-            </section>
-          );
-        })}
-      </div>
+            );
+          })}
+
+          {osNodes.length === 0 && (
+            <div className="col-span-full rounded-lg border border-dashed border-[#D7DEE8] bg-[#F8FAFC] p-6 text-center text-[12px] text-[#687382]">
+              لم يتم اكتشاف أي مستودع Object Storage نشط داخل <span className="font-mono font-semibold">STORAGE_CONFIG.object_storage</span>. أضف <span className="font-mono font-semibold">OBJECT_STORAGE1</span> بحقوله الخمسة داخل JSON ثم أعد تشغيل التطبيق.
+            </div>
+          )}
+        </div>
+
+        {inactiveOsSlots.length > 0 && (
+          <div className="mt-3 space-y-1.5 rounded-lg border border-[#F4D9A6] bg-[#FFFDF7] p-3 text-[11px] text-[#7A4B00]">
+            {inactiveOsSlots.map((slot) => (
+              <p key={slot.envKey}>
+                • <strong>#{slot.slot} ({slot.envKey})</strong>:{' '}
+                {slot.errorAr ?? (slot.enabled ? 'غير مكتمل' : 'معطّل يدوياً (false)')}
+              </p>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* Reports Row: Schema Inspection & Consistency & Rebalance Plan */}
       {(schemaReport || consistencyReport || rebalancePlan) && (
@@ -755,11 +902,11 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
               onChange={(e) => setRegistryPool(e.target.value)}
               className="rounded-lg border border-[#E4E8EE] bg-white px-2.5 py-1.5 text-[12px] text-[#0D1117]"
             >
-              <option value="all">جميع المجموعات</option>
-              <option value="site_data">بيانات الموقع (database)</option>
-              <option value="site_media">الوسائط (images)</option>
-              <option value="panel_data">لوحة التحكم (panel)</option>
-              <option value="panel_media">مرفقات اللوحة (panel_images)</option>
+              <option value="all">جميع النطاقات</option>
+              <option value="site_data">بيانات الموقع (site_data)</option>
+              <option value="site_media">وسائط الموقع (site_media)</option>
+              <option value="panel_data">لوحة التحكم (panel_data)</option>
+              <option value="panel_media">مرفقات اللوحة (panel_media)</option>
             </select>
             <div className="relative">
               <Search className="pointer-events-none absolute right-2.5 top-2 h-3.5 w-3.5 text-[#687382]" aria-hidden="true" />

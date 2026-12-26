@@ -2481,7 +2481,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           res.status(503).json({
             error:
               storage.getConfigError('site_media') ||
-              'لم يتم إعداد مستودع الوسائط (images) في STORAGE_CONFIG بعد.',
+              'لم يتم إعداد أي مستودع Object Storage داخل متغير STORAGE_CONFIG (القسم object_storage).',
           });
           return;
         }

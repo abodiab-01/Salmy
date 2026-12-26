@@ -312,7 +312,7 @@ export async function isBlockedBetween(
 }
 
 /**
- * Returns the error message appropriate for an unconfigured STORAGE_CONFIG pool.
+ * Returns the error message appropriate for an unconfigured dynamic storage pool.
  */
 export function getStorageUnavailableMessage(poolGroup: 'site_data' | 'panel_data' = 'site_data'): string {
   return (

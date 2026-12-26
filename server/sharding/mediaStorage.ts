@@ -59,12 +59,12 @@ function assertSameOriginHttpUrl(locationUri: string, configuredBaseUrl: string)
 }
 
 /**
- * Content-addressed, deduplicated media storage router for:
- * - `site_media` (`images`: Object Storage env slots 1, 2, 3)
- * - `panel_media` (`panel_images`: Object Storage env slots 4, 5)
+ * Content-addressed, deduplicated media storage router across all repositories declared inside
+ * `STORAGE_CONFIG.object_storage` (AWS S3 / Neon Object Storage / R2 / S3-compatible).
  *
  * Strictly prevents duplicate file uploads across shards using SHA-256 content hashes.
- * Uses Path-Style HTTP requests signed with AWS Signature Version 4 (S3 SigV4) or Bearer token.
+ * Always records the exact owning repository in Shard Registry (never assumes buckets share files).
+ * Uses Path-Style HTTP requests signed with AWS Signature Version 4 (S3 SigV4).
  */
 export async function storeDeduplicatedMedia(
   manager: DatabaseManager,

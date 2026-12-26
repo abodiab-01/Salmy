@@ -1402,20 +1402,36 @@ export interface ShardingRegistryEntry {
   updatedAt: string;
 }
 
-export type ShardConfigSource = 'storage_config' | 's3_env' | 'hybrid' | 'unconfigured';
-export type PoolConfigSource = 'storage_config' | 's3_env' | 'unconfigured';
+export type ShardConfigSource = 'storage_config' | 'unconfigured';
+export type PoolConfigSource =
+  | 'storage_config_database'
+  | 'storage_config_object_storage'
+  | 'unconfigured';
 
-export interface ObjectStorageEnvSlotSummary {
+export interface PostgresEnvSlotSummary {
   slot: number;
-  poolGroup: Extract<ShardPoolGroup, 'site_media' | 'panel_media'>;
-  configKey: 'images' | 'panel_images';
+  envKey: string;
   id: string;
   configured: boolean;
   valid: boolean;
+  duplicate: boolean;
+  redactedEndpoint: string;
+  errorAr: string | null;
+}
+
+export interface ObjectStorageEnvSlotSummary {
+  slot: number;
+  envKey: string;
+  id: string;
+  enabled: boolean;
+  configured: boolean;
+  valid: boolean;
+  duplicate: boolean;
   bucket: string | null;
   region: string | null;
   redactedEndpoint: string;
   missingKeys: string[];
+  errorAr: string | null;
 }
 
 export interface ShardingOverviewResponse {
@@ -1429,24 +1445,27 @@ export interface ShardingOverviewResponse {
     parsedAt: string;
     totalEndpoints: number;
     counts: {
+      postgres: number;
+      objectStorage: number;
       database: number;
       images: number;
       panel: number;
       panel_images: number;
     };
-    groupValid?: {
-      database: boolean;
-      images: boolean;
-      panel: boolean;
-      panel_images: boolean;
+    groupValid: {
+      postgres: boolean;
+      objectStorage: boolean;
     };
     diagnostics: Array<{
       level: 'error' | 'warning';
-      group: 'database' | 'images' | 'panel' | 'panel_images' | 'root';
+      group: 'postgres' | 'object_storage' | 'root';
       messageAr: string;
     }>;
   };
-  objectStorageEnvStatus?: ObjectStorageEnvSlotSummary[];
+  postgresDatabases: ShardNodeSnapshot[];
+  objectStorages: ShardNodeSnapshot[];
+  postgresEnvStatus: PostgresEnvSlotSummary[];
+  objectStorageEnvStatus: ObjectStorageEnvSlotSummary[];
   consistencyDisclaimerAr: string;
   availabilityDisclaimerAr: string;
   pools: Array<{

@@ -278,7 +278,7 @@ async function main() {
   verifyStaticChecks();
   await runNodeServerTest();
   await runWranglerLocalTest();
-  console.log('[NOTE] STORAGE_CONFIG is not configured in this test environment; full authenticated DB flows (login/logout/sessions, messaging, calls, presence writes) were NOT tested here.');
+  console.log('[NOTE] DATABASE_URL1..N are not configured in this test environment; full authenticated DB flows (login/logout/sessions, messaging, calls, presence writes) were NOT tested here.');
 }
 
 main().catch((err) => {

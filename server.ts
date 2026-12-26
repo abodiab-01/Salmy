@@ -58,7 +58,7 @@ async function createApp() {
     console.log(`Numio server listening on http://0.0.0.0:${PORT}`);
     const storageError = getStorageManager().getConfigError();
     if (storageError) {
-      console.warn(`[STORAGE_CONFIG] ${storageError}`);
+      console.warn(`[STORAGE] ${storageError}`);
     }
     if (isDatabaseConfigured()) {
       void ensureSchema().catch((err) => {

@@ -15,7 +15,11 @@ import {
   type ReadMediaResult,
   type StoredMediaResult,
 } from './mediaStorage.ts';
-import { buildSafeStorageConfigSummary, parseStorageConfig } from './storageConfig.ts';
+import {
+  buildSafeStorageConfigSummary,
+  loadStorageConfig,
+  parseStorageConfigJson,
+} from './configurationManager.ts';
 import type {
   PoolGroup,
   RebalancePlan,
@@ -27,13 +31,11 @@ import type {
 /**
  * Central StorageManager facade — the SOLE entry point for all database connections,
  * horizontal sharding, deduplicated media storage, health monitoring, schema inspection,
- * and gradual rebalancing driven exclusively by the centralized `STORAGE_CONFIG` JSON env var.
+ * and gradual rebalancing driven exclusively by the single `STORAGE_CONFIG` JSON env var:
  *
- * Four strictly isolated groups:
- * 1. `database`     (`site_data`)   — PostgreSQL / Neon shards for site data
- * 2. `images`       (`site_media`)  — Object Storage (S3/R2/HTTP) for site media & attachments
- * 3. `panel`        (`panel_data`)  — PostgreSQL / Neon shards for admin panel data
- * 4. `panel_images` (`panel_media`) — Object Storage (S3/R2/HTTP) for admin panel media
+ * - `STORAGE_CONFIG.database`:       `DATABASE_URL1`, `DATABASE_URL2`, ..., `DATABASE_URL<N>`
+ * - `STORAGE_CONFIG.object_storage`: `OBJECT_STORAGE1`, `OBJECT_STORAGE2`, ..., `OBJECT_STORAGE<N>`
+ *   each containing strictly the 5 required fields.
  */
 export class StorageManager {
   public readonly dbManager: DatabaseManager;
@@ -41,7 +43,7 @@ export class StorageManager {
 
   constructor(env?: Record<string, string | undefined>) {
     this.usesExplicitEnv = env !== undefined;
-    this.dbManager = new DatabaseManager(env ?? process.env);
+    this.dbManager = new DatabaseManager(env);
   }
 
   static fromSingleton(): StorageManager {
@@ -51,45 +53,49 @@ export class StorageManager {
     return wrapper;
   }
 
-  reloadFromEnv(env: Record<string, string | undefined> = process.env) {
+  reloadFromEnv(env?: Record<string, string | undefined>) {
     return this.dbManager.syncFromEnv(env);
   }
 
-  validateRawConfig(rawJson: string | undefined | null) {
-    return buildSafeStorageConfigSummary(parseStorageConfig(rawJson));
+  validateEnv(env?: Record<string, string | undefined>) {
+    return buildSafeStorageConfigSummary(loadStorageConfig(env));
+  }
+
+  validateRawConfig(rawJson: string) {
+    return buildSafeStorageConfigSummary(parseStorageConfigJson(rawJson));
   }
 
   isConfigured(): boolean {
     if (!this.usesExplicitEnv) {
-      this.dbManager.syncFromEnv(process.env);
+      this.dbManager.syncFromEnv();
     }
     return this.dbManager.isConfigured();
   }
 
   isPoolConfigured(poolGroup: PoolGroup): boolean {
     if (!this.usesExplicitEnv) {
-      this.dbManager.syncFromEnv(process.env);
+      this.dbManager.syncFromEnv();
     }
     return this.dbManager.isPoolConfigured(poolGroup);
   }
 
   getConfigError(poolGroup?: PoolGroup): string | null {
     if (!this.usesExplicitEnv) {
-      this.dbManager.syncFromEnv(process.env);
+      this.dbManager.syncFromEnv();
     }
     return this.dbManager.getConfigErrorMessage(poolGroup);
   }
 
   getPrimaryNode(poolGroup: 'site_data' | 'panel_data') {
     if (!this.usesExplicitEnv) {
-      this.dbManager.syncFromEnv(process.env);
+      this.dbManager.syncFromEnv();
     }
     return this.dbManager.getPrimaryPostgresNode(poolGroup);
   }
 
   getPostgresNodes(poolGroup: 'site_data' | 'panel_data') {
     if (!this.usesExplicitEnv) {
-      this.dbManager.syncFromEnv(process.env);
+      this.dbManager.syncFromEnv();
     }
     return this.dbManager.getPostgresNodes(poolGroup);
   }
@@ -110,7 +116,7 @@ export class StorageManager {
     options?: { registerIfMissing?: boolean; sizeBytes?: number }
   ) {
     if (!this.usesExplicitEnv) {
-      this.dbManager.syncFromEnv(process.env);
+      this.dbManager.syncFromEnv();
     }
     return this.dbManager.resolvePostgresNodeForRecord(poolGroup, entityType, recordId, options);
   }
@@ -121,7 +127,7 @@ export class StorageManager {
     options?: { strict?: boolean; kind?: 'read' | 'write' }
   ) {
     if (!this.usesExplicitEnv) {
-      this.dbManager.syncFromEnv(process.env);
+      this.dbManager.syncFromEnv();
     }
     return this.dbManager.queryAllNodes(poolGroup, fn, options);
   }
@@ -132,7 +138,7 @@ export class StorageManager {
 
   getOverview(): ShardingMonitoringSnapshot {
     if (!this.usesExplicitEnv) {
-      this.dbManager.syncFromEnv(process.env);
+      this.dbManager.syncFromEnv();
     }
     return this.dbManager.getMonitoringSnapshot();
   }
