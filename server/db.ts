@@ -1,8 +1,16 @@
-import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
 import crypto from 'node:crypto';
+import type { NeonQueryFunction } from '@neondatabase/serverless';
+import { ShardUnavailableError } from './sharding/databaseManager.ts';
+import { getStorageManager } from './sharding/storageManager.ts';
+
+export const MISSING_STORAGE_CONFIG_MESSAGE =
+  'لم يتم إعداد متغير STORAGE_CONFIG بشكل صحيح بعد. أضف إعدادات JSON الصالحة في STORAGE_CONFIG (database / images / panel / panel_images) كمصدر وحيد للتخزين.';
+
+export const MISSING_PANEL_STORAGE_MESSAGE =
+  'مجموعة قواعد لوحة التحكم (panel) غير مهيأة داخل STORAGE_CONFIG. يرجى إضافة رابط PostgreSQL صالح ضمن panel في STORAGE_CONFIG.';
 
 export class DatabaseConfigError extends Error {
-  constructor(message = 'DATABASE_URL is not configured') {
+  constructor(message = MISSING_STORAGE_CONFIG_MESSAGE) {
     super(message);
     this.name = 'DatabaseConfigError';
   }
@@ -31,14 +39,14 @@ function redactDatabaseErrorText(raw: unknown): string {
   if (!str) return '';
   return str
     .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgres://[REDACTED]')
-    .replace(/((?:password|pwd|secret|token|api[_-]?key)\s*[=:]\s*)[^\s&'"]+/gi, '$1[REDACTED]')
+    .replace(/((?:password|pwd|secret|token|api[_-]?key|accesskeyid|secretaccesskey)\s*[=:]\s*)[^\s&'",}]+/gi, '$1[REDACTED]')
     .replace(/Bearer\s+[^\s'"]+/gi, 'Bearer [REDACTED]')
     .slice(0, 400);
 }
 
 /**
  * Extracts diagnostic metadata (name, redacted message, PG code/detail/hint, cause)
- * without ever exposing DATABASE_URL, passwords, or session tokens in logs.
+ * without ever exposing STORAGE_CONFIG credentials, passwords, or session tokens in logs.
  */
 export function formatDatabaseError(err: unknown): FormattedDatabaseError {
   const obj = typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : null;
@@ -48,9 +56,10 @@ export function formatDatabaseError(err: unknown): FormattedDatabaseError {
   const detail = typeof obj?.detail === 'string' ? redactDatabaseErrorText(obj.detail) : undefined;
   const hint = typeof obj?.hint === 'string' ? redactDatabaseErrorText(obj.hint) : undefined;
 
-  const cause = obj && 'cause' in obj && typeof obj.cause === 'object' && obj.cause !== null
-    ? (obj.cause as Record<string, unknown>)
-    : null;
+  const cause =
+    obj && 'cause' in obj && typeof obj.cause === 'object' && obj.cause !== null
+      ? (obj.cause as Record<string, unknown>)
+      : null;
   const causeName = cause
     ? cause instanceof Error
       ? cause.name
@@ -61,9 +70,10 @@ export function formatDatabaseError(err: unknown): FormattedDatabaseError {
   const causeMessage = cause
     ? redactDatabaseErrorText(cause instanceof Error ? cause.message : cause.message ?? '')
     : undefined;
-  const causeCode = cause && (typeof cause.code === 'string' || typeof cause.code === 'number')
-    ? String(cause.code)
-    : undefined;
+  const causeCode =
+    cause && (typeof cause.code === 'string' || typeof cause.code === 'number')
+      ? String(cause.code)
+      : undefined;
 
   return {
     name,
@@ -141,32 +151,25 @@ export function sanitizeSiteConfig(input: unknown): SiteConfig {
       typeof src.requirePasswordOnSignup === 'boolean'
         ? src.requirePasswordOnSignup
         : DEFAULT_SITE_CONFIG.requirePasswordOnSignup,
-    siteNotice:
-      typeof src.siteNotice === 'string' ? src.siteNotice.trim().slice(0, 280) : '',
+    siteNotice: typeof src.siteNotice === 'string' ? src.siteNotice.trim().slice(0, 280) : '',
   };
 }
 
-let cachedSql: NeonQueryFunction<false, false> | null = null;
-let cachedUrl: string | null = null;
-// Store only the verified URL string — never share an in-flight I/O Promise across Worker requests.
-let schemaReadyUrl: string | null = null;
+// Track initialized schema fingerprint per pool (never cache across config changes)
+let readySiteFingerprint: string | null = null;
+let readyPanelFingerprint: string | null = null;
 
-export function isDatabaseConfigured(): boolean {
-  const url = process.env.DATABASE_URL?.trim();
-  return Boolean(url && (url.startsWith('postgres://') || url.startsWith('postgresql://')));
+export function resetSchemaReadyCache(): void {
+  readySiteFingerprint = null;
+  readyPanelFingerprint = null;
 }
 
-export function getSql(): NeonQueryFunction<false, false> {
-  const url = process.env.DATABASE_URL?.trim();
-  if (!url || (!url.startsWith('postgres://') && !url.startsWith('postgresql://'))) {
-    throw new DatabaseConfigError();
-  }
-  if (!cachedSql || cachedUrl !== url) {
-    cachedSql = neon(url);
-    cachedUrl = url;
-    schemaReadyUrl = null;
-  }
-  return cachedSql;
+export function isDatabaseConfigured(): boolean {
+  return getStorageManager().isPoolConfigured('site_data');
+}
+
+export function isPanelDatabaseConfigured(): boolean {
+  return getStorageManager().isPoolConfigured('panel_data');
 }
 
 export function sanitizePrefixes(input: unknown): string[] {
@@ -206,10 +209,11 @@ export async function getAllowedPrefixes(): Promise<string[]> {
     return [...DEFAULT_ALLOWED_PREFIXES];
   }
   await ensureSchema();
-  const sql = getSql();
-  const rows = await sql`
-    SELECT value FROM app_settings WHERE key = 'allowed_prefixes' LIMIT 1
-  `;
+  const storage = getStorageManager();
+  const primary = storage.getPrimaryNode('site_data');
+  const rows = await storage.executeOnNode('site_data', primary.nodeId, 'read', (sql) =>
+    sql`SELECT value FROM app_settings WHERE key = 'allowed_prefixes' LIMIT 1`
+  );
   if (rows.length === 0) {
     return [...DEFAULT_ALLOWED_PREFIXES];
   }
@@ -224,15 +228,16 @@ export async function saveAllowedPrefixes(prefixes: string[]): Promise<string[]>
     throw new Error('يجب تحديد بادئة واحدة مسموحة على الأقل (من خانة واحدة إلى 3 خانات).');
   }
   await ensureSchema();
-  const sql = getSql();
+  const storage = getStorageManager();
+  const primary = storage.getPrimaryNode('site_data');
   const jsonValue = JSON.stringify(clean);
-  await sql`
+  await storage.executeOnNode('site_data', primary.nodeId, 'write', (sql) => sql`
     INSERT INTO app_settings (key, value, updated_at)
     VALUES ('allowed_prefixes', ${jsonValue}::jsonb, NOW())
     ON CONFLICT (key) DO UPDATE
     SET value = EXCLUDED.value,
         updated_at = NOW()
-  `;
+  `);
   return clean;
 }
 
@@ -241,10 +246,11 @@ export async function getSiteConfig(): Promise<SiteConfig> {
     return { ...DEFAULT_SITE_CONFIG };
   }
   await ensureSchema();
-  const sql = getSql();
-  const rows = await sql`
-    SELECT value FROM app_settings WHERE key = 'site_config' LIMIT 1
-  `;
+  const storage = getStorageManager();
+  const primary = storage.getPrimaryNode('site_data');
+  const rows = await storage.executeOnNode('site_data', primary.nodeId, 'read', (sql) =>
+    sql`SELECT value FROM app_settings WHERE key = 'site_config' LIMIT 1`
+  );
   if (rows.length === 0) {
     return { ...DEFAULT_SITE_CONFIG };
   }
@@ -255,42 +261,66 @@ export async function saveSiteConfig(patch: Partial<SiteConfig>): Promise<SiteCo
   await ensureSchema();
   const current = await getSiteConfig();
   const next = sanitizeSiteConfig({ ...current, ...patch });
-  const sql = getSql();
-  await sql`
+  const storage = getStorageManager();
+  const primary = storage.getPrimaryNode('site_data');
+  await storage.executeOnNode('site_data', primary.nodeId, 'write', (sql) => sql`
     INSERT INTO app_settings (key, value, updated_at)
     VALUES ('site_config', ${JSON.stringify(next)}::jsonb, NOW())
     ON CONFLICT (key) DO UPDATE
     SET value = EXCLUDED.value,
         updated_at = NOW()
-  `;
+  `);
   return next;
 }
 
+/**
+ * Writes an admin audit log strictly to the isolated `panel_data` pool via StorageManager.
+ * NEVER writes panel audit entries into `site_data`.
+ */
 export async function writeAdminAuditLog(params: {
   actorLabel: string;
   action: string;
   target?: string | null;
   details?: string | null;
 }): Promise<void> {
-  if (!isDatabaseConfigured()) return;
+  if (!isPanelDatabaseConfigured()) return;
   try {
-    await ensureSchema();
-    const sql = getSql();
-    await sql`
-      INSERT INTO admin_audit_logs (id, actor_label, action, target, details)
-      VALUES (
-        ${crypto.randomUUID()},
-        ${params.actorLabel.slice(0, 80)},
-        ${params.action.slice(0, 80)},
-        ${params.target ? params.target.slice(0, 120) : null},
-        ${params.details ? params.details.slice(0, 320) : null}
-      )
-    `;
+    await ensurePanelSchema();
+    const storage = getStorageManager();
+    const logId = crypto.randomUUID();
+    await storage.write({
+      poolGroup: 'panel_data',
+      entityType: 'admin_audit_log',
+      recordId: logId,
+      idempotencyKey: `audit:${logId}`,
+      payloadSizeBytes:
+        Buffer.byteLength(params.actorLabel, 'utf8') +
+        Buffer.byteLength(params.action, 'utf8') +
+        Buffer.byteLength(params.target ?? '', 'utf8') +
+        Buffer.byteLength(params.details ?? '', 'utf8'),
+      writeFn: async ({ client }) => {
+        if (!client) throw new DatabaseConfigError(MISSING_PANEL_STORAGE_MESSAGE);
+        await client`
+          INSERT INTO admin_audit_logs (id, actor_label, action, target, details)
+          VALUES (
+            ${logId},
+            ${params.actorLabel.slice(0, 80)},
+            ${params.action.slice(0, 80)},
+            ${params.target ? params.target.slice(0, 120) : null},
+            ${params.details ? params.details.slice(0, 320) : null}
+          )
+        `;
+        return logId;
+      },
+    });
   } catch {
     // Non-fatal audit write
   }
 }
 
+/**
+ * Allocates a unique Salmy number checked strictly across ALL `site_data` shards.
+ */
 export async function generateUniqueNumioNumber(): Promise<{
   numioNumber: string;
   allowedPrefixes: string[];
@@ -305,429 +335,445 @@ export async function generateUniqueNumioNumber(): Promise<{
     };
   }
   await ensureSchema();
-  const sql = getSql();
+  const storage = getStorageManager();
   const allowedPrefixes = await getAllowedPrefixes();
   for (let attempt = 0; attempt < 15; attempt += 1) {
     const candidate = generateRandomNumioNumber(allowedPrefixes);
-    const existing = await sql`
-      SELECT 1 FROM users WHERE numio_number = ${candidate} LIMIT 1
-    `;
-    if (existing.length === 0) {
+    const { results } = await storage.queryAll(
+      'site_data',
+      (sql) => sql`SELECT 1 FROM users WHERE numio_number = ${candidate} LIMIT 1`,
+      { strict: true }
+    );
+    const existsAnywhere = results.some((r) => r.value.length > 0);
+    if (!existsAnywhere) {
       return { numioNumber: candidate, allowedPrefixes, verifiedUnique: true };
     }
   }
   throw new DatabaseQueryError('Unable to allocate unique Salmy number');
 }
 
-const EXPECTED_SCHEMA_TABLES = 15;
-const EXPECTED_MIGRATED_COLUMNS = 36;
+function buildInitialAdminHash(): string {
+  const envAdminPassword = process.env.ADMIN_ACCOUNT_PASSWORD?.trim();
+  if (envAdminPassword && envAdminPassword.length >= 6) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(envAdminPassword, salt, 64).toString('hex');
+    return `scrypt$${salt}$${derived}`;
+  }
+  // Pre-hashed bootstrap digest for the requested initial admin account
+  return 'scrypt$9028ca1d90d1eb5917138a30afb725f9$36ea6447420a9b24ebce3b840494a9231fe72a378beb7d7576be5885d75481ba9aa095656f526420d2e6be47605be78d7fc3ae83d269c149aaac7fe952d450b4';
+}
 
+async function initSiteNodeSchema(sql: NeonQueryFunction<false, false>): Promise<void> {
+  // Multi-shard-safe DDL: omits cross-shard FOREIGN KEY constraints so users on db1
+  // can communicate seamlessly with users on db2 and attach media stored in images (Object Storage).
+  await sql.transaction([
+    sql`
+      CREATE TABLE IF NOT EXISTS users (
+        id UUID PRIMARY KEY,
+        numio_number TEXT UNIQUE,
+        display_name TEXT NOT NULL DEFAULT 'عضو Salmy',
+        email TEXT UNIQUE,
+        password_hash TEXT,
+        contact_method TEXT,
+        contact_value TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS numio_number TEXT`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS contact_method TEXT`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS contact_value TEXT`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret_encrypted TEXT`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_secret_encrypted TEXT`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_reason TEXT`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at TIMESTAMPTZ`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS who_can_call TEXT NOT NULL DEFAULT 'contacts'`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_named_account BOOLEAN NOT NULL DEFAULT FALSE`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE`,
+    sql`ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL`,
+    sql`ALTER TABLE users ALTER COLUMN contact_method DROP NOT NULL`,
+    sql`ALTER TABLE users ALTER COLUMN contact_value DROP NOT NULL`,
+    sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS users_numio_number_idx
+      ON users(numio_number)
+      WHERE numio_number IS NOT NULL
+    `,
+    sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS users_email_idx
+      ON users(email)
+      WHERE email IS NOT NULL
+    `,
+    sql`
+      CREATE TABLE IF NOT EXISTS sessions (
+        id UUID PRIMARY KEY,
+        user_id UUID NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        encrypted_payload TEXT,
+        key_version INT NOT NULL DEFAULT 1,
+        last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        revoked_at TIMESTAMPTZ,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS encrypted_payload TEXT`,
+    sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS key_version INT NOT NULL DEFAULT 1`,
+    sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+    sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ`,
+    sql`CREATE INDEX IF NOT EXISTS sessions_user_id_idx ON sessions(user_id)`,
+    sql`CREATE INDEX IF NOT EXISTS sessions_expires_at_idx ON sessions(expires_at)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`
+      INSERT INTO app_settings (key, value)
+      VALUES ('allowed_prefixes', ${JSON.stringify(DEFAULT_ALLOWED_PREFIXES)}::jsonb)
+      ON CONFLICT (key) DO NOTHING
+    `,
+    sql`
+      INSERT INTO app_settings (key, value)
+      VALUES ('site_config', ${JSON.stringify(DEFAULT_SITE_CONFIG)}::jsonb)
+      ON CONFLICT (key) DO NOTHING
+    `,
+    sql`
+      CREATE TABLE IF NOT EXISTS threads (
+        id TEXT PRIMARY KEY,
+        owner_user_id UUID,
+        peer_user_id UUID,
+        peer_numio_number TEXT,
+        name TEXT NOT NULL,
+        initials TEXT NOT NULL,
+        avatar TEXT NOT NULL,
+        subtitle TEXT NOT NULL,
+        sort_order INT NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS peer_user_id UUID`,
+    sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS peer_numio_number TEXT`,
+    sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS pinned_message_id UUID`,
+    sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS is_group BOOLEAN NOT NULL DEFAULT FALSE`,
+    sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS group_invite_code TEXT`,
+    sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS group_owner_id UUID`,
+    sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS group_description TEXT NOT NULL DEFAULT ''`,
+    sql`CREATE UNIQUE INDEX IF NOT EXISTS threads_group_invite_code_idx ON threads(group_invite_code) WHERE group_invite_code IS NOT NULL`,
+    sql`CREATE INDEX IF NOT EXISTS threads_owner_idx ON threads(owner_user_id)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS group_members (
+        group_id TEXT NOT NULL,
+        user_id UUID NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'member')) DEFAULT 'member',
+        last_read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (group_id, user_id)
+      )
+    `,
+    sql`CREATE INDEX IF NOT EXISTS group_members_user_idx ON group_members(user_id)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS contacts (
+        id UUID PRIMARY KEY,
+        owner_user_id UUID NOT NULL,
+        contact_user_id UUID,
+        contact_numio_number TEXT NOT NULL,
+        nickname TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (owner_user_id, contact_numio_number)
+      )
+    `,
+    sql`CREATE INDEX IF NOT EXISTS contacts_owner_idx ON contacts(owner_user_id)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS message_attachments (
+        id UUID PRIMARY KEY,
+        owner_user_id UUID NOT NULL,
+        peer_user_id UUID,
+        kind TEXT NOT NULL CHECK (kind IN ('image', 'file', 'audio')),
+        original_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INT NOT NULL,
+        duration_sec INT,
+        content_base64 TEXT,
+        media_object_id TEXT,
+        media_shard_id TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`ALTER TABLE message_attachments ADD COLUMN IF NOT EXISTS media_object_id TEXT`,
+    sql`ALTER TABLE message_attachments ADD COLUMN IF NOT EXISTS media_shard_id TEXT`,
+    sql`ALTER TABLE message_attachments ALTER COLUMN content_base64 DROP NOT NULL`,
+    sql`
+      CREATE INDEX IF NOT EXISTS message_attachments_owner_idx
+      ON message_attachments(owner_user_id)
+    `,
+    sql`
+      CREATE TABLE IF NOT EXISTS messages (
+        id UUID PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        user_id UUID,
+        sender TEXT NOT NULL CHECK (sender IN ('me', 'them')),
+        body TEXT NOT NULL,
+        attachment_id UUID,
+        source_message_id UUID,
+        is_read BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS attachment_id UUID`,
+    sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS source_message_id UUID`,
+    sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS deleted_for_all BOOLEAN NOT NULL DEFAULT FALSE`,
+    sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ`,
+    sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS call_meta JSONB`,
+    sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS sender_user_id UUID`,
+    sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS is_system BOOLEAN NOT NULL DEFAULT FALSE`,
+    sql`CREATE INDEX IF NOT EXISTS messages_thread_id_created_idx ON messages(thread_id, created_at)`,
+    sql`
+      CREATE INDEX IF NOT EXISTS messages_source_message_id_idx
+      ON messages(source_message_id)
+      WHERE source_message_id IS NOT NULL
+    `,
+    sql`
+      CREATE TABLE IF NOT EXISTS group_message_deletions (
+        message_id UUID NOT NULL,
+        user_id UUID NOT NULL,
+        deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (message_id, user_id)
+      )
+    `,
+    sql`
+      CREATE TABLE IF NOT EXISTS blocked_users (
+        id UUID PRIMARY KEY,
+        blocker_user_id UUID NOT NULL,
+        blocked_user_id UUID,
+        blocked_numio_number TEXT NOT NULL,
+        display_label TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (blocker_user_id, blocked_numio_number)
+      )
+    `,
+    sql`CREATE INDEX IF NOT EXISTS blocked_users_blocker_idx ON blocked_users(blocker_user_id)`,
+    sql`CREATE INDEX IF NOT EXISTS blocked_users_blocked_number_idx ON blocked_users(blocked_numio_number)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS call_logs (
+        id UUID PRIMARY KEY,
+        caller_user_id UUID,
+        callee_user_id UUID,
+        call_type TEXT NOT NULL CHECK (call_type IN ('audio', 'video')),
+        status TEXT NOT NULL,
+        duration_sec INT NOT NULL DEFAULT 0,
+        caller_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+        callee_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`ALTER TABLE call_logs ADD COLUMN IF NOT EXISTS caller_deleted BOOLEAN NOT NULL DEFAULT FALSE`,
+    sql`ALTER TABLE call_logs ADD COLUMN IF NOT EXISTS callee_deleted BOOLEAN NOT NULL DEFAULT FALSE`,
+    sql`CREATE INDEX IF NOT EXISTS call_logs_created_idx ON call_logs(created_at DESC)`,
+    sql`CREATE INDEX IF NOT EXISTS call_logs_caller_idx ON call_logs(caller_user_id, created_at DESC)`,
+    sql`CREATE INDEX IF NOT EXISTS call_logs_callee_idx ON call_logs(callee_user_id, created_at DESC)`,
+  ]);
+}
+
+async function initPanelNodeSchema(sql: NeonQueryFunction<false, false>): Promise<void> {
+  await sql.transaction([
+    sql`
+      CREATE TABLE IF NOT EXISTS admin_credentials (
+        id INT PRIMARY KEY CHECK (id = 1),
+        password_hash TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`
+      CREATE TABLE IF NOT EXISTS admin_sessions (
+        id UUID PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        encrypted_payload TEXT,
+        key_version INT NOT NULL DEFAULT 1,
+        last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        revoked_at TIMESTAMPTZ,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS encrypted_payload TEXT`,
+    sql`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS key_version INT NOT NULL DEFAULT 1`,
+    sql`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+    sql`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ`,
+    sql`CREATE INDEX IF NOT EXISTS admin_sessions_expires_at_idx ON admin_sessions(expires_at)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS admin_audit_logs (
+        id UUID PRIMARY KEY,
+        actor_label TEXT NOT NULL,
+        action TEXT NOT NULL,
+        target TEXT,
+        details TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`CREATE INDEX IF NOT EXISTS admin_audit_logs_created_idx ON admin_audit_logs(created_at DESC)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS admin_trash (
+        id UUID PRIMARY KEY,
+        owner_user_id UUID,
+        owner_numio_number TEXT NOT NULL,
+        owner_display_name TEXT NOT NULL DEFAULT '',
+        item_type TEXT NOT NULL CHECK (item_type IN ('message', 'thread', 'call')),
+        title TEXT NOT NULL DEFAULT '',
+        peer_numio_number TEXT,
+        peer_name TEXT,
+        payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+        deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`CREATE INDEX IF NOT EXISTS admin_trash_owner_idx ON admin_trash(owner_numio_number, deleted_at DESC)`,
+    sql`CREATE INDEX IF NOT EXISTS admin_trash_type_idx ON admin_trash(item_type, deleted_at DESC)`,
+    sql`CREATE INDEX IF NOT EXISTS admin_trash_deleted_at_idx ON admin_trash(deleted_at DESC)`,
+  ]);
+}
+
+/**
+ * Ensures all configured `site_data` shards have the site schema initialized.
+ * Strictly driven by `STORAGE_CONFIG` (never reads `DATABASE_URL`).
+ */
 export async function ensureSchema(): Promise<void> {
-  const sql = getSql();
-  const activeUrl = cachedUrl;
-  if (activeUrl && schemaReadyUrl === activeUrl) {
+  const storage = getStorageManager();
+  if (!storage.isPoolConfigured('site_data')) {
+    throw new DatabaseConfigError(storage.getConfigError('site_data') ?? MISSING_STORAGE_CONFIG_MESSAGE);
+  }
+  const fp = storage.dbManager.getParsedStorageConfig().fingerprint;
+  if (readySiteFingerprint === fp && fp !== 'none') {
     return;
   }
 
   try {
-    // Fast single-subrequest catalog check so cold Cloudflare Worker isolates do NOT
-    // burn through the 50-subrequest limit running 70+ redundant DDL statements.
-    const checkRows = await sql`
-      SELECT
-        (SELECT COUNT(*)::int FROM information_schema.tables
-         WHERE table_schema = 'public'
-           AND table_name IN (
-             'users','sessions','app_settings',
-             'admin_credentials','admin_sessions','threads','contacts',
-             'message_attachments','messages','blocked_users','call_logs','admin_audit_logs','admin_trash',
-             'group_members','group_message_deletions'
-           )) AS table_count,
-        (SELECT COUNT(*)::int FROM information_schema.columns
-         WHERE table_schema = 'public'
-           AND (
-             (table_name = 'users' AND column_name IN ('numio_number','email','totp_enabled','totp_secret_encrypted','totp_pending_secret_encrypted','is_banned','ban_reason','banned_at','last_seen_at','who_can_call','is_named_account','is_verified'))
-             OR (table_name = 'sessions' AND column_name IN ('encrypted_payload','key_version','last_active_at','revoked_at'))
-             OR (table_name = 'admin_sessions' AND column_name IN ('encrypted_payload','key_version','last_active_at','revoked_at'))
-             OR (table_name = 'threads' AND column_name IN ('peer_user_id','peer_numio_number','pinned_message_id','is_group','group_invite_code','group_owner_id','group_description'))
-             OR (table_name = 'messages' AND column_name IN ('attachment_id','source_message_id','deleted_for_all','deleted_at','call_meta','sender_user_id','is_system'))
-             OR (table_name = 'call_logs' AND column_name IN ('caller_deleted','callee_deleted'))
-           )) AS migrated_col_count,
-        (SELECT EXISTS(
-           SELECT 1 FROM information_schema.columns
-           WHERE table_schema = 'public' AND table_name = 'users'
-             AND column_name IN ('password_hash','contact_method','contact_value')
-             AND is_nullable = 'NO'
-         )) AS has_legacy_not_null
-    `;
-
-    const check = checkRows[0] ?? {};
-    const tableCount = Number(check.table_count ?? 0);
-    const migratedColCount = Number(check.migrated_col_count ?? 0);
-    const hasLegacyNotNull = Boolean(check.has_legacy_not_null);
-
-    if (
-      tableCount >= EXPECTED_SCHEMA_TABLES &&
-      migratedColCount >= EXPECTED_MIGRATED_COLUMNS &&
-      !hasLegacyNotNull
-    ) {
-      schemaReadyUrl = activeUrl;
-      return;
+    const nodes = storage.getPostgresNodes('site_data');
+    let anyReady = false;
+    for (const node of nodes) {
+      await storage.executeOnNode('site_data', node.config.id, 'write', async (sql) => {
+        await initSiteNodeSchema(sql);
+        anyReady = true;
+      });
+    }
+    if (!anyReady) {
+      throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
     }
 
-    // Batch all idempotent DDL, column migrations, indexes, and default settings into
-    // a single HTTP transaction subrequest (compatible with Cloudflare Workers Free 50-subrequest cap).
-    await sql.transaction([
-      sql`
-        CREATE TABLE IF NOT EXISTS users (
-          id UUID PRIMARY KEY,
-          numio_number TEXT UNIQUE,
-          display_name TEXT NOT NULL DEFAULT 'عضو Salmy',
-          email TEXT UNIQUE,
-          password_hash TEXT,
-          contact_method TEXT,
-          contact_value TEXT,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS numio_number TEXT`,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT`,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT`,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS contact_method TEXT`,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS contact_value TEXT`,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE`,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret_encrypted TEXT`,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_secret_encrypted TEXT`,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE`,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_reason TEXT`,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at TIMESTAMPTZ`,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ`,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS who_can_call TEXT NOT NULL DEFAULT 'contacts'`,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_named_account BOOLEAN NOT NULL DEFAULT FALSE`,
-      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE`,
-      sql`ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL`,
-      sql`ALTER TABLE users ALTER COLUMN contact_method DROP NOT NULL`,
-      sql`ALTER TABLE users ALTER COLUMN contact_value DROP NOT NULL`,
-      sql`
-        CREATE UNIQUE INDEX IF NOT EXISTS users_numio_number_idx
-        ON users(numio_number)
-        WHERE numio_number IS NOT NULL
-      `,
-      sql`
-        CREATE UNIQUE INDEX IF NOT EXISTS users_email_idx
-        ON users(email)
-        WHERE email IS NOT NULL
-      `,
-      sql`
-        CREATE TABLE IF NOT EXISTS sessions (
-          id UUID PRIMARY KEY,
-          user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          token_hash TEXT NOT NULL UNIQUE,
-          encrypted_payload TEXT,
-          key_version INT NOT NULL DEFAULT 1,
-          last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          revoked_at TIMESTAMPTZ,
-          expires_at TIMESTAMPTZ NOT NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `,
-      sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS encrypted_payload TEXT`,
-      sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS key_version INT NOT NULL DEFAULT 1`,
-      sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
-      sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ`,
-      sql`CREATE INDEX IF NOT EXISTS sessions_user_id_idx ON sessions(user_id)`,
-      sql`CREATE INDEX IF NOT EXISTS sessions_expires_at_idx ON sessions(expires_at)`,
-      sql`
-        CREATE TABLE IF NOT EXISTS app_settings (
-          key TEXT PRIMARY KEY,
-          value JSONB NOT NULL,
-          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `,
-      sql`
-        INSERT INTO app_settings (key, value)
-        VALUES ('allowed_prefixes', ${JSON.stringify(DEFAULT_ALLOWED_PREFIXES)}::jsonb)
-        ON CONFLICT (key) DO NOTHING
-      `,
-      sql`
-        INSERT INTO app_settings (key, value)
-        VALUES ('site_config', ${JSON.stringify(DEFAULT_SITE_CONFIG)}::jsonb)
-        ON CONFLICT (key) DO NOTHING
-      `,
-      sql`
-        CREATE TABLE IF NOT EXISTS admin_credentials (
-          id INT PRIMARY KEY CHECK (id = 1),
-          password_hash TEXT NOT NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `,
-      sql`
-        CREATE TABLE IF NOT EXISTS admin_sessions (
-          id UUID PRIMARY KEY,
-          token_hash TEXT NOT NULL UNIQUE,
-          encrypted_payload TEXT,
-          key_version INT NOT NULL DEFAULT 1,
-          last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          revoked_at TIMESTAMPTZ,
-          expires_at TIMESTAMPTZ NOT NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `,
-      sql`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS encrypted_payload TEXT`,
-      sql`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS key_version INT NOT NULL DEFAULT 1`,
-      sql`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
-      sql`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ`,
-      sql`CREATE INDEX IF NOT EXISTS admin_sessions_expires_at_idx ON admin_sessions(expires_at)`,
-      sql`
-        CREATE TABLE IF NOT EXISTS threads (
-          id TEXT PRIMARY KEY,
-          owner_user_id UUID REFERENCES users(id) ON DELETE CASCADE,
-          peer_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
-          peer_numio_number TEXT,
-          name TEXT NOT NULL,
-          initials TEXT NOT NULL,
-          avatar TEXT NOT NULL,
-          subtitle TEXT NOT NULL,
-          sort_order INT NOT NULL DEFAULT 0,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `,
-      sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS peer_user_id UUID REFERENCES users(id) ON DELETE SET NULL`,
-      sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS peer_numio_number TEXT`,
-      sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS pinned_message_id UUID`,
-      sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS is_group BOOLEAN NOT NULL DEFAULT FALSE`,
-      sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS group_invite_code TEXT`,
-      sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS group_owner_id UUID REFERENCES users(id) ON DELETE SET NULL`,
-      sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS group_description TEXT NOT NULL DEFAULT ''`,
-      sql`CREATE UNIQUE INDEX IF NOT EXISTS threads_group_invite_code_idx ON threads(group_invite_code) WHERE group_invite_code IS NOT NULL`,
-      sql`CREATE INDEX IF NOT EXISTS threads_owner_idx ON threads(owner_user_id)`,
-      sql`
-        CREATE TABLE IF NOT EXISTS group_members (
-          group_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-          user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'member')) DEFAULT 'member',
-          last_read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          PRIMARY KEY (group_id, user_id)
-        )
-      `,
-      sql`CREATE INDEX IF NOT EXISTS group_members_user_idx ON group_members(user_id)`,
-      sql`
-        CREATE TABLE IF NOT EXISTS contacts (
-          id UUID PRIMARY KEY,
-          owner_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          contact_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
-          contact_numio_number TEXT NOT NULL,
-          nickname TEXT NOT NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          UNIQUE (owner_user_id, contact_numio_number)
-        )
-      `,
-      sql`CREATE INDEX IF NOT EXISTS contacts_owner_idx ON contacts(owner_user_id)`,
-      sql`
-        CREATE TABLE IF NOT EXISTS message_attachments (
-          id UUID PRIMARY KEY,
-          owner_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          peer_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
-          kind TEXT NOT NULL CHECK (kind IN ('image', 'file', 'audio')),
-          original_name TEXT NOT NULL,
-          mime_type TEXT NOT NULL,
-          size_bytes INT NOT NULL,
-          duration_sec INT,
-          content_base64 TEXT NOT NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `,
-      sql`
-        CREATE INDEX IF NOT EXISTS message_attachments_owner_idx
-        ON message_attachments(owner_user_id)
-      `,
-      sql`
-        CREATE TABLE IF NOT EXISTS messages (
-          id UUID PRIMARY KEY,
-          thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-          user_id UUID REFERENCES users(id) ON DELETE CASCADE,
-          sender TEXT NOT NULL CHECK (sender IN ('me', 'them')),
-          body TEXT NOT NULL,
-          attachment_id UUID REFERENCES message_attachments(id) ON DELETE SET NULL,
-          source_message_id UUID,
-          is_read BOOLEAN NOT NULL DEFAULT FALSE,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `,
-      sql`
-        ALTER TABLE messages
-        ADD COLUMN IF NOT EXISTS attachment_id UUID REFERENCES message_attachments(id) ON DELETE SET NULL
-      `,
-      sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS source_message_id UUID`,
-      sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS deleted_for_all BOOLEAN NOT NULL DEFAULT FALSE`,
-      sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ`,
-      sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS call_meta JSONB`,
-      sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS sender_user_id UUID REFERENCES users(id) ON DELETE SET NULL`,
-      sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS is_system BOOLEAN NOT NULL DEFAULT FALSE`,
-      sql`CREATE INDEX IF NOT EXISTS messages_thread_id_created_idx ON messages(thread_id, created_at)`,
-      sql`
-        CREATE INDEX IF NOT EXISTS messages_source_message_id_idx
-        ON messages(source_message_id)
-        WHERE source_message_id IS NOT NULL
-      `,
-      sql`
-        CREATE TABLE IF NOT EXISTS group_message_deletions (
-          message_id UUID NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-          user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          PRIMARY KEY (message_id, user_id)
-        )
-      `,
-      sql`
-        CREATE TABLE IF NOT EXISTS blocked_users (
-          id UUID PRIMARY KEY,
-          blocker_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          blocked_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
-          blocked_numio_number TEXT NOT NULL,
-          display_label TEXT,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          UNIQUE (blocker_user_id, blocked_numio_number)
-        )
-      `,
-      sql`CREATE INDEX IF NOT EXISTS blocked_users_blocker_idx ON blocked_users(blocker_user_id)`,
-      sql`CREATE INDEX IF NOT EXISTS blocked_users_blocked_number_idx ON blocked_users(blocked_numio_number)`,
-      sql`
-        CREATE TABLE IF NOT EXISTS call_logs (
-          id UUID PRIMARY KEY,
-          caller_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
-          callee_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
-          call_type TEXT NOT NULL CHECK (call_type IN ('audio', 'video')),
-          status TEXT NOT NULL,
-          duration_sec INT NOT NULL DEFAULT 0,
-          caller_deleted BOOLEAN NOT NULL DEFAULT FALSE,
-          callee_deleted BOOLEAN NOT NULL DEFAULT FALSE,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `,
-      sql`ALTER TABLE call_logs ADD COLUMN IF NOT EXISTS caller_deleted BOOLEAN NOT NULL DEFAULT FALSE`,
-      sql`ALTER TABLE call_logs ADD COLUMN IF NOT EXISTS callee_deleted BOOLEAN NOT NULL DEFAULT FALSE`,
-      sql`CREATE INDEX IF NOT EXISTS call_logs_created_idx ON call_logs(created_at DESC)`,
-      sql`CREATE INDEX IF NOT EXISTS call_logs_caller_idx ON call_logs(caller_user_id, created_at DESC)`,
-      sql`CREATE INDEX IF NOT EXISTS call_logs_callee_idx ON call_logs(callee_user_id, created_at DESC)`,
-      sql`
-        CREATE TABLE IF NOT EXISTS admin_audit_logs (
-          id UUID PRIMARY KEY,
-          actor_label TEXT NOT NULL,
-          action TEXT NOT NULL,
-          target TEXT,
-          details TEXT,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `,
-      sql`CREATE INDEX IF NOT EXISTS admin_audit_logs_created_idx ON admin_audit_logs(created_at DESC)`,
-      sql`
-        CREATE TABLE IF NOT EXISTS admin_trash (
-          id UUID PRIMARY KEY,
-          owner_user_id UUID,
-          owner_numio_number TEXT NOT NULL,
-          owner_display_name TEXT NOT NULL DEFAULT '',
-          item_type TEXT NOT NULL CHECK (item_type IN ('message', 'thread', 'call')),
-          title TEXT NOT NULL DEFAULT '',
-          peer_numio_number TEXT,
-          peer_name TEXT,
-          payload JSONB NOT NULL DEFAULT '{}'::jsonb,
-          deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `,
-      sql`CREATE INDEX IF NOT EXISTS admin_trash_owner_idx ON admin_trash(owner_numio_number, deleted_at DESC)`,
-      sql`CREATE INDEX IF NOT EXISTS admin_trash_type_idx ON admin_trash(item_type, deleted_at DESC)`,
-      sql`CREATE INDEX IF NOT EXISTS admin_trash_deleted_at_idx ON admin_trash(deleted_at DESC)`,
-    ]);
-
-    // One-time upgrade from legacy single-prefix default ["01"] to random multi-prefix pool
-    const migratedRows = await sql`
-      SELECT 1 FROM app_settings WHERE key = 'random_prefixes_migrated_v1' LIMIT 1
-    `;
-    if (migratedRows.length === 0) {
-      const currentPrefixRows = await sql`
-        SELECT value FROM app_settings WHERE key = 'allowed_prefixes' LIMIT 1
-      `;
-      const currentPrefixes = sanitizePrefixes(currentPrefixRows[0]?.value);
-      const migrationOps = [];
-      if (currentPrefixes.length === 1 && currentPrefixes[0] === '01') {
-        migrationOps.push(sql`
-          UPDATE app_settings
-          SET value = ${JSON.stringify(DEFAULT_ALLOWED_PREFIXES)}::jsonb,
-              updated_at = NOW()
-          WHERE key = 'allowed_prefixes'
-        `);
-      }
-      migrationOps.push(sql`
-        INSERT INTO app_settings (key, value)
-        VALUES ('random_prefixes_migrated_v1', 'true'::jsonb)
-        ON CONFLICT (key) DO NOTHING
-      `);
-      await sql.transaction(migrationOps);
-    }
-
-    // Seed default ADMIN_NUMBER account idempotently outside the DDL transaction.
-    // Avoid ON CONFLICT (numio_number) because older schemas may only have a partial unique index.
+    // Seed default ADMIN_NUMBER account idempotently into the owning site_data shard
     const rawAdminNumber = (process.env.ADMIN_NUMBER?.trim() || '00100200300').replace(/\D/g, '');
     if (rawAdminNumber.length > 0) {
       try {
-        const buildInitialAdminHash = () => {
-          const envAdminPassword = process.env.ADMIN_ACCOUNT_PASSWORD?.trim();
-          if (envAdminPassword && envAdminPassword.length >= 6) {
-            const salt = crypto.randomBytes(16).toString('hex');
-            const derived = crypto.scryptSync(envAdminPassword, salt, 64).toString('hex');
-            return `scrypt$${salt}$${derived}`;
-          }
-          // Pre-hashed bootstrap digest for the requested initial admin account
-          return 'scrypt$9028ca1d90d1eb5917138a30afb725f9$36ea6447420a9b24ebce3b840494a9231fe72a378beb7d7576be5885d75481ba9aa095656f526420d2e6be47605be78d7fc3ae83d269c149aaac7fe952d450b4';
-        };
-
-        const existingAdmin = await sql`
-          SELECT id, password_hash, is_banned FROM users WHERE numio_number = ${rawAdminNumber} LIMIT 1
-        `;
-        if (existingAdmin.length === 0) {
+        const { results } = await storage.queryAll(
+          'site_data',
+          (sql) =>
+            sql`SELECT id, password_hash, is_banned FROM users WHERE numio_number = ${rawAdminNumber} LIMIT 1`,
+          { strict: true }
+        );
+        const existingMatch = results.find((r) => r.value.length > 0);
+        if (!existingMatch) {
           const adminUserId = crypto.randomUUID();
           const passwordHash = buildInitialAdminHash();
-          await sql`
-            INSERT INTO users (id, numio_number, display_name, email, password_hash)
-            VALUES (${adminUserId}, ${rawAdminNumber}, 'إدارة Salmy', NULL, ${passwordHash})
-          `;
+          await storage.write({
+            poolGroup: 'site_data',
+            entityType: 'user',
+            recordId: adminUserId,
+            idempotencyKey: `seed-admin:${rawAdminNumber}`,
+            writeFn: async ({ client }) => {
+              if (!client) throw new DatabaseConfigError();
+              await client`
+                INSERT INTO users (id, numio_number, display_name, email, password_hash)
+                VALUES (${adminUserId}, ${rawAdminNumber}, 'إدارة Salmy', NULL, ${passwordHash})
+              `;
+              return adminUserId;
+            },
+          });
         } else {
-          const adminRow = existingAdmin[0];
+          const adminRow = existingMatch.value[0];
           const adminId = String(adminRow.id);
           if (!adminRow.password_hash) {
             const passwordHash = buildInitialAdminHash();
-            await sql`
+            await storage.executeOnNode('site_data', existingMatch.nodeId, 'write', (sql) => sql`
               UPDATE users
               SET password_hash = ${passwordHash},
                   is_banned = FALSE,
                   ban_reason = NULL,
                   banned_at = NULL
               WHERE id = ${adminId}
-            `;
+            `);
           } else if (adminRow.is_banned) {
-            await sql`
+            await storage.executeOnNode('site_data', existingMatch.nodeId, 'write', (sql) => sql`
               UPDATE users
               SET is_banned = FALSE,
                   ban_reason = NULL,
                   banned_at = NULL
               WHERE id = ${adminId}
-            `;
+            `);
           }
         }
       } catch (seedErr) {
         const info = formatDatabaseError(seedErr);
-        // Ignore concurrent duplicate insert races; do not block schema initialization.
         if (info.code !== '23505') {
           console.error('Admin seed skipped due to DB error:', JSON.stringify(info));
         }
       }
     }
 
-    schemaReadyUrl = activeUrl;
+    readySiteFingerprint = fp;
   } catch (err) {
-    schemaReadyUrl = null;
+    readySiteFingerprint = null;
+    if (err instanceof DatabaseConfigError || err instanceof ShardUnavailableError) {
+      throw err;
+    }
     const info = formatDatabaseError(err);
     console.error('Database schema initialization failed:', JSON.stringify(info));
-    throw new DatabaseQueryError('Failed to initialize database schema', { cause: err });
+    throw new DatabaseQueryError('Failed to initialize site_data schema', { cause: err });
   }
 }
+
+/**
+ * Ensures all configured `panel_data` shards have the isolated panel schema initialized.
+ * NEVER mixes panel tables into `site_data`.
+ */
+export async function ensurePanelSchema(): Promise<void> {
+  const storage = getStorageManager();
+  if (!storage.isPoolConfigured('panel_data')) {
+    throw new DatabaseConfigError(
+      storage.getConfigError('panel_data') ?? MISSING_PANEL_STORAGE_MESSAGE
+    );
+  }
+  const fp = storage.dbManager.getParsedStorageConfig().fingerprint;
+  if (readyPanelFingerprint === fp && fp !== 'none') {
+    return;
+  }
+
+  try {
+    const nodes = storage.getPostgresNodes('panel_data');
+    let anyReady = false;
+    for (const node of nodes) {
+      await storage.executeOnNode('panel_data', node.config.id, 'write', async (sql) => {
+        await initPanelNodeSchema(sql);
+        anyReady = true;
+      });
+    }
+    if (!anyReady) {
+      throw new DatabaseConfigError(MISSING_PANEL_STORAGE_MESSAGE);
+    }
+    readyPanelFingerprint = fp;
+  } catch (err) {
+    readyPanelFingerprint = null;
+    if (err instanceof DatabaseConfigError || err instanceof ShardUnavailableError) {
+      throw err;
+    }
+    const info = formatDatabaseError(err);
+    console.error('Panel schema initialization failed:', JSON.stringify(info));
+    throw new DatabaseQueryError('Failed to initialize panel_data schema', { cause: err });
+  }
+}
+
+export { getDatabaseManager } from './sharding/databaseManager.ts';
+export { getStorageManager } from './sharding/storageManager.ts';

@@ -3,6 +3,7 @@ import { httpServerHandler } from 'cloudflare:node';
 import { createExpressApp } from './app.ts';
 import { RealtimeHubDO, type InternalRealtimeEvent } from './realtimeDO.ts';
 import type { RealtimeHub } from './realtimeTypes.ts';
+import { getStorageManager } from './sharding/storageManager.ts';
 import { syncWorkerEnv, type WorkerEnv } from './workerEnv.ts';
 
 export { RealtimeHubDO };
@@ -118,6 +119,7 @@ export default {
     ctx: ExecutionContext
   ): Promise<Response> {
     syncWorkerEnv(env);
+    getStorageManager().reloadFromEnv(process.env);
     const url = new URL(request.url);
     const normalizedPath = url.pathname.replace(/\/+$/, '') || '/';
 

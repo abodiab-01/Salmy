@@ -7,7 +7,15 @@ import {
   timingSafeHashEquals,
   verifyPassword,
 } from './auth.ts';
-import { DatabaseConfigError, ensureSchema, formatDatabaseError, getSql, isDatabaseConfigured } from './db.ts';
+import {
+  DatabaseConfigError,
+  MISSING_PANEL_STORAGE_MESSAGE,
+  ensurePanelSchema,
+  formatDatabaseError,
+  getStorageManager,
+  isPanelDatabaseConfigured,
+} from './db.ts';
+import { ShardUnavailableError } from './sharding/databaseManager.ts';
 import {
   buildRequestContextHashes,
   clearSessionCookie,
@@ -50,12 +58,15 @@ export async function getAdminSetupStatus(): Promise<{
   if (getEnvAdminPasscode()) {
     return { configured: true, source: 'env' };
   }
-  if (!isDatabaseConfigured()) {
+  if (!isPanelDatabaseConfigured()) {
     return { configured: false, source: 'none' };
   }
-  await ensureSchema();
-  const sql = getSql();
-  const rows = await sql`SELECT 1 FROM admin_credentials WHERE id = 1 LIMIT 1`;
+  await ensurePanelSchema();
+  const storage = getStorageManager();
+  const primary = storage.getPrimaryNode('panel_data');
+  const rows = await storage.executeOnNode('panel_data', primary.nodeId, 'read', (sql) =>
+    sql`SELECT 1 FROM admin_credentials WHERE id = 1 LIMIT 1`
+  );
   if (rows.length > 0) {
     return { configured: true, source: 'database' };
   }
@@ -65,15 +76,15 @@ export async function getAdminSetupStatus(): Promise<{
 export async function verifyAdminPasscode(passcode: string): Promise<boolean> {
   const envPasscode = getEnvAdminPasscode();
   if (envPasscode) {
-    // Compare fixed-length SHA-256 digests with timingSafeEqual
     return timingSafeHashEquals(hashToken(passcode), hashToken(envPasscode));
   }
 
-  await ensureSchema();
-  const sql = getSql();
-  const rows = await sql`
-    SELECT password_hash FROM admin_credentials WHERE id = 1 LIMIT 1
-  `;
+  await ensurePanelSchema();
+  const storage = getStorageManager();
+  const primary = storage.getPrimaryNode('panel_data');
+  const rows = await storage.executeOnNode('panel_data', primary.nodeId, 'read', (sql) =>
+    sql`SELECT password_hash FROM admin_credentials WHERE id = 1 LIMIT 1`
+  );
   if (rows.length === 0) {
     return false;
   }
@@ -81,9 +92,9 @@ export async function verifyAdminPasscode(passcode: string): Promise<boolean> {
 }
 
 export async function createAdminSession(req?: Request, res?: Response): Promise<string> {
-  await ensureSchema();
+  await ensurePanelSchema();
   await ensureSessionVaultReady();
-  const sql = getSql();
+  const storage = getStorageManager();
   const sessionId = crypto.randomUUID();
   const nowIso = new Date().toISOString();
   const expiresAt = new Date(Date.now() + ADMIN_SESSION_TTL_SECONDS * 1000).toISOString();
@@ -99,38 +110,78 @@ export async function createAdminSession(req?: Request, res?: Response): Promise
     rotationCount: 0,
   });
 
-  await sql`
-    DELETE FROM admin_sessions
-    WHERE expires_at <= NOW() OR revoked_at IS NOT NULL
-  `;
+  await storage
+    .queryAll(
+      'panel_data',
+      (sql) => sql`
+        DELETE FROM admin_sessions
+        WHERE expires_at <= NOW() OR revoked_at IS NOT NULL
+      `,
+      { strict: false, kind: 'write' }
+    )
+    .catch(() => {});
 
-  await sql`
-    DELETE FROM admin_sessions
-    WHERE id NOT IN (
-      SELECT id FROM admin_sessions
-      ORDER BY last_active_at DESC
-      LIMIT ${MAX_ACTIVE_ADMIN_SESSIONS - 1}
-    )
-  `;
+  try {
+    const { results } = await storage.queryAll(
+      'panel_data',
+      (sql) => sql`
+        SELECT id, last_active_at FROM admin_sessions
+        ORDER BY last_active_at DESC
+        LIMIT ${MAX_ACTIVE_ADMIN_SESSIONS + 5}
+      `,
+      { strict: false }
+    );
+    const list = results
+      .flatMap((r) =>
+        r.value.map((row) => ({
+          id: String(row.id),
+          nodeId: r.nodeId,
+          lastActiveAt: new Date(String(row.last_active_at)).getTime(),
+        }))
+      )
+      .sort((a, b) => b.lastActiveAt - a.lastActiveAt);
 
-  await sql`
-    INSERT INTO admin_sessions (
-      id,
-      token_hash,
-      encrypted_payload,
-      key_version,
-      last_active_at,
-      expires_at
-    )
-    VALUES (
-      ${sessionId},
-      ${tokenHash},
-      ${encryptedPayload},
-      ${getSessionKeyVersion()},
-      ${nowIso},
-      ${expiresAt}
-    )
-  `;
+    for (const old of list.slice(MAX_ACTIVE_ADMIN_SESSIONS - 1)) {
+      await storage
+        .executeOnNode('panel_data', old.nodeId, 'write', (sql) =>
+          sql`DELETE FROM admin_sessions WHERE id = ${old.id}`
+        )
+        .catch(() => {});
+      await storage.getRegistry().markDeleted('panel_data', 'admin_session', old.id).catch(() => {});
+    }
+  } catch {
+    // Non-fatal pruning
+  }
+
+  await storage.write({
+    poolGroup: 'panel_data',
+    entityType: 'admin_session',
+    recordId: sessionId,
+    idempotencyKey: `admin-session:${sessionId}`,
+    payloadSizeBytes: Buffer.byteLength(encryptedPayload, 'utf8'),
+    writeFn: async ({ client }) => {
+      if (!client) throw new DatabaseConfigError(MISSING_PANEL_STORAGE_MESSAGE);
+      await client`
+        INSERT INTO admin_sessions (
+          id,
+          token_hash,
+          encrypted_payload,
+          key_version,
+          last_active_at,
+          expires_at
+        )
+        VALUES (
+          ${sessionId},
+          ${tokenHash},
+          ${encryptedPayload},
+          ${getSessionKeyVersion()},
+          ${nowIso},
+          ${expiresAt}
+        )
+      `;
+      return sessionId;
+    },
+  });
 
   if (req && res) {
     setSessionCookie(req, res, 'admin', rawToken, ADMIN_SESSION_TTL_SECONDS);
@@ -144,9 +195,21 @@ export async function revokeAdminSessionByHash(
   req?: Request,
   res?: Response
 ): Promise<void> {
-  if (tokenHash) {
-    const sql = getSql();
-    await sql`DELETE FROM admin_sessions WHERE token_hash = ${tokenHash}`;
+  if (tokenHash && isPanelDatabaseConfigured()) {
+    const storage = getStorageManager();
+    const { results } = await storage.queryAll(
+      'panel_data',
+      (sql) => sql`DELETE FROM admin_sessions WHERE token_hash = ${tokenHash} RETURNING id`,
+      { strict: false, kind: 'write' }
+    );
+    for (const r of results) {
+      for (const row of r.value) {
+        await storage
+          .getRegistry()
+          .markDeleted('panel_data', 'admin_session', String(row.id))
+          .catch(() => {});
+      }
+    }
   }
   if (req && res) {
     clearSessionCookie(req, res, 'admin');
@@ -175,7 +238,7 @@ export async function requireAdmin(
         return;
       }
     } catch {
-      // Fall through to legacy admin session check or unauthorized error
+      // Fall through to admin session check
     }
   }
 
@@ -193,7 +256,7 @@ export async function requireAdmin(
   const token = extracted.token;
 
   try {
-    await ensureSchema();
+    await ensurePanelSchema();
     await ensureSessionVaultReady();
 
     const verified = verifyAndHashSessionToken(token, 'admin');
@@ -203,9 +266,14 @@ export async function requireAdmin(
       return;
     }
 
-    const sql = getSql();
-
-    const rows = await sql`
+    const storage = getStorageManager();
+    const resolved = await storage.resolveNodeForRecord(
+      'panel_data',
+      'admin_session',
+      verified.sessionId
+    );
+    let sessionNodeId = resolved.nodeId;
+    let rows = await storage.executeOnNode('panel_data', resolved.nodeId, 'read', (sql) => sql`
       SELECT id, token_hash, encrypted_payload, last_active_at
       FROM admin_sessions
       WHERE id = ${verified.sessionId}
@@ -213,7 +281,28 @@ export async function requireAdmin(
         AND revoked_at IS NULL
         AND expires_at > NOW()
       LIMIT 1
-    `;
+    `);
+
+    if (rows.length === 0 && !resolved.registered) {
+      const { results } = await storage.queryAll(
+        'panel_data',
+        (sql) => sql`
+          SELECT id, token_hash, encrypted_payload, last_active_at
+          FROM admin_sessions
+          WHERE id = ${verified.sessionId}
+            AND token_hash = ${verified.tokenHash}
+            AND revoked_at IS NULL
+            AND expires_at > NOW()
+          LIMIT 1
+        `,
+        { strict: true }
+      );
+      const hit = results.find((r) => r.value.length > 0);
+      if (hit) {
+        sessionNodeId = hit.nodeId;
+        rows = hit.value;
+      }
+    }
 
     if (rows.length === 0) {
       clearSessionCookie(req, res, 'admin');
@@ -237,7 +326,11 @@ export async function requireAdmin(
       'admin'
     );
     if (!metadata) {
-      await sql`DELETE FROM admin_sessions WHERE id = ${sessionId}`.catch(() => {});
+      await storage
+        .executeOnNode('panel_data', sessionNodeId, 'write', (sql) =>
+          sql`DELETE FROM admin_sessions WHERE id = ${sessionId}`
+        )
+        .catch(() => {});
       clearSessionCookie(req, res, 'admin');
       res.status(401).json({ error: 'انتهت جلسة لوحة التحكم، يرجى الدخول مجدداً.' });
       return;
@@ -246,7 +339,11 @@ export async function requireAdmin(
     const lastActiveMs = new Date(String(row.last_active_at)).getTime();
     const nowMs = Date.now();
     if (Number.isFinite(lastActiveMs) && nowMs - lastActiveMs > ADMIN_IDLE_MS) {
-      await sql`DELETE FROM admin_sessions WHERE id = ${sessionId}`.catch(() => {});
+      await storage
+        .executeOnNode('panel_data', sessionNodeId, 'write', (sql) =>
+          sql`DELETE FROM admin_sessions WHERE id = ${sessionId}`
+        )
+        .catch(() => {});
       clearSessionCookie(req, res, 'admin');
       res.status(401).json({ error: 'انتهت جلسة الإدارة بسبب عدم النشاط.' });
       return;
@@ -261,12 +358,14 @@ export async function requireAdmin(
         ipHash: ipHash || metadata.ipHash,
         lastActiveAt: nowIso,
       });
-      void sql`
-        UPDATE admin_sessions
-        SET last_active_at = ${nowIso},
-            encrypted_payload = ${refreshedEnvelope}
-        WHERE id = ${sessionId}
-      `.catch(() => {});
+      void storage
+        .executeOnNode('panel_data', sessionNodeId, 'write', (sql) => sql`
+          UPDATE admin_sessions
+          SET last_active_at = ${nowIso},
+              encrypted_payload = ${refreshedEnvelope}
+          WHERE id = ${sessionId}
+        `)
+        .catch(() => {});
     }
 
     req.adminSessionId = sessionId;
@@ -274,9 +373,11 @@ export async function requireAdmin(
     next();
   } catch (err) {
     if (err instanceof DatabaseConfigError) {
-      res.status(503).json({
-        error: 'لم يتم إعداد DATABASE_URL بعد. أضف رابط قاعدة بيانات Neon في Secrets ثم أعد المحاولة.',
-      });
+      res.status(503).json({ error: err.message || MISSING_PANEL_STORAGE_MESSAGE });
+      return;
+    }
+    if (err instanceof ShardUnavailableError) {
+      res.status(503).json({ error: err.message });
       return;
     }
     console.error('Admin session verification failed:', JSON.stringify(formatDatabaseError(err)));

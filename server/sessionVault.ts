@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
-import { ensureSchema, getSql, isDatabaseConfigured } from './db.ts';
+import { ensureSchema, getStorageManager, isDatabaseConfigured } from './db.ts';
 
 export type SessionScope = 'user' | 'admin';
 
@@ -53,7 +53,7 @@ function deriveKeyRing(masterMaterial: Buffer, source: KeyRing['source']): KeyRi
  * 1) Uses SESSION_SECRET env var when configured (>= 16 chars) — highest priority.
  * 2) Otherwise atomically generates & persists a CSPRNG 32-byte key in PostgreSQL
  *    (app_settings) so sessions and encrypted 2FA secrets survive every redeploy.
- * 3) Falls back to ephemeral memory only when DATABASE_URL is not configured yet.
+ * 3) Falls back to ephemeral memory only when STORAGE_CONFIG is not configured yet.
  */
 export async function ensureSessionVaultReady(): Promise<void> {
   if (cachedKeys && cachedKeys.source !== 'ephemeral') {
@@ -79,19 +79,20 @@ export async function ensureSessionVaultReady(): Promise<void> {
 
   readyPromise = (async () => {
     await ensureSchema();
-    const sql = getSql();
+    const storage = getStorageManager();
+    const primary = storage.getPrimaryNode('site_data');
     const generatedHex = crypto.randomBytes(32).toString('hex');
     const jsonVal = JSON.stringify(generatedHex);
 
-    await sql`
+    await storage.executeOnNode('site_data', primary.nodeId, 'write', (sql) => sql`
       INSERT INTO app_settings (key, value, updated_at)
       VALUES (${VAULT_SETTING_KEY}, ${jsonVal}::jsonb, NOW())
       ON CONFLICT (key) DO NOTHING
-    `;
+    `);
 
-    const rows = await sql`
+    const rows = await storage.executeOnNode('site_data', primary.nodeId, 'read', (sql) => sql`
       SELECT value FROM app_settings WHERE key = ${VAULT_SETTING_KEY} LIMIT 1
-    `;
+    `);
     const storedVal = rows[0]?.value;
     const hexKey = typeof storedVal === 'string' ? storedVal.trim() : '';
 

@@ -1,8 +1,11 @@
 export interface WorkerEnv {
-  ASSETS: Fetcher;
-  REALTIME_HUB: DurableObjectNamespace;
+  ASSETS?: { fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> };
+  REALTIME_HUB?: {
+    idFromName: (name: string) => unknown;
+    get: (id: unknown) => { fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> };
+  };
   NODE_ENV?: string;
-  DATABASE_URL?: string;
+  STORAGE_CONFIG?: string;
   SESSION_SECRET?: string;
   ADMIN_NUMBER?: string;
   ADMIN_ACCOUNT_PASSWORD?: string;
@@ -10,11 +13,12 @@ export interface WorkerEnv {
   TURN_URL?: string;
   TURN_USERNAME?: string;
   TURN_CREDENTIAL?: string;
+  [key: string]: unknown;
 }
 
-const SYNCED_ENV_KEYS: ReadonlyArray<keyof WorkerEnv> = [
+const SYNCED_ENV_KEYS: ReadonlyArray<string> = [
   'NODE_ENV',
-  'DATABASE_URL',
+  'STORAGE_CONFIG',
   'SESSION_SECRET',
   'ADMIN_NUMBER',
   'ADMIN_ACCOUNT_PASSWORD',
@@ -26,7 +30,8 @@ const SYNCED_ENV_KEYS: ReadonlyArray<keyof WorkerEnv> = [
 
 /**
  * Mirrors Cloudflare Worker env/secrets onto process.env so shared Node server
- * modules (db, auth, admin, sessionVault, app) stay identical on Render and Workers.
+ * modules (db, auth, admin, sessionVault, sharding, app) stay identical on Render and Workers.
+ * STORAGE_CONFIG is the sole storage configuration source (no legacy DATABASE_URL or DATA_URL* syncing).
  */
 export function syncWorkerEnv(env: WorkerEnv): void {
   const proc = globalThis.process;

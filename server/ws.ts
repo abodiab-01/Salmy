@@ -6,7 +6,14 @@ import {
   normalizeCallPrivacy,
   type AuthenticatedUser,
 } from './auth.ts';
-import { ensureSchema, getSiteConfig, getSql, isDatabaseConfigured } from './db.ts';
+import { ensureSchema, getSiteConfig, getStorageManager, isDatabaseConfigured } from './db.ts';
+import {
+  fetchUsersMapByIds,
+  findThreadById,
+  findUserById,
+  findUserByNumioNumber,
+  isBlockedBetween,
+} from './storageRepo.ts';
 import type {
   CallMeta,
   CallStatus,
@@ -216,28 +223,43 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     void (async () => {
       try {
         await ensureSchema();
-        const sql = getSql();
-        await sql`
-          INSERT INTO call_logs (id, caller_user_id, callee_user_id, call_type, status, duration_sec, created_at)
-          VALUES (${logId}, ${call.callerId}, ${call.calleeId}, ${call.callType}, ${status}, ${durationSec}, ${createdAtIso}::timestamptz)
-        `;
+        const storage = getStorageManager();
+        await storage.write({
+          poolGroup: 'site_data',
+          entityType: 'call_log',
+          recordId: logId,
+          idempotencyKey: `call_log:${logId}`,
+          writeFn: async ({ client }) => {
+            if (!client) throw new Error('site_data unavailable');
+            await client`
+              INSERT INTO call_logs (id, caller_user_id, callee_user_id, call_type, status, duration_sec, created_at)
+              VALUES (${logId}, ${call.callerId}, ${call.calleeId}, ${call.callType}, ${status}, ${durationSec}, ${createdAtIso}::timestamptz)
+            `;
+            return logId;
+          },
+        });
 
-        // Resolve contact nicknames for both participants
-        const nicknameRows = await sql`
-          SELECT owner_user_id, contact_numio_number, nickname
-          FROM contacts
-          WHERE (owner_user_id = ${call.callerId} AND contact_numio_number = ${call.calleeNumioNumber})
-             OR (owner_user_id = ${call.calleeId} AND contact_numio_number = ${call.callerNumioNumber})
-        `;
+        const { results: nickResults } = await storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT owner_user_id, contact_numio_number, nickname
+            FROM contacts
+            WHERE (owner_user_id = ${call.callerId} AND contact_numio_number = ${call.calleeNumioNumber})
+               OR (owner_user_id = ${call.calleeId} AND contact_numio_number = ${call.callerNumioNumber})
+          `,
+          { strict: false }
+        );
         let calleeLabelForCaller = call.calleeNumioNumber;
         let callerLabelForCallee = call.callerNumioNumber;
-        for (const r of nicknameRows) {
-          const nick = String(r.nickname ?? '').trim();
-          if (!nick) continue;
-          if (String(r.owner_user_id) === call.callerId && String(r.contact_numio_number) === call.calleeNumioNumber) {
-            calleeLabelForCaller = nick;
-          } else if (String(r.owner_user_id) === call.calleeId && String(r.contact_numio_number) === call.callerNumioNumber) {
-            callerLabelForCallee = nick;
+        for (const nr of nickResults) {
+          for (const r of nr.value) {
+            const nick = String(r.nickname ?? '').trim();
+            if (!nick) continue;
+            if (String(r.owner_user_id) === call.callerId && String(r.contact_numio_number) === call.calleeNumioNumber) {
+              calleeLabelForCaller = nick;
+            } else if (String(r.owner_user_id) === call.calleeId && String(r.contact_numio_number) === call.callerNumioNumber) {
+              callerLabelForCallee = nick;
+            }
           }
         }
 
@@ -259,29 +281,34 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
           durationSec,
         };
 
-        // Ensure threads exist for both sides and insert real call event messages
         const callerInitials = calleeLabelForCaller === call.calleeNumioNumber ? 'N' : calleeLabelForCaller.slice(0, 1) || 'N';
         const calleeInitials = callerLabelForCallee === call.callerNumioNumber ? 'N' : callerLabelForCallee.slice(0, 1) || 'N';
 
-        await sql`
-          INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
-          VALUES (${callerThreadId}, ${call.callerId}, ${call.calleeId}, ${call.calleeNumioNumber}, ${calleeLabelForCaller}, ${callerInitials}, '', ${call.calleeNumioNumber}, 0)
-          ON CONFLICT (id) DO NOTHING
-        `;
-        await sql`
-          INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
-          VALUES (${calleeThreadId}, ${call.calleeId}, ${call.callerId}, ${call.callerNumioNumber}, ${callerLabelForCallee}, ${calleeInitials}, '', ${call.callerNumioNumber}, 0)
-          ON CONFLICT (id) DO NOTHING
-        `;
+        const callerThreadNode = await storage.resolveNodeForRecord('site_data', 'thread', callerThreadId, { registerIfMissing: true });
+        await storage.executeOnNode('site_data', callerThreadNode.nodeId, 'write', async (sql) => {
+          await sql`
+            INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
+            VALUES (${callerThreadId}, ${call.callerId}, ${call.calleeId}, ${call.calleeNumioNumber}, ${calleeLabelForCaller}, ${callerInitials}, '', ${call.calleeNumioNumber}, 0)
+            ON CONFLICT (id) DO NOTHING
+          `;
+          await sql`
+            INSERT INTO messages (id, thread_id, user_id, sender, body, is_read, call_meta, created_at)
+            VALUES (${callerMsgId}, ${callerThreadId}, ${call.callerId}, 'me', ${bodyText}, TRUE, ${JSON.stringify(callerMeta)}::jsonb, ${createdAtIso}::timestamptz)
+          `;
+        });
 
-        await sql`
-          INSERT INTO messages (id, thread_id, user_id, sender, body, is_read, call_meta, created_at)
-          VALUES (${callerMsgId}, ${callerThreadId}, ${call.callerId}, 'me', ${bodyText}, TRUE, ${JSON.stringify(callerMeta)}::jsonb, ${createdAtIso}::timestamptz)
-        `;
-        await sql`
-          INSERT INTO messages (id, thread_id, user_id, sender, body, is_read, source_message_id, call_meta, created_at)
-          VALUES (${calleeMsgId}, ${calleeThreadId}, ${call.calleeId}, 'them', ${bodyText}, ${status === 'completed'}, ${callerMsgId}, ${JSON.stringify(calleeMeta)}::jsonb, ${createdAtIso}::timestamptz)
-        `;
+        const calleeThreadNode = await storage.resolveNodeForRecord('site_data', 'thread', calleeThreadId, { registerIfMissing: true });
+        await storage.executeOnNode('site_data', calleeThreadNode.nodeId, 'write', async (sql) => {
+          await sql`
+            INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
+            VALUES (${calleeThreadId}, ${call.calleeId}, ${call.callerId}, ${call.callerNumioNumber}, ${callerLabelForCallee}, ${calleeInitials}, '', ${call.callerNumioNumber}, 0)
+            ON CONFLICT (id) DO NOTHING
+          `;
+          await sql`
+            INSERT INTO messages (id, thread_id, user_id, sender, body, is_read, source_message_id, call_meta, created_at)
+            VALUES (${calleeMsgId}, ${calleeThreadId}, ${call.calleeId}, 'them', ${bodyText}, ${status === 'completed'}, ${callerMsgId}, ${JSON.stringify(calleeMeta)}::jsonb, ${createdAtIso}::timestamptz)
+          `;
+        });
 
         // Push live chat call cards to BOTH participants immediately
         sendToUser(call.callerId, {
@@ -369,10 +396,11 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     void (async () => {
       try {
         await ensureSchema();
-        const sql = getSql();
-        await sql`
+        const storage = getStorageManager();
+        const resolved = await storage.resolveNodeForRecord('site_data', 'user', userId);
+        await storage.executeOnNode('site_data', resolved.nodeId, 'write', (sql) => sql`
           UPDATE users SET last_seen_at = ${isoTime}::timestamptz WHERE id = ${userId}
-        `;
+        `);
       } catch {
         // non-fatal presence write
       }
@@ -388,17 +416,9 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     }
     if (!isDatabaseConfigured()) return result;
     try {
-      await ensureSchema();
-      const sql = getSql();
-      const rows = await sql`
-        SELECT id, last_seen_at
-        FROM users
-        WHERE id::text = ANY(${peerIds}::text[])
-          AND last_seen_at IS NOT NULL
-      `;
-      for (const row of rows) {
-        if (row.id && row.last_seen_at) {
-          const uid = String(row.id);
+      const usersMap = await fetchUsersMapByIds(peerIds);
+      for (const [uid, row] of usersMap.entries()) {
+        if (row.last_seen_at) {
           const d = new Date(String(row.last_seen_at));
           if (!Number.isNaN(d.getTime())) {
             const dbIso = d.toISOString();
@@ -426,23 +446,14 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     }
     if (!isDatabaseConfigured()) return true;
     try {
-      await ensureSchema();
-      const sql = getSql();
-      const peerRows = await sql`
-        SELECT numio_number FROM users WHERE id = ${peerUserId} LIMIT 1
-      `;
-      if (peerRows.length === 0) {
+      const peer = await findUserById(peerUserId);
+      if (!peer) {
         typingCheckCache.set(cacheKey, { allowed: false, expiresAt: Date.now() + 30_000 });
         return false;
       }
-      const peerNumioNumber = String(peerRows[0].numio_number ?? '');
-      const blockRows = await sql`
-        SELECT 1 FROM blocked_users
-        WHERE (blocker_user_id = ${sender.id} AND blocked_numio_number = ${peerNumioNumber})
-           OR (blocker_user_id = ${peerUserId} AND blocked_numio_number = ${sender.numioNumber})
-        LIMIT 1
-      `;
-      const allowed = blockRows.length === 0;
+      const peerNumioNumber = String(peer.row.numio_number ?? '');
+      const blocks = await isBlockedBetween(sender.id, sender.numioNumber, peerUserId, peerNumioNumber);
+      const allowed = !blocks.aBlockedB && !blocks.bBlockedA;
       typingCheckCache.set(cacheKey, { allowed, expiresAt: Date.now() + 20_000 });
       return allowed;
     } catch {
@@ -454,20 +465,30 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     if (!isDatabaseConfigured()) return [];
     try {
       await ensureSchema();
-      const sql = getSql();
-      const rows = await sql`
-        SELECT DISTINCT peer_id FROM (
-          SELECT peer_user_id AS peer_id FROM threads WHERE owner_user_id = ${userId} AND peer_user_id IS NOT NULL
-          UNION
-          SELECT owner_user_id AS peer_id FROM threads WHERE peer_user_id = ${userId} AND owner_user_id IS NOT NULL
-          UNION
-          SELECT contact_user_id AS peer_id FROM contacts WHERE owner_user_id = ${userId} AND contact_user_id IS NOT NULL
-          UNION
-          SELECT owner_user_id AS peer_id FROM contacts WHERE contact_user_id = ${userId} AND owner_user_id IS NOT NULL
-        ) rel
-        WHERE peer_id <> ${userId}
-      `;
-      return rows.map((r) => String(r.peer_id));
+      const storage = getStorageManager();
+      const { results } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT DISTINCT peer_id FROM (
+            SELECT peer_user_id AS peer_id FROM threads WHERE owner_user_id = ${userId} AND peer_user_id IS NOT NULL
+            UNION
+            SELECT owner_user_id AS peer_id FROM threads WHERE peer_user_id = ${userId} AND owner_user_id IS NOT NULL
+            UNION
+            SELECT contact_user_id AS peer_id FROM contacts WHERE owner_user_id = ${userId} AND contact_user_id IS NOT NULL
+            UNION
+            SELECT owner_user_id AS peer_id FROM contacts WHERE contact_user_id = ${userId} AND owner_user_id IS NOT NULL
+          ) rel
+          WHERE peer_id <> ${userId}
+        `,
+        { strict: false }
+      );
+      const set = new Set<string>();
+      for (const res of results) {
+        for (const r of res.value) {
+          if (r.peer_id) set.add(String(r.peer_id));
+        }
+      }
+      return Array.from(set);
     } catch {
       return [];
     }
@@ -538,42 +559,41 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         return;
       }
       await ensureSchema();
-      const sql = getSql();
+      const storage = getStorageManager();
 
       let peerUserId: string | null = null;
       let peerNumioNumber = '';
       let callerLabelForPeer = caller.numioNumber;
 
       if (threadId) {
-        const rows = await sql`
-          SELECT t.peer_user_id, t.peer_numio_number, u.id AS resolved_user_id
-          FROM threads t
-          LEFT JOIN users u ON u.numio_number = t.peer_numio_number
-          WHERE t.id = ${threadId} AND t.owner_user_id = ${caller.id}
-          LIMIT 1
-        `;
-        if (rows.length === 0) {
+        const foundThread = await findThreadById(threadId);
+        if (!foundThread || String(foundThread.row.owner_user_id ?? '') !== caller.id) {
           safeSend(ws, { type: 'call:unavailable', callId, reason: 'not_registered' });
           return;
         }
-        const row = rows[0];
-        peerUserId = row.peer_user_id
-          ? String(row.peer_user_id)
-          : row.resolved_user_id
-            ? String(row.resolved_user_id)
-            : null;
-        peerNumioNumber = row.peer_numio_number ? String(row.peer_numio_number) : '';
+        peerNumioNumber = foundThread.row.peer_numio_number ? String(foundThread.row.peer_numio_number) : '';
+        peerUserId = foundThread.row.peer_user_id ? String(foundThread.row.peer_user_id) : null;
+        if (!peerUserId && peerNumioNumber) {
+          const peerByNum = await findUserByNumioNumber(peerNumioNumber);
+          peerUserId = peerByNum ? String(peerByNum.row.id) : null;
+        }
       } else if (directPeerUserId) {
-        const rows = await sql`
-          SELECT u.id, u.numio_number
-          FROM contacts c
-          INNER JOIN users u ON u.id = ${directPeerUserId} AND u.numio_number = c.contact_numio_number
-          WHERE c.owner_user_id = ${caller.id}
-          LIMIT 1
-        `;
-        if (rows.length > 0) {
-          peerUserId = String(rows[0].id);
-          peerNumioNumber = String(rows[0].numio_number);
+        const directPeer = await findUserById(directPeerUserId);
+        if (directPeer) {
+          const candidateNum = String(directPeer.row.numio_number ?? '');
+          const { results: contactHits } = await storage.queryAll(
+            'site_data',
+            (sql) => sql`
+              SELECT 1 FROM contacts
+              WHERE owner_user_id = ${caller.id} AND contact_numio_number = ${candidateNum}
+              LIMIT 1
+            `,
+            { strict: false }
+          );
+          if (contactHits.some((r) => r.value.length > 0)) {
+            peerUserId = String(directPeer.row.id);
+            peerNumioNumber = candidateNum;
+          }
         }
       }
 
@@ -587,32 +607,27 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         return;
       }
 
-      // Enforce block list between caller and callee
-      const blockCheck = await sql`
-        SELECT 1 FROM blocked_users
-        WHERE (blocker_user_id = ${caller.id} AND blocked_numio_number = ${peerNumioNumber})
-           OR (blocker_user_id = ${peerUserId} AND blocked_numio_number = ${caller.numioNumber})
-        LIMIT 1
-      `;
-      if (blockCheck.length > 0) {
+      const blocks = await isBlockedBetween(caller.id, caller.numioNumber, peerUserId, peerNumioNumber);
+      if (blocks.aBlockedB || blocks.bBlockedA) {
         safeSend(ws, { type: 'call:unavailable', callId, reason: 'blocked' });
         return;
       }
 
-      // Enforce callee's call privacy setting (nobody / contacts / everyone)
-      const calleePrivacyRows = await sql`
-        SELECT who_can_call FROM users WHERE id = ${peerUserId} LIMIT 1
-      `;
-      const whoCanCall = normalizeCallPrivacy(calleePrivacyRows[0]?.who_can_call);
+      const calleeUser = await findUserById(peerUserId);
+      const whoCanCall = normalizeCallPrivacy(calleeUser?.row.who_can_call);
 
-      // Resolve how the callee saved the caller's nickname (also verifies contact membership)
-      const nicknameRows = await sql`
-        SELECT nickname FROM contacts
-        WHERE owner_user_id = ${peerUserId} AND contact_numio_number = ${caller.numioNumber}
-        LIMIT 1
-      `;
+      const { results: nickHits } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT nickname FROM contacts
+          WHERE owner_user_id = ${peerUserId} AND contact_numio_number = ${caller.numioNumber}
+          LIMIT 1
+        `,
+        { strict: false }
+      );
+      const nicknameRow = nickHits.find((r) => r.value.length > 0)?.value[0];
 
-      if (whoCanCall === 'nobody' || (whoCanCall === 'contacts' && nicknameRows.length === 0)) {
+      if (whoCanCall === 'nobody' || (whoCanCall === 'contacts' && !nicknameRow)) {
         safeSend(ws, { type: 'call:unavailable', callId, reason: 'privacy' });
         return;
       }
@@ -627,8 +642,8 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         return;
       }
 
-      if (nicknameRows.length > 0 && String(nicknameRows[0].nickname).trim()) {
-        callerLabelForPeer = String(nicknameRows[0].nickname).trim();
+      if (nicknameRow && String(nicknameRow.nickname).trim()) {
+        callerLabelForPeer = String(nicknameRow.nickname).trim();
       }
 
       const ringTimer = setTimeout(() => {

@@ -5,8 +5,14 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createExpressApp } from './server/app.ts';
-import { ensureSchema, isDatabaseConfigured } from './server/db.ts';
+import {
+  ensurePanelSchema,
+  ensureSchema,
+  isDatabaseConfigured,
+  isPanelDatabaseConfigured,
+} from './server/db.ts';
 import { ensureSessionVaultReady } from './server/sessionVault.ts';
+import { getStorageManager, runStartupShardingInit } from './server/sharding/index.ts';
 import { attachRealtimeServer, type RealtimeHub } from './server/ws.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -50,11 +56,23 @@ async function createApp() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Numio server listening on http://0.0.0.0:${PORT}`);
+    const storageError = getStorageManager().getConfigError();
+    if (storageError) {
+      console.warn(`[STORAGE_CONFIG] ${storageError}`);
+    }
     if (isDatabaseConfigured()) {
       void ensureSchema().catch((err) => {
-        console.error('Startup schema init failed:', err instanceof Error ? err.name : 'UnknownError');
+        console.error('Startup site_data schema init failed:', err instanceof Error ? err.name : 'UnknownError');
       });
     }
+    if (isPanelDatabaseConfigured()) {
+      void ensurePanelSchema().catch((err) => {
+        console.error('Startup panel_data schema init failed:', err instanceof Error ? err.name : 'UnknownError');
+      });
+    }
+    void runStartupShardingInit().catch((err) => {
+      console.warn('Startup sharding inspection deferred:', err instanceof Error ? err.name : 'UnknownError');
+    });
   });
 }
 

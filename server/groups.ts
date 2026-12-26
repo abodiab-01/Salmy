@@ -2,16 +2,26 @@ import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
 import { normalizeNumioNumber, requireAuth } from './auth.ts';
-import { DatabaseConfigError, ensureSchema, formatDatabaseError, getSql } from './db.ts';
+import {
+  DatabaseConfigError,
+  MISSING_STORAGE_CONFIG_MESSAGE,
+  ensureSchema,
+  formatDatabaseError,
+  getStorageManager,
+} from './db.ts';
 import type { RealtimeHub } from './realtimeTypes.ts';
+import { ShardUnavailableError } from './sharding/databaseManager.ts';
+import {
+  fetchUsersMapByIds,
+  fetchUsersMapByNumbers,
+  findThreadById,
+  findUserByNumioNumber,
+} from './storageRepo.ts';
 
 export type GroupRole = 'owner' | 'admin' | 'member';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INVITE_CODE_REGEX = /^[A-Za-z0-9_-]{8,64}$/;
-
-const MISSING_DB_MESSAGE =
-  'لم يتم إعداد DATABASE_URL بعد. أضف رابط قاعدة بيانات Neon في Secrets ثم أعد المحاولة.';
 
 const createGroupSchema = z.object({
   name: z
@@ -77,7 +87,11 @@ export function formatGroupMessageTime(value: unknown): string {
 
 function handleDbError(res: Response, err: unknown, fallbackMessage: string): void {
   if (err instanceof DatabaseConfigError) {
-    res.status(503).json({ error: MISSING_DB_MESSAGE });
+    res.status(503).json({ error: err.message || MISSING_STORAGE_CONFIG_MESSAGE });
+    return;
+  }
+  if (err instanceof ShardUnavailableError) {
+    res.status(503).json({ error: err.message });
     return;
   }
   const info = formatDatabaseError(err);
@@ -104,11 +118,19 @@ export function resolveDisplayLabel(params: {
   return params.numioNumber || 'عضو';
 }
 
+async function resolveGroupNodeId(groupId: string): Promise<string | null> {
+  const found = await findThreadById(groupId);
+  if (!found || !found.row.is_group) return null;
+  return found.nodeId;
+}
+
 export async function getGroupMemberIds(groupId: string): Promise<string[]> {
-  const sql = getSql();
-  const rows = await sql`
+  await ensureSchema();
+  const nodeId = await resolveGroupNodeId(groupId);
+  if (!nodeId) return [];
+  const rows = await getStorageManager().executeOnNode('site_data', nodeId, 'read', (sql) => sql`
     SELECT user_id FROM group_members WHERE group_id = ${groupId}
-  `;
+  `);
   return rows.map((r) => String(r.user_id));
 }
 
@@ -116,24 +138,26 @@ export async function getGroupMembership(
   groupId: string,
   userId: string
 ): Promise<{ role: GroupRole; name: string; ownerId: string | null } | null> {
-  const sql = getSql();
-  const rows = await sql`
-    SELECT gm.role, t.name, t.group_owner_id
-    FROM group_members gm
-    INNER JOIN threads t ON t.id = gm.group_id
-    WHERE gm.group_id = ${groupId}
-      AND gm.user_id = ${userId}
-      AND COALESCE(t.is_group, FALSE) = TRUE
-    LIMIT 1
-  `;
+  await ensureSchema();
+  const found = await findThreadById(groupId);
+  if (!found || !found.row.is_group) return null;
+  const rows = await getStorageManager().executeOnNode(
+    'site_data',
+    found.nodeId,
+    'read',
+    (sql) => sql`
+      SELECT role FROM group_members
+      WHERE group_id = ${groupId} AND user_id = ${userId}
+      LIMIT 1
+    `
+  );
   if (rows.length === 0) return null;
   const rawRole = String(rows[0].role);
-  const role: GroupRole =
-    rawRole === 'owner' || rawRole === 'admin' ? rawRole : 'member';
+  const role: GroupRole = rawRole === 'owner' || rawRole === 'admin' ? rawRole : 'member';
   return {
     role,
-    name: String(rows[0].name ?? ''),
-    ownerId: rows[0].group_owner_id ? String(rows[0].group_owner_id) : null,
+    name: String(found.row.name ?? ''),
+    ownerId: found.row.group_owner_id ? String(found.row.group_owner_id) : null,
   };
 }
 
@@ -145,13 +169,20 @@ export async function insertAndBroadcastGroupSystemMessage(params: {
   realtime: RealtimeHub;
   memberIds?: string[];
 }): Promise<void> {
-  const sql = getSql();
+  await ensureSchema();
+  const nodeId = await resolveGroupNodeId(params.groupId);
+  if (!nodeId) return;
   const msgId = crypto.randomUUID();
-  const inserted = await sql`
-    INSERT INTO messages (id, thread_id, user_id, sender_user_id, sender, body, is_read, is_system)
-    VALUES (${msgId}, ${params.groupId}, ${params.actorUserId}, ${params.actorUserId}, 'them', ${params.text}, TRUE, TRUE)
-    RETURNING id, body, created_at
-  `;
+  const inserted = await getStorageManager().executeOnNode(
+    'site_data',
+    nodeId,
+    'write',
+    (sql) => sql`
+      INSERT INTO messages (id, thread_id, user_id, sender_user_id, sender, body, is_read, is_system)
+      VALUES (${msgId}, ${params.groupId}, ${params.actorUserId}, ${params.actorUserId}, 'them', ${params.text}, TRUE, TRUE)
+      RETURNING id, body, created_at
+    `
+  );
   const row = inserted[0];
   const createdAtIso =
     row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at);
@@ -191,11 +222,6 @@ export function broadcastGroupUpdated(
   }
 }
 
-/**
- * Shared leave-group logic used by both POST /api/groups/:groupId/leave
- * and DELETE /api/threads/:threadId when targeting a group.
- * Automatically promotes a random remaining member to owner when the primary admin leaves.
- */
 export async function performLeaveGroup(params: {
   groupId: string;
   userId: string;
@@ -203,13 +229,22 @@ export async function performLeaveGroup(params: {
   userDisplayName: string;
   userIsNamedAccount?: boolean;
   realtime: RealtimeHub;
-}): Promise<{
-  ok: true;
-  groupDeleted: boolean;
-  newOwnerUserId: string | null;
-  newOwnerLabel: string | null;
-} | { ok: false; status: number; error: string }> {
-  const sql = getSql();
+}): Promise<
+  | {
+      ok: true;
+      groupDeleted: boolean;
+      newOwnerUserId: string | null;
+      newOwnerLabel: string | null;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  await ensureSchema();
+  const storage = getStorageManager();
+  const found = await findThreadById(params.groupId);
+  if (!found || !found.row.is_group) {
+    return { ok: false, status: 404, error: 'المجموعة غير موجودة أو لست عضواً فيها.' };
+  }
+  const nodeId = found.nodeId;
   const membership = await getGroupMembership(params.groupId, params.userId);
   if (!membership) {
     return { ok: false, status: 404, error: 'المجموعة غير موجودة أو لست عضواً فيها.' };
@@ -222,10 +257,10 @@ export async function performLeaveGroup(params: {
   });
 
   if (membership.role !== 'owner') {
-    await sql`
+    await storage.executeOnNode('site_data', nodeId, 'write', (sql) => sql`
       DELETE FROM group_members
       WHERE group_id = ${params.groupId} AND user_id = ${params.userId}
-    `;
+    `);
     const remainingIds = await getGroupMemberIds(params.groupId);
     params.realtime.broadcastThreadDeleted({ userId: params.userId, threadId: params.groupId });
     await insertAndBroadcastGroupSystemMessage({
@@ -240,49 +275,53 @@ export async function performLeaveGroup(params: {
     return { ok: true, groupDeleted: false, newOwnerUserId: null, newOwnerLabel: null };
   }
 
-  // Primary admin (owner) is leaving — find remaining members
-  const remainingRows = await sql`
-    SELECT gm.user_id, u.numio_number, u.display_name, COALESCE(u.is_named_account, FALSE) AS is_named_account
-    FROM group_members gm
-    INNER JOIN users u ON u.id = gm.user_id
-    WHERE gm.group_id = ${params.groupId}
-      AND gm.user_id <> ${params.userId}
-  `;
+  const remainingRows = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
+    SELECT user_id FROM group_members
+    WHERE group_id = ${params.groupId} AND user_id <> ${params.userId}
+  `);
 
   if (remainingRows.length === 0) {
-    // Owner is the last member — remove group cleanly
-    await sql`DELETE FROM threads WHERE id = ${params.groupId} AND COALESCE(is_group, FALSE) = TRUE`;
+    await storage.executeOnNode('site_data', nodeId, 'write', (sql) =>
+      sql.transaction([
+        sql`DELETE FROM group_members WHERE group_id = ${params.groupId}`,
+        sql`DELETE FROM messages WHERE thread_id = ${params.groupId}`,
+        sql`DELETE FROM threads WHERE id = ${params.groupId} AND COALESCE(is_group, FALSE) = TRUE`,
+      ])
+    );
+    await storage.getRegistry().markDeleted('site_data', 'group', params.groupId).catch(() => {});
     params.realtime.broadcastThreadDeleted({ userId: params.userId, threadId: params.groupId });
     return { ok: true, groupDeleted: true, newOwnerUserId: null, newOwnerLabel: null };
   }
 
-  // Randomly select another member and promote them to primary admin (owner)
   const chosenIndex = crypto.randomInt(0, remainingRows.length);
-  const chosen = remainingRows[chosenIndex];
-  const newOwnerId = String(chosen.user_id);
-  const newOwnerNum = String(chosen.numio_number ?? '');
+  const newOwnerId = String(remainingRows[chosenIndex].user_id);
+  const usersMap = await fetchUsersMapByIds([newOwnerId]);
+  const chosenUser = usersMap.get(newOwnerId);
+  const newOwnerNum = chosenUser ? String(chosenUser.numio_number ?? '') : '';
   const newOwnerLabel = resolveDisplayLabel({
     numioNumber: newOwnerNum,
-    displayName: chosen.display_name ? String(chosen.display_name) : null,
-    isNamedAccount: Boolean(chosen.is_named_account),
+    displayName: chosenUser?.display_name ? String(chosenUser.display_name) : null,
+    isNamedAccount: Boolean(chosenUser?.is_named_account),
   });
 
-  await sql.transaction([
-    sql`
-      UPDATE group_members
-      SET role = 'owner'
-      WHERE group_id = ${params.groupId} AND user_id = ${newOwnerId}
-    `,
-    sql`
-      UPDATE threads
-      SET group_owner_id = ${newOwnerId}
-      WHERE id = ${params.groupId} AND COALESCE(is_group, FALSE) = TRUE
-    `,
-    sql`
-      DELETE FROM group_members
-      WHERE group_id = ${params.groupId} AND user_id = ${params.userId}
-    `,
-  ]);
+  await storage.executeOnNode('site_data', nodeId, 'write', (sql) =>
+    sql.transaction([
+      sql`
+        UPDATE group_members
+        SET role = 'owner'
+        WHERE group_id = ${params.groupId} AND user_id = ${newOwnerId}
+      `,
+      sql`
+        UPDATE threads
+        SET group_owner_id = ${newOwnerId}
+        WHERE id = ${params.groupId} AND COALESCE(is_group, FALSE) = TRUE
+      `,
+      sql`
+        DELETE FROM group_members
+        WHERE group_id = ${params.groupId} AND user_id = ${params.userId}
+      `,
+    ])
+  );
 
   const remainingIds = remainingRows.map((r) => String(r.user_id));
   params.realtime.broadcastThreadDeleted({ userId: params.userId, threadId: params.groupId });
@@ -306,68 +345,72 @@ export async function performLeaveGroup(params: {
 }
 
 export async function fetchGroupDetailsForUser(groupId: string, viewerUserId: string) {
-  const sql = getSql();
-  const groupRows = await sql`
-    SELECT t.id,
-           t.name,
-           t.initials,
-           COALESCE(t.group_description, '') AS description,
-           t.group_invite_code,
-           t.group_owner_id,
-           gm.role AS my_role
-    FROM threads t
-    INNER JOIN group_members gm ON gm.group_id = t.id AND gm.user_id = ${viewerUserId}
-    WHERE t.id = ${groupId}
-      AND COALESCE(t.is_group, FALSE) = TRUE
-    LIMIT 1
-  `;
-  if (groupRows.length === 0) return null;
+  await ensureSchema();
+  const storage = getStorageManager();
+  const found = await findThreadById(groupId);
+  if (!found || !found.row.is_group) return null;
+  const g = found.row;
+  const nodeId = found.nodeId;
 
-  const g = groupRows[0];
-  const memberRows = await sql`
-    SELECT gm.user_id,
-           gm.role,
-           gm.joined_at,
-           u.numio_number,
-           u.display_name,
-           COALESCE(u.is_named_account, FALSE) AS is_named_account,
-           COALESCE(u.is_verified, FALSE) AS is_verified,
-           c.nickname AS contact_nickname
-    FROM group_members gm
-    INNER JOIN users u ON u.id = gm.user_id
-    LEFT JOIN contacts c
-      ON c.owner_user_id = ${viewerUserId}
-     AND c.contact_numio_number = u.numio_number
-    WHERE gm.group_id = ${groupId}
+  const memberRows = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
+    SELECT user_id, role, joined_at
+    FROM group_members
+    WHERE group_id = ${groupId}
     ORDER BY
-      CASE gm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
-      gm.joined_at ASC
-  `;
+      CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+      joined_at ASC
+  `);
+
+  const viewerMember = memberRows.find((m) => String(m.user_id) === viewerUserId);
+  if (!viewerMember) return null;
+
+  const memberUserIds = memberRows.map((m) => String(m.user_id));
+  const usersMap = await fetchUsersMapByIds(memberUserIds);
+
+  // Fetch viewer's contact nicknames across shards
+  const { results: contactResults } = await storage.queryAll(
+    'site_data',
+    (sql) => sql`
+      SELECT contact_numio_number, nickname
+      FROM contacts
+      WHERE owner_user_id = ${viewerUserId}
+    `,
+    { strict: false }
+  );
+  const nicknameByNum = new Map<string, string>();
+  for (const cr of contactResults) {
+    for (const c of cr.value) {
+      if (c.contact_numio_number && c.nickname) {
+        nicknameByNum.set(String(c.contact_numio_number), String(c.nickname));
+      }
+    }
+  }
 
   const members = memberRows.map((m) => {
-    const numioNumber = String(m.numio_number ?? '');
-    const isNamedAccount = Boolean(m.is_named_account);
+    const uid = String(m.user_id);
+    const u = usersMap.get(uid);
+    const numioNumber = u ? String(u.numio_number ?? '') : '';
+    const isNamedAccount = Boolean(u?.is_named_account);
     const label = resolveDisplayLabel({
       numioNumber,
-      displayName: m.display_name ? String(m.display_name) : null,
+      displayName: u?.display_name ? String(u.display_name) : null,
       isNamedAccount,
-      nickname: m.contact_nickname ? String(m.contact_nickname) : null,
+      nickname: numioNumber ? nicknameByNum.get(numioNumber) ?? null : null,
     });
     const rawRole = String(m.role);
     const role: GroupRole = rawRole === 'owner' || rawRole === 'admin' ? rawRole : 'member';
     return {
-      userId: String(m.user_id),
+      userId: uid,
       numioNumber,
       label,
       isNamedAccount,
-      isVerified: Boolean(m.is_verified),
+      isVerified: Boolean(u?.is_verified),
       role,
-      joinedAt:
-        m.joined_at instanceof Date ? m.joined_at.toISOString() : String(m.joined_at),
+      joinedAt: m.joined_at instanceof Date ? m.joined_at.toISOString() : String(m.joined_at),
     };
   });
 
-  const rawMyRole = String(g.my_role);
+  const rawMyRole = String(viewerMember.role);
   const myRole: GroupRole =
     rawMyRole === 'owner' || rawMyRole === 'admin' ? rawMyRole : 'member';
 
@@ -375,7 +418,7 @@ export async function fetchGroupDetailsForUser(groupId: string, viewerUserId: st
     id: String(g.id),
     name: String(g.name),
     initials: String(g.initials || getGroupInitials(String(g.name))),
-    description: String(g.description ?? ''),
+    description: String(g.group_description ?? ''),
     inviteCode: String(g.group_invite_code ?? ''),
     ownerId: g.group_owner_id ? String(g.group_owner_id) : null,
     myRole,
@@ -385,7 +428,7 @@ export async function fetchGroupDetailsForUser(groupId: string, viewerUserId: st
 }
 
 export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
-  // 1. Create a new unified group
+  // 1. Create a new unified group (sharded horizontally via StorageManager)
   app.post('/api/groups', requireAuth, async (req: Request, res: Response) => {
     const parsed = createGroupSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -395,7 +438,7 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
 
     try {
       await ensureSchema();
-      const sql = getSql();
+      const storage = getStorageManager();
       const creatorId = req.user!.id;
       const creatorNum = req.user!.numioNumber;
       const name = parsed.data.name;
@@ -417,19 +460,14 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
       const skippedNumbers: string[] = [];
 
       if (cleanNumbers.length > 0) {
-        const userRows = await sql`
-          SELECT id, numio_number
-          FROM users
-          WHERE numio_number = ANY(${cleanNumbers}::text[])
-            AND COALESCE(is_banned, FALSE) = FALSE
-        `;
-        matchedUsers = userRows.map((u) => ({
-          id: String(u.id),
-          numio_number: String(u.numio_number),
-        }));
-        const matchedSet = new Set(matchedUsers.map((u) => u.numio_number));
+        const usersByNum = await fetchUsersMapByNumbers(cleanNumbers);
         for (const num of cleanNumbers) {
-          if (!matchedSet.has(num)) skippedNumbers.push(num);
+          const u = usersByNum.get(num);
+          if (u && !u.is_banned) {
+            matchedUsers.push({ id: String(u.id), numio_number: String(u.numio_number) });
+          } else {
+            skippedNumbers.push(num);
+          }
         }
       }
 
@@ -442,39 +480,49 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
       const sysMsgId = crypto.randomUUID();
       const sysBody = `أنشأ ${creatorLabel} المجموعة "${name}"`;
 
-      const txOps = [
-        sql`
-          INSERT INTO threads (
-            id, owner_user_id, peer_user_id, peer_numio_number,
-            name, initials, avatar, subtitle, sort_order,
-            is_group, group_invite_code, group_owner_id, group_description
-          )
-          VALUES (
-            ${groupId}, NULL, NULL, NULL,
-            ${name}, ${initials}, '', 'مجموعة', 0,
-            TRUE, ${inviteCode}, ${creatorId}, ${description}
-          )
-        `,
-        sql`
-          INSERT INTO group_members (group_id, user_id, role, last_read_at)
-          VALUES (${groupId}, ${creatorId}, 'owner', NOW())
-        `,
-        ...matchedUsers
-          .filter((u) => u.id !== creatorId)
-          .map(
-            (u) => sql`
+      await storage.write({
+        poolGroup: 'site_data',
+        entityType: 'group',
+        recordId: groupId,
+        idempotencyKey: `group-create:${groupId}`,
+        payloadSizeBytes: Buffer.byteLength(name + description, 'utf8'),
+        writeFn: async ({ client }) => {
+          if (!client) throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
+          const txOps = [
+            client`
+              INSERT INTO threads (
+                id, owner_user_id, peer_user_id, peer_numio_number,
+                name, initials, avatar, subtitle, sort_order,
+                is_group, group_invite_code, group_owner_id, group_description
+              )
+              VALUES (
+                ${groupId}, NULL, NULL, NULL,
+                ${name}, ${initials}, '', 'مجموعة', 0,
+                TRUE, ${inviteCode}, ${creatorId}, ${description}
+              )
+            `,
+            client`
               INSERT INTO group_members (group_id, user_id, role, last_read_at)
-              VALUES (${groupId}, ${u.id}, 'member', NOW())
-              ON CONFLICT (group_id, user_id) DO NOTHING
-            `
-          ),
-        sql`
-          INSERT INTO messages (id, thread_id, user_id, sender_user_id, sender, body, is_read, is_system)
-          VALUES (${sysMsgId}, ${groupId}, ${creatorId}, ${creatorId}, 'them', ${sysBody}, TRUE, TRUE)
-        `,
-      ];
-
-      await sql.transaction(txOps);
+              VALUES (${groupId}, ${creatorId}, 'owner', NOW())
+            `,
+            ...matchedUsers
+              .filter((u) => u.id !== creatorId)
+              .map(
+                (u) => client`
+                  INSERT INTO group_members (group_id, user_id, role, last_read_at)
+                  VALUES (${groupId}, ${u.id}, 'member', NOW())
+                  ON CONFLICT (group_id, user_id) DO NOTHING
+                `
+              ),
+            client`
+              INSERT INTO messages (id, thread_id, user_id, sender_user_id, sender, body, is_read, is_system)
+              VALUES (${sysMsgId}, ${groupId}, ${creatorId}, ${creatorId}, 'them', ${sysBody}, TRUE, TRUE)
+            `,
+          ];
+          await client.transaction(txOps);
+          return groupId;
+        },
+      });
 
       const allMemberIds = [
         creatorId,
@@ -499,44 +547,53 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
 
     try {
       await ensureSchema();
-      const sql = getSql();
-      const rows = await sql`
-        SELECT t.id,
-               t.name,
-               t.initials,
-               COALESCE(t.group_description, '') AS description,
-               t.group_invite_code,
-               t.group_owner_id,
-               u.numio_number AS owner_numio_number,
-               u.display_name AS owner_display_name,
-               COALESCE(u.is_named_account, FALSE) AS owner_is_named,
-               COALESCE(u.is_verified, FALSE) AS owner_is_verified,
-               c.nickname AS owner_nickname,
-               (SELECT COUNT(*)::int FROM group_members gm WHERE gm.group_id = t.id) AS member_count,
-               (SELECT gm2.role FROM group_members gm2 WHERE gm2.group_id = t.id AND gm2.user_id = ${req.user!.id} LIMIT 1) AS my_role
-        FROM threads t
-        LEFT JOIN users u ON u.id = t.group_owner_id
-        LEFT JOIN contacts c
-          ON c.owner_user_id = ${req.user!.id}
-         AND u.numio_number IS NOT NULL
-         AND c.contact_numio_number = u.numio_number
-        WHERE COALESCE(t.is_group, FALSE) = TRUE
-          AND t.group_invite_code = ${code}
-        LIMIT 1
-      `;
-
-      if (rows.length === 0) {
+      const storage = getStorageManager();
+      const { results } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT id, name, initials, COALESCE(group_description, '') AS description,
+                 group_invite_code, group_owner_id,
+                 (SELECT COUNT(*)::int FROM group_members gm WHERE gm.group_id = threads.id) AS member_count,
+                 (SELECT gm2.role FROM group_members gm2 WHERE gm2.group_id = threads.id AND gm2.user_id = ${req.user!.id} LIMIT 1) AS my_role
+          FROM threads
+          WHERE COALESCE(is_group, FALSE) = TRUE
+            AND group_invite_code = ${code}
+          LIMIT 1
+        `,
+        { strict: true }
+      );
+      const hit = results.find((r) => r.value.length > 0);
+      if (!hit) {
         res.status(404).json({ error: 'لم يتم العثور على مجموعة مطابقة لهذا الرمز.' });
         return;
       }
 
-      const r = rows[0];
-      const ownerNum = r.owner_numio_number ? String(r.owner_numio_number) : '';
+      const r = hit.value[0];
+      const ownerId = r.group_owner_id ? String(r.group_owner_id) : null;
+      const usersMap = ownerId ? await fetchUsersMapByIds([ownerId]) : new Map();
+      const owner = ownerId ? usersMap.get(ownerId) : undefined;
+      const ownerNum = owner?.numio_number ? String(owner.numio_number) : '';
+
+      let ownerNickname: string | null = null;
+      if (ownerNum) {
+        const { results: nickRes } = await storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT nickname FROM contacts
+            WHERE owner_user_id = ${req.user!.id} AND contact_numio_number = ${ownerNum}
+            LIMIT 1
+          `,
+          { strict: false }
+        );
+        const nr = nickRes.find((x) => x.value.length > 0)?.value[0];
+        ownerNickname = nr?.nickname ? String(nr.nickname) : null;
+      }
+
       const ownerLabel = resolveDisplayLabel({
         numioNumber: ownerNum,
-        displayName: r.owner_display_name ? String(r.owner_display_name) : null,
-        isNamedAccount: Boolean(r.owner_is_named),
-        nickname: r.owner_nickname ? String(r.owner_nickname) : null,
+        displayName: owner?.display_name ? String(owner.display_name) : null,
+        isNamedAccount: Boolean(owner?.is_named_account),
+        nickname: ownerNickname,
       });
       const myRoleRaw = r.my_role ? String(r.my_role) : null;
       const myRole: GroupRole | null =
@@ -554,7 +611,7 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
           memberCount: Number(r.member_count ?? 0),
           ownerLabel,
           ownerNumioNumber: ownerNum || null,
-          ownerIsVerified: Boolean(r.owner_is_verified),
+          ownerIsVerified: Boolean(owner?.is_verified),
           isMember: myRole !== null,
           myRole,
         },
@@ -574,35 +631,41 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
 
     try {
       await ensureSchema();
-      const sql = getSql();
+      const storage = getStorageManager();
       const userId = req.user!.id;
-      const groupRows = await sql`
-        SELECT id, name FROM threads
-        WHERE COALESCE(is_group, FALSE) = TRUE
-          AND group_invite_code = ${code}
-        LIMIT 1
-      `;
-      if (groupRows.length === 0) {
+      const { results } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT id, name FROM threads
+          WHERE COALESCE(is_group, FALSE) = TRUE
+            AND group_invite_code = ${code}
+          LIMIT 1
+        `,
+        { strict: true }
+      );
+      const hit = results.find((r) => r.value.length > 0);
+      if (!hit) {
         res.status(404).json({ error: 'لم يتم العثور على مجموعة مطابقة لهذا الرمز.' });
         return;
       }
 
-      const groupId = String(groupRows[0].id);
-      const existing = await sql`
+      const groupId = String(hit.value[0].id);
+      const nodeId = hit.nodeId;
+      const existing = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
         SELECT role FROM group_members
         WHERE group_id = ${groupId} AND user_id = ${userId}
         LIMIT 1
-      `;
+      `);
       if (existing.length > 0) {
         res.json({ ok: true, alreadyMember: true, groupId });
         return;
       }
 
-      await sql`
+      await storage.executeOnNode('site_data', nodeId, 'write', (sql) => sql`
         INSERT INTO group_members (group_id, user_id, role, last_read_at)
         VALUES (${groupId}, ${userId}, 'member', NOW())
         ON CONFLICT (group_id, user_id) DO NOTHING
-      `;
+      `);
 
       const joinerLabel = resolveDisplayLabel({
         numioNumber: req.user!.numioNumber,
@@ -667,25 +730,29 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
         return;
       }
 
-      const sql = getSql();
+      const nodeId = await resolveGroupNodeId(groupId);
+      if (!nodeId) {
+        res.status(404).json({ error: 'المجموعة غير موجودة.' });
+        return;
+      }
       const nextName = parsed.data.name ?? membership.name;
       const nextInitials = getGroupInitials(nextName);
-      if (parsed.data.description !== undefined) {
-        await sql`
-          UPDATE threads
-          SET name = ${nextName},
-              initials = ${nextInitials},
-              group_description = ${parsed.data.description}
-          WHERE id = ${groupId}
-        `;
-      } else {
-        await sql`
-          UPDATE threads
-          SET name = ${nextName},
-              initials = ${nextInitials}
-          WHERE id = ${groupId}
-        `;
-      }
+      await getStorageManager().executeOnNode('site_data', nodeId, 'write', (sql) =>
+        parsed.data.description !== undefined
+          ? sql`
+              UPDATE threads
+              SET name = ${nextName},
+                  initials = ${nextInitials},
+                  group_description = ${parsed.data.description}
+              WHERE id = ${groupId}
+            `
+          : sql`
+              UPDATE threads
+              SET name = ${nextName},
+                  initials = ${nextInitials}
+              WHERE id = ${groupId}
+            `
+      );
 
       const memberIds = await getGroupMemberIds(groupId);
       if (parsed.data.name && parsed.data.name !== membership.name) {
@@ -712,7 +779,7 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
     }
   });
 
-  // 6. Add a member by Numio number (contacts or unregistered-in-contacts number)
+  // 6. Add a member by Salmy number
   app.post('/api/groups/:groupId/members', requireAuth, async (req: Request, res: Response) => {
     const groupId = String(req.params.groupId ?? '').trim();
     const parsed = addMemberSchema.safeParse(req.body);
@@ -732,34 +799,35 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
         return;
       }
 
-      const sql = getSql();
-      const targetRows = await sql`
-        SELECT id, numio_number, display_name, COALESCE(is_named_account, FALSE) AS is_named_account, COALESCE(is_banned, FALSE) AS is_banned
-        FROM users
-        WHERE numio_number = ${parsed.data.numioNumber}
-        LIMIT 1
-      `;
-      if (targetRows.length === 0 || targetRows[0].is_banned) {
+      const nodeId = await resolveGroupNodeId(groupId);
+      if (!nodeId) {
+        res.status(404).json({ error: 'المجموعة غير موجودة.' });
+        return;
+      }
+
+      const targetFound = await findUserByNumioNumber(parsed.data.numioNumber);
+      if (!targetFound || targetFound.row.is_banned) {
         res.status(404).json({ error: 'لم يتم العثور على مستخدم مسجل بهذا الرقم.' });
         return;
       }
 
-      const target = targetRows[0];
+      const target = targetFound.row;
       const targetId = String(target.id);
       const targetNum = String(target.numio_number);
 
-      const exists = await sql`
+      const storage = getStorageManager();
+      const exists = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
         SELECT 1 FROM group_members WHERE group_id = ${groupId} AND user_id = ${targetId} LIMIT 1
-      `;
+      `);
       if (exists.length > 0) {
         res.status(409).json({ error: 'هذا المستخدم عضو في المجموعة بالفعل.' });
         return;
       }
 
-      await sql`
+      await storage.executeOnNode('site_data', nodeId, 'write', (sql) => sql`
         INSERT INTO group_members (group_id, user_id, role, last_read_at)
         VALUES (${groupId}, ${targetId}, 'member', NOW())
-      `;
+      `);
 
       const actorLabel = resolveDisplayLabel({
         numioNumber: req.user!.numioNumber,
@@ -817,14 +885,17 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
           return;
         }
 
-        const sql = getSql();
-        const targetRows = await sql`
-          SELECT gm.role, u.numio_number, u.display_name, COALESCE(u.is_named_account, FALSE) AS is_named_account
-          FROM group_members gm
-          INNER JOIN users u ON u.id = gm.user_id
-          WHERE gm.group_id = ${groupId} AND gm.user_id = ${targetUserId}
+        const nodeId = await resolveGroupNodeId(groupId);
+        if (!nodeId) {
+          res.status(404).json({ error: 'المجموعة غير موجودة.' });
+          return;
+        }
+        const storage = getStorageManager();
+        const targetRows = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
+          SELECT role FROM group_members
+          WHERE group_id = ${groupId} AND user_id = ${targetUserId}
           LIMIT 1
-        `;
+        `);
         if (targetRows.length === 0) {
           res.status(404).json({ error: 'العضو غير موجود في المجموعة.' });
           return;
@@ -840,20 +911,22 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
           return;
         }
 
-        await sql`
+        await storage.executeOnNode('site_data', nodeId, 'write', (sql) => sql`
           DELETE FROM group_members
           WHERE group_id = ${groupId} AND user_id = ${targetUserId}
-        `;
+        `);
 
+        const usersMap = await fetchUsersMapByIds([targetUserId]);
+        const targetUser = usersMap.get(targetUserId);
         const actorLabel = resolveDisplayLabel({
           numioNumber: req.user!.numioNumber,
           displayName: req.user!.displayName,
           isNamedAccount: req.user!.isNamedAccount,
         });
         const targetLabel = resolveDisplayLabel({
-          numioNumber: String(targetRows[0].numio_number ?? ''),
-          displayName: targetRows[0].display_name ? String(targetRows[0].display_name) : null,
-          isNamedAccount: Boolean(targetRows[0].is_named_account),
+          numioNumber: String(targetUser?.numio_number ?? ''),
+          displayName: targetUser?.display_name ? String(targetUser.display_name) : null,
+          isNamedAccount: Boolean(targetUser?.is_named_account),
         });
 
         realtime.broadcastThreadDeleted({ userId: targetUserId, threadId: groupId });
@@ -876,7 +949,7 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
     }
   );
 
-  // 8. Assign / revoke admin role (STRICTLY primary admin only, owner is protected)
+  // 8. Assign / revoke admin role (STRICTLY primary admin only)
   app.patch(
     '/api/groups/:groupId/members/:targetUserId/role',
     requireAuth,
@@ -904,14 +977,17 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
           return;
         }
 
-        const sql = getSql();
-        const targetRows = await sql`
-          SELECT gm.role, u.numio_number, u.display_name, COALESCE(u.is_named_account, FALSE) AS is_named_account
-          FROM group_members gm
-          INNER JOIN users u ON u.id = gm.user_id
-          WHERE gm.group_id = ${groupId} AND gm.user_id = ${targetUserId}
+        const nodeId = await resolveGroupNodeId(groupId);
+        if (!nodeId) {
+          res.status(404).json({ error: 'المجموعة غير موجودة.' });
+          return;
+        }
+        const storage = getStorageManager();
+        const targetRows = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
+          SELECT role FROM group_members
+          WHERE group_id = ${groupId} AND user_id = ${targetUserId}
           LIMIT 1
-        `;
+        `);
         if (targetRows.length === 0) {
           res.status(404).json({ error: 'العضو غير موجود في المجموعة.' });
           return;
@@ -922,16 +998,18 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
         }
 
         const nextRole = parsed.data.role;
-        await sql`
+        await storage.executeOnNode('site_data', nodeId, 'write', (sql) => sql`
           UPDATE group_members
           SET role = ${nextRole}
           WHERE group_id = ${groupId} AND user_id = ${targetUserId}
-        `;
+        `);
 
+        const usersMap = await fetchUsersMapByIds([targetUserId]);
+        const targetUser = usersMap.get(targetUserId);
         const targetLabel = resolveDisplayLabel({
-          numioNumber: String(targetRows[0].numio_number ?? ''),
-          displayName: targetRows[0].display_name ? String(targetRows[0].display_name) : null,
-          isNamedAccount: Boolean(targetRows[0].is_named_account),
+          numioNumber: String(targetUser?.numio_number ?? ''),
+          displayName: targetUser?.display_name ? String(targetUser.display_name) : null,
+          isNamedAccount: Boolean(targetUser?.is_named_account),
         });
         const memberIds = await getGroupMemberIds(groupId);
         await insertAndBroadcastGroupSystemMessage({
@@ -955,7 +1033,7 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
     }
   );
 
-  // 9. Voluntary transfer of primary ownership to another member
+  // 9. Voluntary transfer of primary ownership
   app.post(
     '/api/groups/:groupId/transfer-ownership',
     requireAuth,
@@ -983,46 +1061,53 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
           return;
         }
 
-        const sql = getSql();
-        const targetRows = await sql`
-          SELECT gm.user_id, u.numio_number, u.display_name, COALESCE(u.is_named_account, FALSE) AS is_named_account
-          FROM group_members gm
-          INNER JOIN users u ON u.id = gm.user_id
-          WHERE gm.group_id = ${groupId} AND gm.user_id = ${newOwnerId}
+        const nodeId = await resolveGroupNodeId(groupId);
+        if (!nodeId) {
+          res.status(404).json({ error: 'المجموعة غير موجودة.' });
+          return;
+        }
+        const storage = getStorageManager();
+        const targetRows = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
+          SELECT user_id FROM group_members
+          WHERE group_id = ${groupId} AND user_id = ${newOwnerId}
           LIMIT 1
-        `;
+        `);
         if (targetRows.length === 0) {
           res.status(404).json({ error: 'العضو المختار غير موجود في المجموعة.' });
           return;
         }
 
-        await sql.transaction([
-          sql`
-            UPDATE group_members
-            SET role = 'admin'
-            WHERE group_id = ${groupId} AND user_id = ${req.user!.id}
-          `,
-          sql`
-            UPDATE group_members
-            SET role = 'owner'
-            WHERE group_id = ${groupId} AND user_id = ${newOwnerId}
-          `,
-          sql`
-            UPDATE threads
-            SET group_owner_id = ${newOwnerId}
-            WHERE id = ${groupId} AND COALESCE(is_group, FALSE) = TRUE
-          `,
-        ]);
+        await storage.executeOnNode('site_data', nodeId, 'write', (sql) =>
+          sql.transaction([
+            sql`
+              UPDATE group_members
+              SET role = 'admin'
+              WHERE group_id = ${groupId} AND user_id = ${req.user!.id}
+            `,
+            sql`
+              UPDATE group_members
+              SET role = 'owner'
+              WHERE group_id = ${groupId} AND user_id = ${newOwnerId}
+            `,
+            sql`
+              UPDATE threads
+              SET group_owner_id = ${newOwnerId}
+              WHERE id = ${groupId} AND COALESCE(is_group, FALSE) = TRUE
+            `,
+          ])
+        );
 
+        const usersMap = await fetchUsersMapByIds([newOwnerId]);
+        const targetUser = usersMap.get(newOwnerId);
         const actorLabel = resolveDisplayLabel({
           numioNumber: req.user!.numioNumber,
           displayName: req.user!.displayName,
           isNamedAccount: req.user!.isNamedAccount,
         });
         const newOwnerLabel = resolveDisplayLabel({
-          numioNumber: String(targetRows[0].numio_number ?? ''),
-          displayName: targetRows[0].display_name ? String(targetRows[0].display_name) : null,
-          isNamedAccount: Boolean(targetRows[0].is_named_account),
+          numioNumber: String(targetUser?.numio_number ?? ''),
+          displayName: targetUser?.display_name ? String(targetUser.display_name) : null,
+          isNamedAccount: Boolean(targetUser?.is_named_account),
         });
 
         const memberIds = await getGroupMemberIds(groupId);
@@ -1044,7 +1129,7 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
     }
   );
 
-  // 10. Leave group (random ownership transfer when owner leaves)
+  // 10. Leave group
   app.post('/api/groups/:groupId/leave', requireAuth, async (req: Request, res: Response) => {
     const groupId = String(req.params.groupId ?? '').trim();
     if (!groupId || groupId.length > 120) {
@@ -1088,13 +1173,17 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
           return;
         }
 
-        const sql = getSql();
+        const nodeId = await resolveGroupNodeId(groupId);
+        if (!nodeId) {
+          res.status(404).json({ error: 'المجموعة غير موجودة.' });
+          return;
+        }
         const inviteCode = generateGroupInviteCode();
-        await sql`
+        await getStorageManager().executeOnNode('site_data', nodeId, 'write', (sql) => sql`
           UPDATE threads
           SET group_invite_code = ${inviteCode}
           WHERE id = ${groupId} AND COALESCE(is_group, FALSE) = TRUE
-        `;
+        `);
         const memberIds = await getGroupMemberIds(groupId);
         broadcastGroupUpdated(realtime, memberIds, groupId);
         res.json({ ok: true, inviteCode });

@@ -1,6 +1,13 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { DatabaseConfigError, ensureSchema, formatDatabaseError, getSql } from './db.ts';
+import {
+  DatabaseConfigError,
+  MISSING_STORAGE_CONFIG_MESSAGE,
+  ensureSchema,
+  formatDatabaseError,
+  getStorageManager,
+} from './db.ts';
+import { ShardUnavailableError } from './sharding/databaseManager.ts';
 import {
   PERSISTENT_COOKIE_MAX_AGE_SECONDS,
   buildRequestContextHashes,
@@ -115,10 +122,106 @@ export function isAdminNumber(numioNumber: string | null | undefined): boolean {
   return normalizeNumioNumber(numioNumber) === getAdminNumber();
 }
 
+async function findSessionAndUser(
+  sessionId: string,
+  tokenHash: string
+): Promise<{
+  sessionNodeId: string;
+  sessionRow: Record<string, unknown>;
+  userRow: Record<string, unknown>;
+} | null> {
+  const storage = getStorageManager();
+
+  // 1. Resolve session strictly via Shard Registry / owning shard first
+  let sessionNodeId = '';
+  let sessionRow: Record<string, unknown> | null = null;
+  const sessionResolved = await storage.resolveNodeForRecord('site_data', 'session', sessionId);
+  const ownedSessionRows = await storage.executeOnNode(
+    'site_data',
+    sessionResolved.nodeId,
+    'read',
+    (sql) => sql`
+      SELECT id AS session_id, user_id, encrypted_payload, last_active_at, token_hash
+      FROM sessions
+      WHERE id = ${sessionId}
+        AND token_hash = ${tokenHash}
+        AND revoked_at IS NULL
+        AND expires_at > NOW()
+      LIMIT 1
+    `
+  );
+  if (ownedSessionRows.length > 0) {
+    sessionNodeId = sessionResolved.nodeId;
+    sessionRow = ownedSessionRows[0] as Record<string, unknown>;
+  } else if (!sessionResolved.registered) {
+    // Only scatter-gather if unregistered in Shard Registry (legacy rows)
+    const { results } = await storage.queryAll(
+      'site_data',
+      (sql) => sql`
+        SELECT id AS session_id, user_id, encrypted_payload, last_active_at, token_hash
+        FROM sessions
+        WHERE id = ${sessionId}
+          AND token_hash = ${tokenHash}
+          AND revoked_at IS NULL
+          AND expires_at > NOW()
+        LIMIT 1
+      `,
+      { strict: true }
+    );
+    const hit = results.find((r) => r.value.length > 0);
+    if (hit) {
+      sessionNodeId = hit.nodeId;
+      sessionRow = hit.value[0] as Record<string, unknown>;
+    }
+  }
+
+  if (!sessionRow) return null;
+
+  const userId = String(sessionRow.user_id);
+
+  // 2. Resolve user independently from its owning shard (zero cross-shard SQL JOINs)
+  let userRow: Record<string, unknown> | null = null;
+  const userResolved = await storage.resolveNodeForRecord('site_data', 'user', userId);
+  const ownedUserRows = await storage.executeOnNode(
+    'site_data',
+    userResolved.nodeId,
+    'read',
+    (sql) => sql`
+      SELECT id, numio_number, display_name, email, password_hash,
+             totp_enabled, who_can_call, is_named_account, is_verified, is_banned
+      FROM users
+      WHERE id = ${userId}
+      LIMIT 1
+    `
+  );
+  if (ownedUserRows.length > 0) {
+    userRow = ownedUserRows[0] as Record<string, unknown>;
+  } else if (!userResolved.registered) {
+    const { results } = await storage.queryAll(
+      'site_data',
+      (sql) => sql`
+        SELECT id, numio_number, display_name, email, password_hash,
+               totp_enabled, who_can_call, is_named_account, is_verified, is_banned
+        FROM users
+        WHERE id = ${userId}
+        LIMIT 1
+      `,
+      { strict: true }
+    );
+    const hit = results.find((r) => r.value.length > 0);
+    if (hit) {
+      userRow = hit.value[0] as Record<string, unknown>;
+    }
+  }
+
+  if (!userRow) return null;
+
+  return { sessionNodeId, sessionRow, userRow };
+}
+
 /**
- * Creates a cryptographically signed, HMAC-indexed, AES-256-GCM encrypted user session.
- * Also sets a hardened HttpOnly cookie when req & res are provided while returning the token
- * for seamless compatibility with existing API clients.
+ * Creates a cryptographically signed, HMAC-indexed, AES-256-GCM encrypted user session
+ * routed horizontally via StorageManager and tracked in the persistent Shard Registry.
  */
 export async function createSession(
   userId: string,
@@ -127,7 +230,7 @@ export async function createSession(
 ): Promise<string> {
   await ensureSchema();
   await ensureSessionVaultReady();
-  const sql = getSql();
+  const storage = getStorageManager();
   const sessionId = crypto.randomUUID();
   const nowIso = new Date().toISOString();
   const expiresAt = PERMANENT_SESSION_EXPIRES_AT;
@@ -143,51 +246,85 @@ export async function createSession(
     rotationCount: 0,
   });
 
-  // Prune expired/revoked sessions for this user and cap concurrent active sessions
-  await sql`
-    DELETE FROM sessions
-    WHERE user_id = ${userId}
-      AND (expires_at <= NOW() OR revoked_at IS NOT NULL)
-  `;
+  // Prune expired/revoked sessions for this user across shards (best-effort)
+  await storage
+    .queryAll(
+      'site_data',
+      (sql) => sql`
+        DELETE FROM sessions
+        WHERE user_id = ${userId}
+          AND (expires_at <= NOW() OR revoked_at IS NOT NULL)
+      `,
+      { strict: false, kind: 'write' }
+    )
+    .catch(() => {});
 
-  await sql`
-    DELETE FROM sessions
-    WHERE user_id = ${userId}
-      AND id NOT IN (
-        SELECT id FROM sessions
+  // Cap concurrent active sessions globally across shards
+  try {
+    const { results } = await storage.queryAll(
+      'site_data',
+      (sql) => sql`
+        SELECT id, last_active_at FROM sessions
         WHERE user_id = ${userId}
         ORDER BY last_active_at DESC
-        LIMIT ${MAX_ACTIVE_SESSIONS_PER_USER - 1}
-      )
-  `;
-
-  await sql`
-    INSERT INTO sessions (
-      id,
-      user_id,
-      token_hash,
-      encrypted_payload,
-      key_version,
-      last_active_at,
-      expires_at
-    )
-    VALUES (
-      ${sessionId},
-      ${userId},
-      ${tokenHash},
-      ${encryptedPayload},
-      ${getSessionKeyVersion()},
-      ${nowIso},
-      ${expiresAt}
-    )
-  `;
-
-  // Lightweight probabilistic global garbage collection for expired sessions
-  if (crypto.randomInt(0, 20) === 0) {
-    void sql`DELETE FROM sessions WHERE expires_at <= NOW() OR revoked_at IS NOT NULL`.catch(
-      () => {}
+        LIMIT ${MAX_ACTIVE_SESSIONS_PER_USER + 10}
+      `,
+      { strict: false }
     );
+    const allSessions = results
+      .flatMap((r) =>
+        r.value.map((row) => ({
+          id: String(row.id),
+          nodeId: r.nodeId,
+          lastActiveAt: new Date(String(row.last_active_at)).getTime(),
+        }))
+      )
+      .sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+
+    const excess = allSessions.slice(MAX_ACTIVE_SESSIONS_PER_USER - 1);
+    for (const s of excess) {
+      await storage
+        .executeOnNode('site_data', s.nodeId, 'write', (sql) =>
+          sql`DELETE FROM sessions WHERE id = ${s.id}`
+        )
+        .catch(() => {});
+      await storage.getRegistry().markDeleted('site_data', 'session', s.id).catch(() => {});
+    }
+  } catch {
+    // Non-fatal pruning
   }
+
+  await storage.write({
+    poolGroup: 'site_data',
+    entityType: 'session',
+    recordId: sessionId,
+    idempotencyKey: `session:${sessionId}`,
+    payloadSizeBytes: Buffer.byteLength(encryptedPayload, 'utf8'),
+    writeFn: async ({ client }) => {
+      if (!client) throw new DatabaseConfigError();
+      await client`
+        INSERT INTO sessions (
+          id,
+          user_id,
+          token_hash,
+          encrypted_payload,
+          key_version,
+          last_active_at,
+          expires_at
+        )
+        VALUES (
+          ${sessionId},
+          ${userId},
+          ${tokenHash},
+          ${encryptedPayload},
+          ${getSessionKeyVersion()},
+          ${nowIso},
+          ${expiresAt}
+        )
+      `;
+      return sessionId;
+    },
+  });
 
   if (req && res) {
     setSessionCookie(req, res, 'user', rawToken, PERSISTENT_COOKIE_MAX_AGE_SECONDS);
@@ -202,8 +339,20 @@ export async function revokeSessionByHash(
   res?: Response
 ): Promise<void> {
   if (tokenHash) {
-    const sql = getSql();
-    await sql`DELETE FROM sessions WHERE token_hash = ${tokenHash}`;
+    const storage = getStorageManager();
+    const { results } = await storage.queryAll(
+      'site_data',
+      (sql) => sql`DELETE FROM sessions WHERE token_hash = ${tokenHash} RETURNING id`,
+      { strict: false, kind: 'write' }
+    );
+    for (const r of results) {
+      for (const row of r.value) {
+        await storage
+          .getRegistry()
+          .markDeleted('site_data', 'session', String(row.id))
+          .catch(() => {});
+      }
+    }
   }
   if (req && res) {
     clearSessionCookie(req, res, 'user');
@@ -214,14 +363,26 @@ export async function revokeOtherUserSessions(
   userId: string,
   keepTokenHash?: string
 ): Promise<void> {
-  const sql = getSql();
-  if (keepTokenHash) {
-    await sql`
-      DELETE FROM sessions
-      WHERE user_id = ${userId} AND token_hash <> ${keepTokenHash}
-    `;
-  } else {
-    await sql`DELETE FROM sessions WHERE user_id = ${userId}`;
+  const storage = getStorageManager();
+  const { results } = await storage.queryAll(
+    'site_data',
+    (sql) =>
+      keepTokenHash
+        ? sql`
+            DELETE FROM sessions
+            WHERE user_id = ${userId} AND token_hash <> ${keepTokenHash}
+            RETURNING id
+          `
+        : sql`DELETE FROM sessions WHERE user_id = ${userId} RETURNING id`,
+    { strict: false, kind: 'write' }
+  );
+  for (const r of results) {
+    for (const row of r.value) {
+      await storage
+        .getRegistry()
+        .markDeleted('site_data', 'session', String(row.id))
+        .catch(() => {});
+    }
   }
 }
 
@@ -240,43 +401,20 @@ export async function authenticateSessionToken(
   const verified = verifyAndHashSessionToken(token, 'user');
   if (!verified) return null;
 
-  const sql = getSql();
-  const rows = await sql`
-    SELECT
-      s.id AS session_id,
-      s.encrypted_payload,
-      s.token_hash,
-      u.id,
-      u.numio_number,
-      u.display_name,
-      u.email,
-      u.password_hash,
-      u.totp_enabled,
-      u.who_can_call,
-      u.is_named_account,
-      u.is_verified,
-      u.is_banned
-    FROM sessions s
-    INNER JOIN users u ON u.id = s.user_id
-    WHERE s.id = ${verified.sessionId}
-      AND s.token_hash = ${verified.tokenHash}
-      AND s.revoked_at IS NULL
-      AND s.expires_at > NOW()
-    LIMIT 1
-  `;
+  const found = await findSessionAndUser(verified.sessionId, verified.tokenHash);
+  if (!found) return null;
+  const { sessionRow, userRow } = found;
+  if (userRow.is_banned) return null;
 
-  if (rows.length === 0) return null;
-  const row = rows[0];
-  if (row.is_banned) return null;
-  const sessionId = String(row.session_id);
-  const userId = String(row.id);
+  const sessionId = String(sessionRow.session_id);
+  const userId = String(userRow.id);
 
-  if (!timingSafeHashEquals(String(row.token_hash), verified.tokenHash)) {
+  if (!timingSafeHashEquals(String(sessionRow.token_hash), verified.tokenHash)) {
     return null;
   }
 
   const metadata = decryptSessionMetadata(
-    row.encrypted_payload ? String(row.encrypted_payload) : null,
+    sessionRow.encrypted_payload ? String(sessionRow.encrypted_payload) : null,
     sessionId,
     userId,
     'user'
@@ -286,15 +424,15 @@ export async function authenticateSessionToken(
   return {
     user: {
       id: userId,
-      numioNumber: String(row.numio_number ?? ''),
-      displayName: String(row.display_name),
-      email: row.email ? String(row.email) : null,
-      hasPassword: Boolean(row.password_hash),
-      totpEnabled: Boolean(row.totp_enabled),
-      whoCanCall: normalizeCallPrivacy(row.who_can_call),
-      isNamedAccount: Boolean(row.is_named_account),
-      isVerified: Boolean(row.is_verified),
-      isAdmin: isAdminNumber(String(row.numio_number ?? '')),
+      numioNumber: String(userRow.numio_number ?? ''),
+      displayName: String(userRow.display_name),
+      email: userRow.email ? String(userRow.email) : null,
+      hasPassword: Boolean(userRow.password_hash),
+      totpEnabled: Boolean(userRow.totp_enabled),
+      whoCanCall: normalizeCallPrivacy(userRow.who_can_call),
+      isNamedAccount: Boolean(userRow.is_named_account),
+      isVerified: Boolean(userRow.is_verified),
+      isAdmin: isAdminNumber(String(userRow.numio_number ?? '')),
     },
     sessionId,
     tokenHash: verified.tokenHash,
@@ -319,7 +457,6 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     await ensureSchema();
     await ensureSessionVaultReady();
 
-    // Verify token signature before querying the session row
     const verified = verifyAndHashSessionToken(token, 'user');
     if (!verified) {
       clearSessionCookie(req, res, 'user');
@@ -327,71 +464,48 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       return;
     }
 
-    const sql = getSql();
-
-    const rows = await sql`
-      SELECT
-        s.id AS session_id,
-        s.encrypted_payload,
-        s.last_active_at,
-        s.token_hash,
-        u.id,
-        u.numio_number,
-        u.display_name,
-        u.email,
-        u.password_hash,
-        u.totp_enabled,
-        u.who_can_call,
-        u.is_named_account,
-        u.is_verified,
-        u.is_banned
-      FROM sessions s
-      INNER JOIN users u ON u.id = s.user_id
-      WHERE s.id = ${verified.sessionId}
-        AND s.token_hash = ${verified.tokenHash}
-        AND s.revoked_at IS NULL
-        AND s.expires_at > NOW()
-      LIMIT 1
-    `;
-
-    if (rows.length === 0) {
+    const found = await findSessionAndUser(verified.sessionId, verified.tokenHash);
+    if (!found) {
       clearSessionCookie(req, res, 'user');
       res.status(401).json({ error: 'انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى.' });
       return;
     }
 
-    const row = rows[0];
-    if (row.is_banned) {
+    const { sessionNodeId, sessionRow, userRow } = found;
+    if (userRow.is_banned) {
       clearSessionCookie(req, res, 'user');
       res.status(403).json({ error: 'تم إيقاف هذا الحساب من قبل الإدارة.' });
       return;
     }
-    const sessionId = String(row.session_id);
-    const userId = String(row.id);
 
-    // Extra constant-time comparison of the HMAC digest
-    if (!timingSafeHashEquals(String(row.token_hash), verified.tokenHash)) {
+    const sessionId = String(sessionRow.session_id);
+    const userId = String(userRow.id);
+
+    if (!timingSafeHashEquals(String(sessionRow.token_hash), verified.tokenHash)) {
       clearSessionCookie(req, res, 'user');
       res.status(401).json({ error: 'انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى.' });
       return;
     }
 
-    // Decrypt & verify AAD-bound encrypted session envelope
     const metadata = decryptSessionMetadata(
-      row.encrypted_payload ? String(row.encrypted_payload) : null,
+      sessionRow.encrypted_payload ? String(sessionRow.encrypted_payload) : null,
       sessionId,
       userId,
       'user'
     );
+    const storage = getStorageManager();
     if (!metadata) {
-      await sql`DELETE FROM sessions WHERE id = ${sessionId}`.catch(() => {});
+      await storage
+        .executeOnNode('site_data', sessionNodeId, 'write', (sql) =>
+          sql`DELETE FROM sessions WHERE id = ${sessionId}`
+        )
+        .catch(() => {});
       clearSessionCookie(req, res, 'user');
       res.status(401).json({ error: 'انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى.' });
       return;
     }
 
-    // Keep session alive permanently until explicit logout; refresh activity & cookie periodically
-    const lastActiveMs = new Date(String(row.last_active_at)).getTime();
+    const lastActiveMs = new Date(String(sessionRow.last_active_at)).getTime();
     const nowMs = Date.now();
     if (!Number.isFinite(lastActiveMs) || nowMs - lastActiveMs >= SESSION_REFRESH_INTERVAL_MS) {
       const nowIso = new Date(nowMs).toISOString();
@@ -402,12 +516,14 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
         ipHash: ipHash || metadata.ipHash,
         lastActiveAt: nowIso,
       });
-      void sql`
-        UPDATE sessions
-        SET last_active_at = ${nowIso},
-            encrypted_payload = ${refreshedEnvelope}
-        WHERE id = ${sessionId}
-      `.catch(() => {});
+      void storage
+        .executeOnNode('site_data', sessionNodeId, 'write', (sql) => sql`
+          UPDATE sessions
+          SET last_active_at = ${nowIso},
+              encrypted_payload = ${refreshedEnvelope}
+          WHERE id = ${sessionId}
+        `)
+        .catch(() => {});
       if (extracted.source === 'cookie') {
         setSessionCookie(req, res, 'user', token, PERSISTENT_COOKIE_MAX_AGE_SECONDS);
       }
@@ -415,24 +531,26 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
 
     req.user = {
       id: userId,
-      numioNumber: String(row.numio_number ?? ''),
-      displayName: String(row.display_name),
-      email: row.email ? String(row.email) : null,
-      hasPassword: Boolean(row.password_hash),
-      totpEnabled: Boolean(row.totp_enabled),
-      whoCanCall: normalizeCallPrivacy(row.who_can_call),
-      isNamedAccount: Boolean(row.is_named_account),
-      isVerified: Boolean(row.is_verified),
-      isAdmin: isAdminNumber(String(row.numio_number ?? '')),
+      numioNumber: String(userRow.numio_number ?? ''),
+      displayName: String(userRow.display_name),
+      email: userRow.email ? String(userRow.email) : null,
+      hasPassword: Boolean(userRow.password_hash),
+      totpEnabled: Boolean(userRow.totp_enabled),
+      whoCanCall: normalizeCallPrivacy(userRow.who_can_call),
+      isNamedAccount: Boolean(userRow.is_named_account),
+      isVerified: Boolean(userRow.is_verified),
+      isAdmin: isAdminNumber(String(userRow.numio_number ?? '')),
     };
     req.sessionId = sessionId;
     req.sessionTokenHash = verified.tokenHash;
     next();
   } catch (err) {
     if (err instanceof DatabaseConfigError) {
-      res.status(503).json({
-        error: 'لم يتم إعداد DATABASE_URL بعد. أضف رابط قاعدة بيانات Neon في Secrets ثم أعد المحاولة.',
-      });
+      res.status(503).json({ error: err.message || MISSING_STORAGE_CONFIG_MESSAGE });
+      return;
+    }
+    if (err instanceof ShardUnavailableError) {
+      res.status(503).json({ error: err.message });
       return;
     }
     console.error('Authentication check failed:', JSON.stringify(formatDatabaseError(err)));

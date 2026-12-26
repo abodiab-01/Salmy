@@ -83,6 +83,7 @@ import {
   updateAdminUser,
 } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
+import { AdminShardingSection } from './AdminShardingSection';
 import { AdminTrashSection } from './AdminTrashSection';
 import { NumioLogo } from './NumioLogo';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -98,6 +99,7 @@ type AdminTab =
   | 'users'
   | 'moderation'
   | 'storage'
+  | 'sharding'
   | 'calls'
   | 'sessions'
   | 'settings'
@@ -117,6 +119,7 @@ const NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: typeof LayoutDashboa
   { id: 'users', label: 'المستخدمون', icon: Users },
   { id: 'moderation', label: 'المحادثات والرسائل', icon: MessageSquare },
   { id: 'storage', label: 'المرفقات والتخزين', icon: HardDrive },
+  { id: 'sharding', label: 'قواعد البيانات والتوزيع', icon: Database },
   { id: 'calls', label: 'المكالمات والحظر', icon: PhoneCall },
   { id: 'sessions', label: 'الجلسات النشطة', icon: Activity },
   { id: 'settings', label: 'الأرقام والإعدادات', icon: Settings },
@@ -2292,6 +2295,10 @@ export function AdminDashboard({
                 </table>
               </div>
             </div>
+          )}
+
+          {activeTab === 'sharding' && (
+            <AdminShardingSection authToken={authToken} onToast={showToast} />
           )}
 
           {activeTab === 'trash' && (

@@ -35,13 +35,17 @@ import {
 import { ensureSessionVaultReady } from './sessionVault.ts';
 import {
   DatabaseConfigError,
+  MISSING_PANEL_STORAGE_MESSAGE,
+  MISSING_STORAGE_CONFIG_MESSAGE,
+  ensurePanelSchema,
   ensureSchema,
   formatDatabaseError,
   generateUniqueNumioNumber,
   getAllowedPrefixes,
   getSiteConfig,
-  getSql,
+  getStorageManager,
   isDatabaseConfigured,
+  isPanelDatabaseConfigured,
   matchesAllowedPrefix,
   saveAllowedPrefixes,
   saveSiteConfig,
@@ -55,10 +59,21 @@ import {
   resolveDisplayLabel,
   type GroupRole,
 } from './groups.ts';
-
-
-const MISSING_DB_MESSAGE =
-  'لم يتم إعداد DATABASE_URL بعد. أضف رابط قاعدة بيانات Neon في Secrets ثم أعد المحاولة.';
+import { registerShardingAdminRoutes } from './sharding/index.ts';
+import { ShardUnavailableError } from './sharding/databaseManager.ts';
+import {
+  archiveToPanelTrash,
+  fetchUsersMapByIds,
+  fetchUsersMapByNumbers,
+  findNamedAccountByName,
+  findThreadById,
+  findUserByEmail,
+  findUserById,
+  findUserByNumioNumber,
+  getStorageUnavailableMessage,
+  isBlockedBetween,
+  type DbRow,
+} from './storageRepo.ts';
 
 const numioNumberSchema = z
   .string()
@@ -187,7 +202,11 @@ function formatMessageTime(value: unknown): string {
 
 function handleDbError(res: Response, err: unknown, fallbackMessage: string): void {
   if (err instanceof DatabaseConfigError) {
-    res.status(503).json({ error: MISSING_DB_MESSAGE });
+    res.status(503).json({ error: err.message || MISSING_STORAGE_CONFIG_MESSAGE });
+    return;
+  }
+  if (err instanceof ShardUnavailableError) {
+    res.status(503).json({ error: err.message });
     return;
   }
   const info = formatDatabaseError(err);
@@ -197,6 +216,122 @@ function handleDbError(res: Response, err: unknown, fallbackMessage: string): vo
   }
   console.error('Database route error:', JSON.stringify(info));
   res.status(500).json({ error: fallbackMessage });
+}
+
+async function fetchAttachmentMetaMap(attachmentIds: string[]): Promise<Map<string, DbRow>> {
+  const unique = Array.from(new Set(attachmentIds.filter(Boolean)));
+  const map = new Map<string, DbRow>();
+  if (unique.length === 0) return map;
+  const storage = getStorageManager();
+  const { results } = await storage.queryAll(
+    'site_data',
+    (sql) => sql`
+      SELECT id, owner_user_id, peer_user_id, kind, original_name, mime_type, size_bytes, duration_sec,
+             media_object_id, media_shard_id, created_at
+      FROM message_attachments
+      WHERE id = ANY(${unique}::uuid[])
+    `,
+    { strict: false }
+  );
+  for (const r of results) {
+    for (const row of r.value) {
+      map.set(String(row.id), row as DbRow);
+    }
+  }
+  return map;
+}
+
+async function fetchUserContactsMap(ownerUserId: string): Promise<Map<string, string>> {
+  const storage = getStorageManager();
+  const { results } = await storage.queryAll(
+    'site_data',
+    (sql) => sql`
+      SELECT contact_numio_number, nickname
+      FROM contacts
+      WHERE owner_user_id = ${ownerUserId}
+    `,
+    { strict: false }
+  );
+  const map = new Map<string, string>();
+  for (const r of results) {
+    for (const row of r.value) {
+      if (row.contact_numio_number) {
+        map.set(String(row.contact_numio_number), String(row.nickname ?? '').trim());
+      }
+    }
+  }
+  return map;
+}
+
+async function findAttachmentById(attachmentId: string): Promise<{ nodeId: string; row: DbRow } | null> {
+  const storage = getStorageManager();
+  await ensureSchema();
+  const resolved = await storage.resolveNodeForRecord('site_data', 'attachment', attachmentId);
+  const rows = await storage.executeOnNode('site_data', resolved.nodeId, 'read', (sql) => sql`
+    SELECT * FROM message_attachments WHERE id = ${attachmentId} LIMIT 1
+  `);
+  if (rows.length > 0) {
+    return { nodeId: resolved.nodeId, row: rows[0] as DbRow };
+  }
+  if (!resolved.registered) {
+    const { results } = await storage.queryAll(
+      'site_data',
+      (sql) => sql`SELECT * FROM message_attachments WHERE id = ${attachmentId} LIMIT 1`,
+      { strict: true }
+    );
+    const hit = results.find((r) => r.value.length > 0);
+    if (hit) return { nodeId: hit.nodeId, row: hit.value[0] as DbRow };
+  }
+  return null;
+}
+
+async function ensureDirectThread(params: {
+  threadId: string;
+  ownerUserId: string;
+  peerUserId: string | null;
+  peerNumioNumber: string;
+  name: string;
+  initials: string;
+  subtitle: string;
+  updateOnConflict?: boolean;
+}): Promise<{ nodeId: string }> {
+  const storage = getStorageManager();
+  const existing = await findThreadById(params.threadId);
+  if (existing) {
+    if (params.updateOnConflict) {
+      await storage.executeOnNode('site_data', existing.nodeId, 'write', (sql) => sql`
+        UPDATE threads
+        SET name = ${params.name},
+            initials = ${params.initials},
+            subtitle = ${params.subtitle},
+            peer_user_id = COALESCE(${params.peerUserId}, peer_user_id)
+        WHERE id = ${params.threadId}
+      `);
+    }
+    return { nodeId: existing.nodeId };
+  }
+  const written = await storage.write({
+    poolGroup: 'site_data',
+    entityType: 'thread',
+    recordId: params.threadId,
+    idempotencyKey: `thread:${params.threadId}`,
+    payloadSizeBytes: 256,
+    writeFn: async ({ client }) => {
+      if (!client) throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
+      await client`
+        INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
+        VALUES (${params.threadId}, ${params.ownerUserId}, ${params.peerUserId}, ${params.peerNumioNumber}, ${params.name}, ${params.initials}, '', ${params.subtitle}, 0)
+        ON CONFLICT (id) DO NOTHING
+      `;
+      return params.threadId;
+    },
+  });
+  return { nodeId: written.shardId };
+}
+
+function getSafePgCode(err: unknown): string {
+  const info = formatDatabaseError(err);
+  return info.code ?? info.causeCode ?? '';
 }
 
 interface ThreadRow {
@@ -300,67 +435,72 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
   if (ownerUserId === null) {
     return [];
   }
-  const sql = getSql();
+  await ensureSchema();
+  const storage = getStorageManager();
 
-  const threadRows = (await sql`
-          SELECT t.id,
-                 CASE
-                   WHEN t.peer_numio_number IS NOT NULL AND COALESCE(u.is_named_account, FALSE) = TRUE
-                     THEN COALESCE(NULLIF(BTRIM(u.display_name), ''), t.peer_numio_number)
-                   WHEN t.peer_numio_number IS NOT NULL
-                     THEN COALESCE(NULLIF(BTRIM(c.nickname), ''), t.peer_numio_number)
-                   ELSE t.name
-                 END AS name,
-                 t.initials,
-                 t.avatar,
-                 CASE
-                   WHEN t.peer_numio_number IS NOT NULL AND COALESCE(u.is_named_account, FALSE) = TRUE
-                     THEN 'حساب بالاسم'
-                   ELSE t.subtitle
-                 END AS subtitle,
-                 COALESCE(t.peer_user_id, u.id) AS peer_user_id,
-                 t.peer_numio_number,
-                 COALESCE(u.is_named_account, FALSE) AS peer_is_named,
-                 COALESCE(u.is_verified, FALSE) AS peer_is_verified,
-                 t.pinned_message_id,
-                 t.sort_order
-          FROM threads t
-          LEFT JOIN contacts c
-            ON c.owner_user_id = t.owner_user_id
-           AND t.peer_numio_number IS NOT NULL
-           AND c.contact_numio_number = t.peer_numio_number
-          LEFT JOIN users u
-            ON t.peer_numio_number IS NOT NULL
-           AND u.numio_number = t.peer_numio_number
-          WHERE t.owner_user_id = ${ownerUserId}
-            AND COALESCE(t.is_group, FALSE) = FALSE
-          ORDER BY t.sort_order ASC, t.created_at DESC
-        `) as ThreadRow[];
+  const [directQuery, groupQuery, contactsMap] = await Promise.all([
+    storage.queryAll(
+      'site_data',
+      (sql) => sql`
+        SELECT id, name, initials, avatar, subtitle, peer_user_id, peer_numio_number,
+               pinned_message_id, sort_order, created_at
+        FROM threads
+        WHERE owner_user_id = ${ownerUserId}
+          AND COALESCE(is_group, FALSE) = FALSE
+        ORDER BY sort_order ASC, created_at DESC
+      `,
+      { strict: false }
+    ),
+    storage.queryAll(
+      'site_data',
+      (sql) => sql`
+        SELECT t.id, t.name, t.initials, t.avatar,
+               COALESCE(t.group_description, '') AS group_description,
+               t.group_invite_code, t.group_owner_id, t.pinned_message_id, t.created_at,
+               gm.role AS my_role, gm.last_read_at,
+               (SELECT COUNT(*)::int FROM group_members gm2 WHERE gm2.group_id = t.id) AS member_count
+        FROM threads t
+        INNER JOIN group_members gm
+          ON gm.group_id = t.id
+         AND gm.user_id = ${ownerUserId}
+        WHERE COALESCE(t.is_group, FALSE) = TRUE
+        ORDER BY t.created_at DESC
+      `,
+      { strict: false }
+    ),
+    fetchUserContactsMap(ownerUserId),
+  ]);
 
-  const groupRows = (await sql`
-          SELECT t.id,
-                 t.name,
-                 t.initials,
-                 t.avatar,
-                 COALESCE(t.group_description, '') AS group_description,
-                 t.group_invite_code,
-                 t.group_owner_id,
-                 t.pinned_message_id,
-                 t.created_at,
-                 gm.role AS my_role,
-                 gm.last_read_at,
-                 (SELECT COUNT(*)::int FROM group_members gm2 WHERE gm2.group_id = t.id) AS member_count
-          FROM threads t
-          INNER JOIN group_members gm
-            ON gm.group_id = t.id
-           AND gm.user_id = ${ownerUserId}
-          WHERE COALESCE(t.is_group, FALSE) = TRUE
-          ORDER BY t.created_at DESC
-        `) as Array<Record<string, unknown>>;
+  const threadEntries: Array<{ nodeId: string; row: DbRow }> = [];
+  const seenThreads = new Set<string>();
+  for (const r of directQuery.results) {
+    for (const row of r.value) {
+      const id = String(row.id);
+      if (seenThreads.has(id)) continue;
+      seenThreads.add(id);
+      threadEntries.push({ nodeId: r.nodeId, row: row as DbRow });
+    }
+  }
 
-  if (threadRows.length === 0 && groupRows.length === 0) {
+  const groupEntries: Array<{ nodeId: string; row: DbRow }> = [];
+  const seenGroups = new Set<string>();
+  for (const r of groupQuery.results) {
+    for (const row of r.value) {
+      const id = String(row.id);
+      if (seenGroups.has(id)) continue;
+      seenGroups.add(id);
+      groupEntries.push({ nodeId: r.nodeId, row: row as DbRow });
+    }
+  }
+
+  if (threadEntries.length === 0 && groupEntries.length === 0) {
     return [];
   }
+
+  const peerNumbers = threadEntries
+    .map((e) => (e.row.peer_numio_number ? String(e.row.peer_numio_number) : ''))
+    .filter(Boolean);
+  const peersByNumber = await fetchUsersMapByNumbers(peerNumbers);
 
   const mapped: Array<{
     id: string;
@@ -399,22 +539,32 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
     lastTs: number;
   }> = [];
 
-  if (threadRows.length > 0) {
-    const threadIds = threadRows.map((row) => String(row.id));
-    const messageRows = (await sql`
-      SELECT m.id, m.thread_id, m.sender, m.body, m.is_read, m.deleted_for_all, m.created_at,
-             m.attachment_id,
-             m.call_meta,
-             a.kind AS att_kind,
-             a.original_name AS att_name,
-             a.mime_type AS att_mime,
-             a.size_bytes AS att_size,
-             a.duration_sec AS att_duration
-      FROM messages m
-      LEFT JOIN message_attachments a ON a.id = m.attachment_id
-      WHERE m.thread_id = ANY(${threadIds}::text[])
-      ORDER BY m.created_at ASC
-    `) as MessageRow[];
+  if (threadEntries.length > 0) {
+    const byNode = new Map<string, string[]>();
+    for (const entry of threadEntries) {
+      const list = byNode.get(entry.nodeId) ?? [];
+      list.push(String(entry.row.id));
+      byNode.set(entry.nodeId, list);
+    }
+
+    const allMessageRows: DbRow[] = [];
+    await Promise.all(
+      Array.from(byNode.entries()).map(async ([nodeId, threadIds]) => {
+        const rows = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
+          SELECT id, thread_id, sender, body, is_read, deleted_for_all, created_at,
+                 attachment_id, call_meta
+          FROM messages
+          WHERE thread_id = ANY(${threadIds}::text[])
+          ORDER BY created_at ASC
+        `);
+        for (const r of rows) allMessageRows.push(r as DbRow);
+      })
+    );
+
+    const attIds = allMessageRows
+      .map((r) => (r.attachment_id ? String(r.attachment_id) : ''))
+      .filter(Boolean);
+    const attMap = await fetchAttachmentMetaMap(attIds);
 
     const messagesByThread = new Map<
       string,
@@ -431,22 +581,27 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
       }>
     >();
 
-    for (const row of messageRows) {
+    allMessageRows.sort(
+      (a, b) => new Date(String(a.created_at)).getTime() - new Date(String(b.created_at)).getTime()
+    );
+
+    for (const row of allMessageRows) {
       const tid = String(row.thread_id);
       const list = messagesByThread.get(tid) ?? [];
       const createdAtDate =
         row.created_at instanceof Date ? row.created_at : new Date(String(row.created_at));
       const deletedForAll = Boolean(row.deleted_for_all);
+      const attRow = !deletedForAll && row.attachment_id ? attMap.get(String(row.attachment_id)) : undefined;
       const attachment: MessageAttachmentMeta | null =
-        !deletedForAll && row.attachment_id && row.att_kind && row.att_name && row.att_mime
+        attRow && attRow.kind && attRow.original_name && attRow.mime_type
           ? {
               id: String(row.attachment_id),
               kind:
-                row.att_kind === 'image' || row.att_kind === 'audio' ? row.att_kind : 'file',
-              name: String(row.att_name),
-              mimeType: String(row.att_mime),
-              sizeBytes: Number(row.att_size ?? 0),
-              durationSec: row.att_duration !== null ? Number(row.att_duration) : null,
+                attRow.kind === 'image' || attRow.kind === 'audio' ? attRow.kind : 'file',
+              name: String(attRow.original_name),
+              mimeType: String(attRow.mime_type),
+              sizeBytes: Number(attRow.size_bytes ?? 0),
+              durationSec: attRow.duration_sec !== null && attRow.duration_sec !== undefined ? Number(attRow.duration_sec) : null,
               url: `/api/attachments/${String(row.attachment_id)}`,
             }
           : null;
@@ -454,7 +609,7 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
       list.push({
         id: String(row.id),
         sender: row.sender === 'me' ? 'me' : 'them',
-        text: deletedForAll ? '' : String(row.body),
+        text: deletedForAll ? '' : String(row.body ?? ''),
         time: formatMessageTime(createdAtDate),
         read: Boolean(row.is_read),
         deletedForAll,
@@ -467,22 +622,37 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
       messagesByThread.set(tid, list);
     }
 
-    for (const thread of threadRows) {
+    for (const { row: thread } of threadEntries) {
       const messages = messagesByThread.get(String(thread.id)) ?? [];
       const peerNum = thread.peer_numio_number ? String(thread.peer_numio_number) : null;
-      const peerUserId = thread.peer_user_id ? String(thread.peer_user_id) : null;
+      const peerUser = peerNum ? peersByNumber.get(peerNum) : undefined;
+      const peerIsNamed = Boolean(peerUser?.is_named_account);
+      const peerDisplayName = peerUser?.display_name ? String(peerUser.display_name).trim() : '';
+      const contactNick = peerNum ? (contactsMap.get(peerNum) ?? '') : '';
+      const resolvedName =
+        peerNum && peerIsNamed
+          ? peerDisplayName || peerNum
+          : peerNum
+            ? contactNick || peerNum
+            : String(thread.name ?? '');
+      const resolvedSubtitle =
+        peerNum && peerIsNamed ? 'حساب بالاسم' : String(thread.subtitle ?? '');
+      const peerUserId = thread.peer_user_id
+        ? String(thread.peer_user_id)
+        : peerUser?.id
+          ? String(peerUser.id)
+          : null;
       const rawPinnedId = thread.pinned_message_id ? String(thread.pinned_message_id) : null;
       const pinnedMessageId =
         rawPinnedId && messages.some((m) => m.id === rawPinnedId && !m.deletedForAll)
           ? rawPinnedId
           : null;
-      const resolvedName = String(thread.name);
       const resolvedInitials =
         peerNum && resolvedName === peerNum
           ? 'N'
           : peerNum
             ? resolvedName.trim().slice(0, 1) || 'N'
-            : String(thread.initials);
+            : String(thread.initials ?? 'N');
       const unreadCount = messages.reduce(
         (acc, m) => (m.sender === 'them' && !m.read && !m.deletedForAll ? acc + 1 : acc),
         0
@@ -491,12 +661,12 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
         id: String(thread.id),
         name: resolvedName,
         initials: resolvedInitials,
-        avatar: String(thread.avatar),
-        subtitle: String(thread.subtitle),
+        avatar: String(thread.avatar ?? ''),
+        subtitle: resolvedSubtitle,
         peerUserId,
         peerNumioNumber: peerNum,
-        isNamedAccount: Boolean(thread.peer_is_named),
-        isVerified: Boolean(thread.peer_is_verified),
+        isNamedAccount: peerIsNamed,
+        isVerified: Boolean(peerUser?.is_verified),
         isGroup: false,
         groupInviteCode: null,
         groupOwnerId: null,
@@ -511,32 +681,47 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
     }
   }
 
-  if (groupRows.length > 0) {
-    const groupIds = groupRows.map((g) => String(g.id));
-    const groupMsgRows = (await sql`
-      SELECT m.id, m.thread_id, m.sender_user_id, m.body, m.is_read, m.deleted_for_all,
-             COALESCE(m.is_system, FALSE) AS is_system,
-             m.created_at, m.attachment_id,
-             a.kind AS att_kind, a.original_name AS att_name, a.mime_type AS att_mime,
-             a.size_bytes AS att_size, a.duration_sec AS att_duration,
-             u.numio_number AS sender_num, u.display_name AS sender_display_name,
-             COALESCE(u.is_named_account, FALSE) AS sender_is_named,
-             COALESCE(u.is_verified, FALSE) AS sender_is_verified,
-             c.nickname AS sender_nickname
-      FROM messages m
-      LEFT JOIN message_attachments a ON a.id = m.attachment_id
-      LEFT JOIN users u ON u.id = m.sender_user_id
-      LEFT JOIN contacts c
-        ON c.owner_user_id = ${ownerUserId}
-       AND u.numio_number IS NOT NULL
-       AND c.contact_numio_number = u.numio_number
-      WHERE m.thread_id = ANY(${groupIds}::text[])
-        AND NOT EXISTS (
-          SELECT 1 FROM group_message_deletions d
-          WHERE d.message_id = m.id AND d.user_id = ${ownerUserId}
-        )
-      ORDER BY m.created_at ASC
-    `) as Array<Record<string, unknown>>;
+  if (groupEntries.length > 0) {
+    const byNode = new Map<string, string[]>();
+    for (const entry of groupEntries) {
+      const list = byNode.get(entry.nodeId) ?? [];
+      list.push(String(entry.row.id));
+      byNode.set(entry.nodeId, list);
+    }
+
+    const groupMsgRows: DbRow[] = [];
+    await Promise.all(
+      Array.from(byNode.entries()).map(async ([nodeId, groupIds]) => {
+        const rows = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
+          SELECT m.id, m.thread_id, m.sender_user_id, m.body, m.is_read, m.deleted_for_all,
+                 COALESCE(m.is_system, FALSE) AS is_system,
+                 m.created_at, m.attachment_id
+          FROM messages m
+          WHERE m.thread_id = ANY(${groupIds}::text[])
+            AND NOT EXISTS (
+              SELECT 1 FROM group_message_deletions d
+              WHERE d.message_id = m.id AND d.user_id = ${ownerUserId}
+            )
+          ORDER BY m.created_at ASC
+        `);
+        for (const r of rows) groupMsgRows.push(r as DbRow);
+      })
+    );
+
+    const senderIds = groupMsgRows
+      .map((r) => (r.sender_user_id ? String(r.sender_user_id) : ''))
+      .filter(Boolean);
+    const attIds = groupMsgRows
+      .map((r) => (r.attachment_id ? String(r.attachment_id) : ''))
+      .filter(Boolean);
+    const [sendersMap, attMap] = await Promise.all([
+      fetchUsersMapByIds(senderIds),
+      fetchAttachmentMetaMap(attIds),
+    ]);
+
+    groupMsgRows.sort(
+      (a, b) => new Date(String(a.created_at)).getTime() - new Date(String(b.created_at)).getTime()
+    );
 
     const msgsByGroup = new Map<string, Array<(typeof mapped)[number]['messages'][number]>>();
     for (const row of groupMsgRows) {
@@ -548,23 +733,25 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
       const isSystem = Boolean(row.is_system);
       const senderUserId = row.sender_user_id ? String(row.sender_user_id) : null;
       const isMe = !isSystem && senderUserId === ownerUserId;
-      const senderNum = row.sender_num ? String(row.sender_num) : '';
+      const senderUser = senderUserId ? sendersMap.get(senderUserId) : undefined;
+      const senderNum = senderUser?.numio_number ? String(senderUser.numio_number) : '';
       const senderName = resolveDisplayLabel({
         numioNumber: senderNum,
-        displayName: row.sender_display_name ? String(row.sender_display_name) : null,
-        isNamedAccount: Boolean(row.sender_is_named),
-        nickname: row.sender_nickname ? String(row.sender_nickname) : null,
+        displayName: senderUser?.display_name ? String(senderUser.display_name) : null,
+        isNamedAccount: Boolean(senderUser?.is_named_account),
+        nickname: senderNum ? (contactsMap.get(senderNum) ?? null) : null,
       });
+      const attRow = !deletedForAll && row.attachment_id ? attMap.get(String(row.attachment_id)) : undefined;
       const attachment: MessageAttachmentMeta | null =
-        !deletedForAll && row.attachment_id && row.att_kind && row.att_name && row.att_mime
+        attRow && attRow.kind && attRow.original_name && attRow.mime_type
           ? {
               id: String(row.attachment_id),
               kind:
-                row.att_kind === 'image' || row.att_kind === 'audio' ? row.att_kind : 'file',
-              name: String(row.att_name),
-              mimeType: String(row.att_mime),
-              sizeBytes: Number(row.att_size ?? 0),
-              durationSec: row.att_duration !== null ? Number(row.att_duration) : null,
+                attRow.kind === 'image' || attRow.kind === 'audio' ? attRow.kind : 'file',
+              name: String(attRow.original_name),
+              mimeType: String(attRow.mime_type),
+              sizeBytes: Number(attRow.size_bytes ?? 0),
+              durationSec: attRow.duration_sec !== null && attRow.duration_sec !== undefined ? Number(attRow.duration_sec) : null,
               url: `/api/attachments/${String(row.attachment_id)}`,
             }
           : null;
@@ -583,13 +770,13 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
         senderUserId,
         senderNumioNumber: senderNum || null,
         senderName: isSystem ? null : senderName,
-        senderIsVerified: Boolean(row.sender_is_verified),
+        senderIsVerified: Boolean(senderUser?.is_verified),
         isSystem,
       });
       msgsByGroup.set(tid, list);
     }
 
-    for (const g of groupRows) {
+    for (const { row: g } of groupEntries) {
       const tid = String(g.id);
       const lastReadMs = g.last_read_at ? new Date(String(g.last_read_at)).getTime() : 0;
       const rawMsgs = msgsByGroup.get(tid) ?? [];
@@ -643,10 +830,7 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
     }
   }
 
-  if (ownerUserId !== null) {
-    mapped.sort((a, b) => b.lastTs - a.lastTs);
-  }
-
+  mapped.sort((a, b) => b.lastTs - a.lastTs);
   return mapped.map(({ lastTs: _lastTs, ...rest }) => rest);
 }
 
@@ -658,7 +842,15 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
   app.use(express.json({ limit: '16kb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true, databaseConfigured: isDatabaseConfigured() });
+    const overview = getStorageManager().getOverview();
+    res.json({
+      ok: true,
+      databaseConfigured: isDatabaseConfigured(),
+      storageConfigured: isDatabaseConfigured(),
+      panelConfigured: isPanelDatabaseConfigured(),
+      configSource: overview.configSource,
+      architectureMode: overview.architectureMode,
+    });
   });
 
   registerGroupRoutes(app, realtime);
@@ -761,51 +953,62 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   app.get('/api/calls/history', requireAuth, async (req: Request, res: Response) => {
     if (!isDatabaseConfigured()) {
-      res.status(503).json({ error: MISSING_DB_MESSAGE });
+      res.status(503).json({ error: getStorageUnavailableMessage('site_data') });
       return;
     }
     const userId = req.user!.id;
     try {
       await ensureSchema();
-      const sql = getSql();
-      const rows = (await sql`
-        SELECT cl.id,
-               cl.caller_user_id,
-               cl.callee_user_id,
-               cl.call_type,
-               cl.status,
-               cl.duration_sec,
-               cl.created_at,
-               u.numio_number AS peer_numio_number,
-               u.display_name AS peer_display_name,
-               COALESCE(u.is_named_account, FALSE) AS peer_is_named,
-               COALESCE(u.is_verified, FALSE) AS peer_is_verified,
-               c.nickname AS peer_nickname
-        FROM call_logs cl
-        LEFT JOIN users u
-          ON u.id = CASE
-            WHEN cl.caller_user_id = ${userId} THEN cl.callee_user_id
-            ELSE cl.caller_user_id
-          END
-        LEFT JOIN contacts c
-          ON c.owner_user_id = ${userId}
-         AND u.numio_number IS NOT NULL
-         AND c.contact_numio_number = u.numio_number
-        WHERE (cl.caller_user_id = ${userId} AND cl.caller_deleted = FALSE)
-           OR (cl.callee_user_id = ${userId} AND cl.callee_deleted = FALSE)
-        ORDER BY cl.created_at DESC
-        LIMIT 100
-      `) as Array<Record<string, unknown>>;
+      const storage = getStorageManager();
+      const [{ results }, contactsMap] = await Promise.all([
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT id, caller_user_id, callee_user_id, call_type, status, duration_sec, created_at
+            FROM call_logs
+            WHERE (caller_user_id = ${userId} AND caller_deleted = FALSE)
+               OR (callee_user_id = ${userId} AND callee_deleted = FALSE)
+            ORDER BY created_at DESC
+            LIMIT 100
+          `,
+          { strict: false }
+        ),
+        fetchUserContactsMap(userId),
+      ]);
 
-      const calls = rows.map((row) => {
+      const rawRows: DbRow[] = [];
+      const seen = new Set<string>();
+      for (const r of results) {
+        for (const row of r.value) {
+          const id = String(row.id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          rawRows.push(row as DbRow);
+        }
+      }
+      rawRows.sort(
+        (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
+      );
+      const topRows = rawRows.slice(0, 100);
+      const peerIds = topRows
+        .map((row) => {
+          const callerId = row.caller_user_id ? String(row.caller_user_id) : '';
+          const calleeId = row.callee_user_id ? String(row.callee_user_id) : '';
+          return callerId === userId ? calleeId : callerId;
+        })
+        .filter(Boolean);
+      const usersMap = await fetchUsersMapByIds(peerIds);
+
+      const calls = topRows.map((row) => {
         const callerId = row.caller_user_id ? String(row.caller_user_id) : '';
         const calleeId = row.callee_user_id ? String(row.callee_user_id) : '';
         const isOutgoing = callerId === userId;
         const peerUserId = isOutgoing ? calleeId || null : callerId || null;
-        const peerNumioNumber = row.peer_numio_number ? String(row.peer_numio_number) : '';
-        const peerIsNamed = Boolean(row.peer_is_named);
-        const peerDisplayName = row.peer_display_name ? String(row.peer_display_name).trim() : '';
-        const nickname = row.peer_nickname ? String(row.peer_nickname).trim() : '';
+        const peerUser = peerUserId ? usersMap.get(peerUserId) : undefined;
+        const peerNumioNumber = peerUser?.numio_number ? String(peerUser.numio_number) : '';
+        const peerIsNamed = Boolean(peerUser?.is_named_account);
+        const peerDisplayName = peerUser?.display_name ? String(peerUser.display_name).trim() : '';
+        const nickname = peerNumioNumber ? (contactsMap.get(peerNumioNumber) ?? '') : '';
         const peerName = peerIsNamed
           ? peerDisplayName || peerNumioNumber || 'حساب Salmy'
           : nickname || peerNumioNumber || 'مستخدم Salmy';
@@ -833,7 +1036,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           peerNumioNumber,
           peerName,
           isNamedAccount: peerIsNamed,
-          isVerified: Boolean(row.peer_is_verified),
+          isVerified: Boolean(peerUser?.is_verified),
           threadId: peerNumioNumber ? `${userId}-num-${peerNumioNumber}` : null,
         };
       });
@@ -846,7 +1049,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   app.delete('/api/calls/history', requireAuth, async (req: Request, res: Response) => {
     if (!isDatabaseConfigured()) {
-      res.status(503).json({ error: MISSING_DB_MESSAGE });
+      res.status(503).json({ error: getStorageUnavailableMessage('site_data') });
       return;
     }
     const userId = req.user!.id;
@@ -854,90 +1057,92 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     const ownerDisplayName = req.user!.displayName || ownerNumioNumber;
     try {
       await ensureSchema();
-      const sql = getSql();
-      const existingCalls = (await sql`
-        SELECT cl.id,
-               cl.caller_user_id,
-               cl.callee_user_id,
-               cl.call_type,
-               cl.status,
-               cl.duration_sec,
-               cl.created_at,
-               u.numio_number AS peer_numio_number,
-               u.display_name AS peer_display_name,
-               c.nickname AS peer_nickname
-        FROM call_logs cl
-        LEFT JOIN users u
-          ON u.id = CASE
-            WHEN cl.caller_user_id = ${userId} THEN cl.callee_user_id
-            ELSE cl.caller_user_id
-          END
-        LEFT JOIN contacts c
-          ON c.owner_user_id = ${userId}
-         AND u.numio_number IS NOT NULL
-         AND c.contact_numio_number = u.numio_number
-        WHERE (cl.caller_user_id = ${userId} AND cl.caller_deleted = FALSE)
-           OR (cl.callee_user_id = ${userId} AND cl.callee_deleted = FALSE)
-        ORDER BY cl.created_at DESC
-        LIMIT 500
-      `) as Array<Record<string, unknown>>;
+      const storage = getStorageManager();
+      const [{ results }, contactsMap] = await Promise.all([
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT id, caller_user_id, callee_user_id, call_type, status, duration_sec, created_at
+            FROM call_logs
+            WHERE (caller_user_id = ${userId} AND caller_deleted = FALSE)
+               OR (callee_user_id = ${userId} AND callee_deleted = FALSE)
+            ORDER BY created_at DESC
+            LIMIT 500
+          `,
+          { strict: true }
+        ),
+        fetchUserContactsMap(userId),
+      ]);
 
-      const trashInserts = existingCalls.map((row) => {
+      const existingCalls: Array<{ nodeId: string; row: DbRow }> = [];
+      for (const r of results) {
+        for (const row of r.value) {
+          existingCalls.push({ nodeId: r.nodeId, row: row as DbRow });
+        }
+      }
+
+      const peerIds = existingCalls
+        .map(({ row }) => {
+          const callerId = row.caller_user_id ? String(row.caller_user_id) : '';
+          const calleeId = row.callee_user_id ? String(row.callee_user_id) : '';
+          return callerId === userId ? calleeId : callerId;
+        })
+        .filter(Boolean);
+      const usersMap = await fetchUsersMapByIds(peerIds);
+
+      for (const { row } of existingCalls) {
         const callerId = row.caller_user_id ? String(row.caller_user_id) : '';
+        const calleeId = row.callee_user_id ? String(row.callee_user_id) : '';
         const isOutgoing = callerId === userId;
+        const peerUserId = isOutgoing ? calleeId : callerId;
+        const peerUser = peerUserId ? usersMap.get(peerUserId) : undefined;
         const direction: 'outgoing' | 'incoming' = isOutgoing ? 'outgoing' : 'incoming';
         const callType: 'audio' | 'video' = String(row.call_type) === 'video' ? 'video' : 'audio';
         const status = String(row.status ?? 'missed');
         const durationSec = Number(row.duration_sec ?? 0);
-        const peerNumioNumber = row.peer_numio_number ? String(row.peer_numio_number) : null;
-        const peerNickname = row.peer_nickname ? String(row.peer_nickname).trim() : '';
-        const peerDisplay = row.peer_display_name ? String(row.peer_display_name).trim() : '';
+        const peerNumioNumber = peerUser?.numio_number ? String(peerUser.numio_number) : null;
+        const peerNickname = peerNumioNumber ? (contactsMap.get(peerNumioNumber) ?? '') : '';
+        const peerDisplay = peerUser?.display_name ? String(peerUser.display_name).trim() : '';
         const peerName = peerNickname || peerDisplay || peerNumioNumber || 'مستخدم Salmy';
-        const payload = {
-          callId: String(row.id),
-          callType,
-          status,
-          direction,
-          durationSec,
-          createdAt: toIsoTimestamp(row.created_at),
-        };
-        return sql`
-          INSERT INTO admin_trash (
-            id, owner_user_id, owner_numio_number, owner_display_name,
-            item_type, title, peer_numio_number, peer_name, payload, deleted_at
-          ) VALUES (
-            ${crypto.randomUUID()},
-            ${userId},
-            ${ownerNumioNumber},
-            ${ownerDisplayName},
-            'call',
-            ${buildCallTrashTitle(callType, direction, peerName)},
-            ${peerNumioNumber},
-            ${peerName},
-            ${JSON.stringify(payload)}::jsonb,
-            NOW()
-          )
-        `;
-      });
+        await archiveToPanelTrash({
+          ownerUserId: userId,
+          ownerNumioNumber,
+          ownerDisplayName,
+          itemType: 'call',
+          title: buildCallTrashTitle(callType, direction, peerName),
+          peerNumioNumber,
+          peerName,
+          payload: {
+            callId: String(row.id),
+            callType,
+            status,
+            direction,
+            durationSec,
+            createdAt: toIsoTimestamp(row.created_at),
+          },
+        });
+      }
 
-      await sql.transaction([
-        ...trashInserts,
-        sql`
-          UPDATE call_logs
-          SET caller_deleted = TRUE
-          WHERE caller_user_id = ${userId} AND caller_deleted = FALSE
-        `,
-        sql`
-          UPDATE call_logs
-          SET callee_deleted = TRUE
-          WHERE callee_user_id = ${userId} AND callee_deleted = FALSE
-        `,
-        sql`
-          DELETE FROM call_logs
-          WHERE (caller_deleted = TRUE OR caller_user_id IS NULL)
-            AND (callee_deleted = TRUE OR callee_user_id IS NULL)
-        `,
-      ]);
+      await storage.queryAll(
+        'site_data',
+        async (sql) => {
+          await sql`
+            UPDATE call_logs SET caller_deleted = TRUE
+            WHERE caller_user_id = ${userId} AND caller_deleted = FALSE
+          `;
+          await sql`
+            UPDATE call_logs SET callee_deleted = TRUE
+            WHERE callee_user_id = ${userId} AND callee_deleted = FALSE
+          `;
+          await sql`
+            DELETE FROM call_logs
+            WHERE (caller_deleted = TRUE OR caller_user_id IS NULL)
+              AND (callee_deleted = TRUE OR callee_user_id IS NULL)
+          `;
+          return true;
+        },
+        { strict: true, kind: 'write' }
+      );
       res.json({ ok: true });
     } catch (err) {
       handleDbError(res, err, 'تعذر مسح سجل المكالمات.');
@@ -970,7 +1175,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     if (!isDatabaseConfigured()) {
-      res.status(503).json({ error: MISSING_DB_MESSAGE });
+      res.status(503).json({ error: getStorageUnavailableMessage('site_data') });
       return;
     }
 
@@ -997,12 +1202,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         return;
       }
 
-      const sql = getSql();
-
-      const existingNumber = await sql`
-        SELECT 1 FROM users WHERE numio_number = ${numioNumber} LIMIT 1
-      `;
-      if (existingNumber.length > 0) {
+      const existingNumber = await findUserByNumioNumber(numioNumber);
+      if (existingNumber) {
         res.status(409).json({
           error: 'هذا الرقم تم حجزه للتو، اضغط "تغيير الرقم" للحصول على رقم جديد.',
         });
@@ -1010,10 +1211,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
 
       if (normalizedEmail) {
-        const existingEmail = await sql`
-          SELECT 1 FROM users WHERE email = ${normalizedEmail} LIMIT 1
-        `;
-        if (existingEmail.length > 0) {
+        const existingEmail = await findUserByEmail(normalizedEmail);
+        if (existingEmail) {
           res.status(409).json({ error: 'هذا البريد الإلكتروني مربوط برقم آخر بالفعل.' });
           return;
         }
@@ -1023,10 +1222,26 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const passwordHash = password ? await hashPassword(password) : null;
       const displayName = numioNumber;
 
-      await sql`
-        INSERT INTO users (id, numio_number, display_name, email, password_hash)
-        VALUES (${userId}, ${numioNumber}, ${displayName}, ${normalizedEmail}, ${passwordHash})
-      `;
+      await getStorageManager().write({
+        poolGroup: 'site_data',
+        entityType: 'user',
+        recordId: userId,
+        idempotencyKey: `user:signup:${numioNumber}`,
+        payloadSizeBytes: 256,
+        writeFn: async ({ client }) => {
+          if (!client) throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
+          await client`
+            INSERT INTO users (id, numio_number, display_name, email, password_hash)
+            VALUES (${userId}, ${numioNumber}, ${displayName}, ${normalizedEmail}, ${passwordHash})
+          `;
+          return userId;
+        },
+        verifyFn: async ({ client }) => {
+          if (!client) return false;
+          const r = await client`SELECT 1 FROM users WHERE id = ${userId} LIMIT 1`;
+          return r.length > 0;
+        },
+      });
 
       const token = await createSession(userId, req, res);
 
@@ -1057,7 +1272,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     if (!isDatabaseConfigured()) {
-      res.status(503).json({ error: MISSING_DB_MESSAGE });
+      res.status(503).json({ error: getStorageUnavailableMessage('site_data') });
       return;
     }
 
@@ -1065,21 +1280,13 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
     try {
       await ensureSchema();
-      const sql = getSql();
-
-      const rows = await sql`
-        SELECT id, numio_number, display_name, email, password_hash, totp_enabled, totp_secret_encrypted, who_can_call, is_named_account, is_verified, is_banned, ban_reason
-        FROM users
-        WHERE numio_number = ${numioNumber}
-        LIMIT 1
-      `;
-
-      if (rows.length === 0) {
+      const found = await findUserByNumioNumber(numioNumber);
+      if (!found) {
         res.status(401).json({ error: 'الرقم أو كلمة المرور غير صحيحة.' });
         return;
       }
 
-      const userRow = rows[0];
+      const userRow = found.row;
       if (userRow.is_banned) {
         const reason = userRow.ban_reason ? ` السبب: ${String(userRow.ban_reason)}` : '';
         res.status(403).json({ error: `تم إيقاف هذا الحساب من قبل الإدارة.${reason}` });
@@ -1149,40 +1356,51 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
+      const storage = getStorageManager();
       const userId = req.user!.id;
+      const found = await findUserById(userId);
+      if (!found) {
+        res.status(404).json({ error: 'الحساب غير موجود.' });
+        return;
+      }
+      const nodeId = found.nodeId;
 
       if (parsed.data.displayName && !req.user!.isNamedAccount) {
-        await sql`UPDATE users SET display_name = ${parsed.data.displayName} WHERE id = ${userId}`;
+        await storage.executeOnNode('site_data', nodeId, 'write', (sql) => sql`
+          UPDATE users SET display_name = ${parsed.data.displayName} WHERE id = ${userId}
+        `);
       }
 
       if (parsed.data.email) {
         const normalizedEmail = parsed.data.email.toLowerCase();
-        const taken = await sql`
-          SELECT 1 FROM users WHERE email = ${normalizedEmail} AND id <> ${userId} LIMIT 1
-        `;
-        if (taken.length > 0) {
+        const taken = await findUserByEmail(normalizedEmail);
+        if (taken && String(taken.row.id) !== userId) {
           res.status(409).json({ error: 'هذا البريد الإلكتروني مربوط برقم آخر بالفعل.' });
           return;
         }
-        await sql`UPDATE users SET email = ${normalizedEmail} WHERE id = ${userId}`;
+        await storage.executeOnNode('site_data', nodeId, 'write', (sql) => sql`
+          UPDATE users SET email = ${normalizedEmail} WHERE id = ${userId}
+        `);
       }
 
       if (parsed.data.password) {
         const newHash = await hashPassword(parsed.data.password);
-        await sql`UPDATE users SET password_hash = ${newHash} WHERE id = ${userId}`;
-        // Immediately revoke all other active sessions for this user when password changes
+        await storage.executeOnNode('site_data', nodeId, 'write', (sql) => sql`
+          UPDATE users SET password_hash = ${newHash} WHERE id = ${userId}
+        `);
         await revokeOtherUserSessions(userId, req.sessionTokenHash);
       }
 
       if (parsed.data.whoCanCall) {
-        await sql`UPDATE users SET who_can_call = ${parsed.data.whoCanCall} WHERE id = ${userId}`;
+        await storage.executeOnNode('site_data', nodeId, 'write', (sql) => sql`
+          UPDATE users SET who_can_call = ${parsed.data.whoCanCall} WHERE id = ${userId}
+        `);
       }
 
-      const updatedRows = await sql`
+      const updatedRows = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
         SELECT id, numio_number, display_name, email, password_hash, totp_enabled, who_can_call, is_named_account, is_verified
         FROM users WHERE id = ${userId} LIMIT 1
-      `;
+      `);
       const row = updatedRows[0];
 
       res.json({
@@ -1207,16 +1425,21 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
   // Two-Factor Authentication (TOTP) endpoints
   app.post('/api/auth/2fa/setup', requireAuth, async (req: Request, res: Response) => {
     try {
-      const sql = getSql();
+      const storage = getStorageManager();
       const userId = req.user!.id;
+      const found = await findUserById(userId);
+      if (!found) {
+        res.status(404).json({ error: 'الحساب غير موجود.' });
+        return;
+      }
       const secret = generateTotpSecret();
       const encryptedPending = encryptTotpSecret(userId, secret);
 
-      await sql`
+      await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
         UPDATE users
         SET totp_pending_secret_encrypted = ${encryptedPending}
         WHERE id = ${userId}
-      `;
+      `);
 
       res.json({
         secret,
@@ -1235,16 +1458,11 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
+      const storage = getStorageManager();
       const userId = req.user!.id;
-      const rows = await sql`
-        SELECT id, numio_number, display_name, email, password_hash, totp_pending_secret_encrypted, who_can_call
-        FROM users
-        WHERE id = ${userId}
-        LIMIT 1
-      `;
-      const row = rows[0];
-      if (!row?.totp_pending_secret_encrypted) {
+      const found = await findUserById(userId);
+      const row = found?.row;
+      if (!found || !row?.totp_pending_secret_encrypted) {
         res.status(400).json({ error: 'ابدأ إعداد المصادقة الثنائية أولاً.' });
         return;
       }
@@ -1256,13 +1474,13 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
 
       const activeEncrypted = encryptTotpSecret(userId, secret);
-      await sql`
+      await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
         UPDATE users
         SET totp_enabled = TRUE,
             totp_secret_encrypted = ${activeEncrypted},
             totp_pending_secret_encrypted = NULL
         WHERE id = ${userId}
-      `;
+      `);
       await revokeOtherUserSessions(userId, req.sessionTokenHash);
 
       res.json({
@@ -1290,15 +1508,14 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
+      const storage = getStorageManager();
       const userId = req.user!.id;
-      const rows = await sql`
-        SELECT id, numio_number, display_name, email, password_hash, totp_secret_encrypted, who_can_call
-        FROM users
-        WHERE id = ${userId}
-        LIMIT 1
-      `;
-      const row = rows[0];
+      const found = await findUserById(userId);
+      const row = found?.row;
+      if (!found || !row) {
+        res.status(404).json({ error: 'الحساب غير موجود.' });
+        return;
+      }
       const secret = decryptTotpSecret(
         userId,
         row?.totp_secret_encrypted ? String(row.totp_secret_encrypted) : null
@@ -1308,13 +1525,13 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         return;
       }
 
-      await sql`
+      await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
         UPDATE users
         SET totp_enabled = FALSE,
             totp_secret_encrypted = NULL,
             totp_pending_secret_encrypted = NULL
         WHERE id = ${userId}
-      `;
+      `);
 
       res.json({
         user: {
@@ -1342,24 +1559,16 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
       const digitsOnly = normalizeNumioNumber(raw);
       const isNumberLookup = /^\d{1,20}$/.test(digitsOnly) && /^[\d\s]+$/.test(raw);
 
       if (isNumberLookup) {
-        const rows = await sql`
-          SELECT id, numio_number, display_name,
-                 COALESCE(is_named_account, FALSE) AS is_named_account,
-                 COALESCE(is_verified, FALSE) AS is_verified
-          FROM users
-          WHERE numio_number = ${digitsOnly}
-          LIMIT 1
-        `;
-        if (rows.length === 0) {
+        const found = await findUserByNumioNumber(digitsOnly);
+        if (!found) {
           res.json({ found: false, registered: false, isNamedAccount: false, isVerified: false });
           return;
         }
-        const peer = rows[0];
+        const peer = found.row;
         const isNamed = Boolean(peer.is_named_account);
         res.json({
           found: true,
@@ -1372,19 +1581,12 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         return;
       }
 
-      const rows = await sql`
-        SELECT id, numio_number, display_name, is_named_account,
-               COALESCE(is_verified, FALSE) AS is_verified
-        FROM users
-        WHERE is_named_account = TRUE
-          AND LOWER(BTRIM(display_name)) = LOWER(BTRIM(${raw}))
-        LIMIT 1
-      `;
-      if (rows.length === 0) {
+      const found = await findNamedAccountByName(raw);
+      if (!found) {
         res.json({ found: false, registered: false, isNamedAccount: false, isVerified: false });
         return;
       }
-      const peer = rows[0];
+      const peer = found.row;
       res.json({
         found: true,
         registered: true,
@@ -1401,35 +1603,48 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
   // Contacts endpoints (authenticated, strictly scoped to owner_user_id)
   app.get('/api/contacts', requireAuth, async (req: Request, res: Response) => {
     try {
-      const sql = getSql();
-      const rows = await sql`
-        SELECT c.id, c.contact_numio_number, c.nickname, c.contact_user_id, c.created_at,
-               u.id AS live_user_id,
-               u.display_name AS peer_display_name,
-               COALESCE(u.is_named_account, FALSE) AS peer_is_named,
-               COALESCE(u.is_verified, FALSE) AS peer_is_verified
-        FROM contacts c
-        LEFT JOIN users u ON u.numio_number = c.contact_numio_number
-        WHERE c.owner_user_id = ${req.user!.id}
-        ORDER BY c.created_at DESC
-      `;
+      await ensureSchema();
+      const storage = getStorageManager();
+      const { results } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT id, contact_numio_number, nickname, contact_user_id, created_at
+          FROM contacts
+          WHERE owner_user_id = ${req.user!.id}
+          ORDER BY created_at DESC
+        `,
+        { strict: false }
+      );
+      const rows: DbRow[] = [];
+      const seen = new Set<string>();
+      for (const r of results) {
+        for (const row of r.value) {
+          const id = String(row.id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          rows.push(row as DbRow);
+        }
+      }
+      rows.sort(
+        (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
+      );
+      const peerMap = await fetchUsersMapByNumbers(rows.map((r) => String(r.contact_numio_number)));
 
       res.json({
         contacts: rows.map((row) => {
-          const isNamed = Boolean(row.peer_is_named);
-          const officialName = row.peer_display_name ? String(row.peer_display_name).trim() : '';
+          const num = String(row.contact_numio_number);
+          const peer = peerMap.get(num);
+          const isNamed = Boolean(peer?.is_named_account);
+          const officialName = peer?.display_name ? String(peer.display_name).trim() : '';
+          const liveUserId = peer?.id ? String(peer.id) : null;
           return {
             id: String(row.id),
-            numioNumber: String(row.contact_numio_number),
+            numioNumber: num,
             nickname: isNamed && officialName ? officialName : String(row.nickname),
             isNamedAccount: isNamed,
-            isVerified: Boolean(row.peer_is_verified),
-            peerUserId: row.live_user_id
-              ? String(row.live_user_id)
-              : row.contact_user_id
-                ? String(row.contact_user_id)
-                : null,
-            registered: Boolean(row.live_user_id || row.contact_user_id),
+            isVerified: Boolean(peer?.is_verified),
+            peerUserId: liveUserId ?? (row.contact_user_id ? String(row.contact_user_id) : null),
+            registered: Boolean(liveUserId || row.contact_user_id),
             createdAt: String(row.created_at),
           };
         }),
@@ -1450,41 +1665,27 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     const { nickname } = parsed.data;
 
     try {
-      const sql = getSql();
+      await ensureSchema();
+      const storage = getStorageManager();
       const digitsOnly = normalizeNumioNumber(rawInput);
       const isDirectNumber = /^\d{1,20}$/.test(digitsOnly) && /^[\d\s]+$/.test(rawInput);
 
       let resolvedNumber = '';
-      let peerRow: Record<string, unknown> | null = null;
+      let peerRow: DbRow | null = null;
 
       if (isDirectNumber) {
         resolvedNumber = digitsOnly;
-        const peerRows = await sql`
-          SELECT id, numio_number, display_name,
-                 COALESCE(is_named_account, FALSE) AS is_named_account,
-                 COALESCE(is_verified, FALSE) AS is_verified
-          FROM users
-          WHERE numio_number = ${resolvedNumber}
-          LIMIT 1
-        `;
-        peerRow = (peerRows[0] as Record<string, unknown>) ?? null;
+        const found = await findUserByNumioNumber(resolvedNumber);
+        peerRow = found?.row ?? null;
       } else {
-        // Resolve exact official name of an admin-created named account
-        const peerRows = await sql`
-          SELECT id, numio_number, display_name, is_named_account,
-                 COALESCE(is_verified, FALSE) AS is_verified
-          FROM users
-          WHERE is_named_account = TRUE
-            AND LOWER(BTRIM(display_name)) = LOWER(BTRIM(${rawInput}))
-          LIMIT 1
-        `;
-        if (peerRows.length === 0) {
+        const found = await findNamedAccountByName(rawInput);
+        if (!found) {
           res.status(400).json({
             error: 'أدخل رقم Salmy صحيحاً (أرقام 0-9) أو اسماً رسمياً مطابقاً لحساب معتمد.',
           });
           return;
         }
-        peerRow = peerRows[0] as Record<string, unknown>;
+        peerRow = found.row;
         resolvedNumber = String(peerRow.numio_number);
       }
 
@@ -1497,19 +1698,22 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const isNamedAccount = Boolean(peerRow?.is_named_account);
       const officialName = peerRow?.display_name ? String(peerRow.display_name).trim() : '';
 
-      // Server strictly locks the official name for named accounts (cannot be overridden by other party)
       const finalName = isNamedAccount
         ? officialName || resolvedNumber
         : nickname && nickname.length > 0
           ? nickname
           : resolvedNumber;
 
-      const existing = await sql`
-        SELECT id FROM contacts
-        WHERE owner_user_id = ${req.user!.id} AND contact_numio_number = ${resolvedNumber}
-        LIMIT 1
-      `;
-      if (existing.length > 0) {
+      const existingCheck = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT id FROM contacts
+          WHERE owner_user_id = ${req.user!.id} AND contact_numio_number = ${resolvedNumber}
+          LIMIT 1
+        `,
+        { strict: true }
+      );
+      if (existingCheck.results.some((r) => r.value.length > 0)) {
         res.status(409).json({
           error: isNamedAccount
             ? 'هذا الحساب مضاف بالفعل إلى جهات اتصالك.'
@@ -1519,12 +1723,23 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
 
       const id = crypto.randomUUID();
-      const inserted = await sql`
-        INSERT INTO contacts (id, owner_user_id, contact_user_id, contact_numio_number, nickname)
-        VALUES (${id}, ${req.user!.id}, ${peerId}, ${resolvedNumber}, ${finalName})
-        RETURNING id, contact_numio_number, nickname, created_at
-      `;
-      const row = inserted[0];
+      const written = await storage.write({
+        poolGroup: 'site_data',
+        entityType: 'contact',
+        recordId: id,
+        idempotencyKey: `contact:${req.user!.id}:${resolvedNumber}`,
+        payloadSizeBytes: 128,
+        writeFn: async ({ client }) => {
+          if (!client) throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
+          const inserted = await client`
+            INSERT INTO contacts (id, owner_user_id, contact_user_id, contact_numio_number, nickname)
+            VALUES (${id}, ${req.user!.id}, ${peerId}, ${resolvedNumber}, ${finalName})
+            RETURNING id, contact_numio_number, nickname, created_at
+          `;
+          return inserted[0] as DbRow;
+        },
+      });
+      const row = written.result;
 
       res.status(201).json({
         contact: {
@@ -1551,16 +1766,22 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
-      const deleted = await sql`
-        DELETE FROM contacts
-        WHERE id = ${contactId} AND owner_user_id = ${req.user!.id}
-        RETURNING id
-      `;
-      if (deleted.length === 0) {
+      await ensureSchema();
+      const storage = getStorageManager();
+      const { results } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          DELETE FROM contacts
+          WHERE id = ${contactId} AND owner_user_id = ${req.user!.id}
+          RETURNING id
+        `,
+        { strict: true, kind: 'write' }
+      );
+      if (!results.some((r) => r.value.length > 0)) {
         res.status(404).json({ error: 'جهة الاتصال غير موجودة.' });
         return;
       }
+      await storage.getRegistry().markDeleted('site_data', 'contact', contactId).catch(() => {});
       res.json({ ok: true });
     } catch (err) {
       handleDbError(res, err, 'تعذر حذف جهة الاتصال.');
@@ -1575,45 +1796,47 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
-      const contactRows = await sql`
-        SELECT c.id, c.contact_numio_number, c.nickname,
-               u.id AS peer_id,
-               u.display_name AS peer_display_name,
-               COALESCE(u.is_named_account, FALSE) AS peer_is_named
-        FROM contacts c
-        LEFT JOIN users u ON u.numio_number = c.contact_numio_number
-        WHERE c.id = ${contactId} AND c.owner_user_id = ${req.user!.id}
-        LIMIT 1
-      `;
-
-      if (contactRows.length === 0) {
+      await ensureSchema();
+      const storage = getStorageManager();
+      const { results } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT id, contact_numio_number, nickname
+          FROM contacts
+          WHERE id = ${contactId} AND owner_user_id = ${req.user!.id}
+          LIMIT 1
+        `,
+        { strict: true }
+      );
+      const hit = results.find((r) => r.value.length > 0);
+      if (!hit) {
         res.status(404).json({ error: 'جهة الاتصال غير موجودة.' });
         return;
       }
 
-      const contact = contactRows[0];
+      const contact = hit.value[0] as DbRow;
       const peerNumber = String(contact.contact_numio_number);
-      const peerIsNamed = Boolean(contact.peer_is_named);
-      const peerDisplayName = contact.peer_display_name
-        ? String(contact.peer_display_name).trim()
-        : '';
+      const peerFound = await findUserByNumioNumber(peerNumber);
+      const peerUser = peerFound?.row ?? null;
+      const peerIsNamed = Boolean(peerUser?.is_named_account);
+      const peerDisplayName = peerUser?.display_name ? String(peerUser.display_name).trim() : '';
       const nickname =
         peerIsNamed && peerDisplayName ? peerDisplayName : String(contact.nickname);
       const peerSubtitle = peerIsNamed ? 'حساب بالاسم' : peerNumber;
-      const peerId = contact.peer_id ? String(contact.peer_id) : null;
+      const peerId = peerUser?.id ? String(peerUser.id) : null;
       const threadId = `${req.user!.id}-num-${peerNumber}`;
       const initials = nickname.trim().slice(0, 1) || 'N';
 
-      await sql`
-        INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
-        VALUES (${threadId}, ${req.user!.id}, ${peerId}, ${peerNumber}, ${nickname}, ${initials}, '', ${peerSubtitle}, 0)
-        ON CONFLICT (id) DO UPDATE
-        SET name = EXCLUDED.name,
-            initials = EXCLUDED.initials,
-            subtitle = EXCLUDED.subtitle,
-            peer_user_id = COALESCE(EXCLUDED.peer_user_id, threads.peer_user_id)
-      `;
+      await ensureDirectThread({
+        threadId,
+        ownerUserId: req.user!.id,
+        peerUserId: peerId,
+        peerNumioNumber: peerNumber,
+        name: nickname,
+        initials,
+        subtitle: peerSubtitle,
+        updateOnConflict: true,
+      });
 
       res.json({ threadId });
     } catch (err) {
@@ -1636,71 +1859,51 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
-      const [peerRows, contactRows, blockedByMeRows] = await Promise.all([
-        sql`
-          SELECT id, display_name,
-                 COALESCE(is_named_account, FALSE) AS is_named_account,
-                 COALESCE(is_verified, FALSE) AS is_verified
-          FROM users WHERE numio_number = ${peerNumber} LIMIT 1
-        `,
-        sql`
-          SELECT nickname FROM contacts
-          WHERE owner_user_id = ${req.user!.id} AND contact_numio_number = ${peerNumber}
-          LIMIT 1
-        `,
-        sql`
-          SELECT 1 FROM blocked_users
-          WHERE blocker_user_id = ${req.user!.id} AND blocked_numio_number = ${peerNumber}
-          LIMIT 1
-        `,
+      await ensureSchema();
+      const [peerFound, contactsMap] = await Promise.all([
+        findUserByNumioNumber(peerNumber),
+        fetchUserContactsMap(req.user!.id),
       ]);
-
-      const peerUserId = peerRows[0]?.id ? String(peerRows[0].id) : null;
-      const peerIsNamed = Boolean(peerRows[0]?.is_named_account);
-      const peerOfficialName = peerRows[0]?.display_name
-        ? String(peerRows[0].display_name).trim()
-        : '';
+      const peerRow = peerFound?.row ?? null;
+      const peerUserId = peerRow?.id ? String(peerRow.id) : null;
+      const peerIsNamed = Boolean(peerRow?.is_named_account);
+      const peerOfficialName = peerRow?.display_name ? String(peerRow.display_name).trim() : '';
       const registered = Boolean(peerUserId);
-      const savedNickname = contactRows[0]?.nickname ? String(contactRows[0].nickname).trim() : '';
+      const savedNickname = contactsMap.get(peerNumber) ?? '';
       const nickname = peerIsNamed
         ? peerOfficialName || peerNumber
         : savedNickname || peerNumber;
       const peerSubtitle = peerIsNamed ? 'حساب بالاسم' : peerNumber;
-      const blockedByMe = blockedByMeRows.length > 0;
 
-      let blockedByPeer = false;
-      if (peerUserId) {
-        const blockedByPeerRows = await sql`
-          SELECT 1 FROM blocked_users
-          WHERE blocker_user_id = ${peerUserId} AND blocked_numio_number = ${req.user!.numioNumber}
-          LIMIT 1
-        `;
-        blockedByPeer = blockedByPeerRows.length > 0;
-      }
+      const blockStatus = await isBlockedBetween(
+        req.user!.id,
+        req.user!.numioNumber,
+        peerUserId,
+        peerNumber
+      );
 
       const candidateThreadId = `${req.user!.id}-num-${peerNumber}`;
       let threadId: string | null = null;
 
       if (ensureThread) {
         const initials = nickname.trim().slice(0, 1) || 'N';
-        await sql`
-          INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
-          VALUES (${candidateThreadId}, ${req.user!.id}, ${peerUserId}, ${peerNumber}, ${nickname}, ${initials}, '', ${peerSubtitle}, 0)
-          ON CONFLICT (id) DO UPDATE
-          SET name = EXCLUDED.name,
-              initials = EXCLUDED.initials,
-              subtitle = EXCLUDED.subtitle,
-              peer_user_id = COALESCE(EXCLUDED.peer_user_id, threads.peer_user_id)
-        `;
+        await ensureDirectThread({
+          threadId: candidateThreadId,
+          ownerUserId: req.user!.id,
+          peerUserId,
+          peerNumioNumber: peerNumber,
+          name: nickname,
+          initials,
+          subtitle: peerSubtitle,
+          updateOnConflict: true,
+        });
         threadId = candidateThreadId;
       } else {
-        const existingThread = await sql`
-          SELECT id FROM threads
-          WHERE id = ${candidateThreadId} AND owner_user_id = ${req.user!.id}
-          LIMIT 1
-        `;
-        threadId = existingThread[0]?.id ? String(existingThread[0].id) : null;
+        const existingThread = await findThreadById(candidateThreadId);
+        threadId =
+          existingThread && String(existingThread.row.owner_user_id) === req.user!.id
+            ? String(existingThread.row.id)
+            : null;
       }
 
       res.json({
@@ -1709,10 +1912,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         numioNumber: peerNumber,
         nickname,
         isNamedAccount: peerIsNamed,
-        isVerified: Boolean(peerRows[0]?.is_verified),
+        isVerified: Boolean(peerRow?.is_verified),
         registered,
-        blockedByMe,
-        blockedByPeer,
+        blockedByMe: blockStatus.aBlockedB,
+        blockedByPeer: blockStatus.bBlockedA,
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر بدء التواصل مع هذا الرقم.');
@@ -1744,38 +1947,53 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
   // Mark all unread incoming messages across all threads as read
   app.post('/api/threads/read-all', requireAuth, async (req: Request, res: Response) => {
     try {
-      const sql = getSql();
-      const updated = await sql`
-        UPDATE messages m
-        SET is_read = TRUE
-        FROM threads t
-        WHERE m.thread_id = t.id
-          AND t.owner_user_id = ${req.user!.id}
-          AND m.sender = 'them'
-          AND m.is_read = FALSE
-        RETURNING m.id, m.thread_id, m.source_message_id, t.peer_user_id
-      `;
+      await ensureSchema();
+      const storage = getStorageManager();
+      const updatedRes = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          UPDATE messages m
+          SET is_read = TRUE
+          FROM threads t
+          WHERE m.thread_id = t.id
+            AND t.owner_user_id = ${req.user!.id}
+            AND m.sender = 'them'
+            AND m.is_read = FALSE
+          RETURNING m.id, m.thread_id, m.source_message_id, t.peer_user_id
+        `,
+        { strict: false, kind: 'write' }
+      );
+      const updated: DbRow[] = [];
+      for (const r of updatedRes.results) {
+        for (const row of r.value) updated.push(row as DbRow);
+      }
 
       const sourceIds = updated
         .map((r) => (r.source_message_id ? String(r.source_message_id) : null))
         .filter((id): id is string => Boolean(id));
 
       if (sourceIds.length > 0) {
-        const senderRows = await sql`
-          UPDATE messages
-          SET is_read = TRUE
-          WHERE id = ANY(${sourceIds}::uuid[])
-          RETURNING id, thread_id, user_id
-        `;
+        const senderRes = await storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            UPDATE messages
+            SET is_read = TRUE
+            WHERE id = ANY(${sourceIds}::uuid[])
+            RETURNING id, thread_id, user_id
+          `,
+          { strict: false, kind: 'write' }
+        );
         const grouped = new Map<string, { senderUserId: string; threadId: string; ids: string[] }>();
-        for (const r of senderRows) {
-          const senderUserId = String(r.user_id ?? '');
-          const senderThreadId = String(r.thread_id ?? '');
-          if (!senderUserId || !senderThreadId) continue;
-          const key = `${senderUserId}:${senderThreadId}`;
-          const entry = grouped.get(key) ?? { senderUserId, threadId: senderThreadId, ids: [] };
-          entry.ids.push(String(r.id));
-          grouped.set(key, entry);
+        for (const sr of senderRes.results) {
+          for (const r of sr.value) {
+            const senderUserId = String(r.user_id ?? '');
+            const senderThreadId = String(r.thread_id ?? '');
+            if (!senderUserId || !senderThreadId) continue;
+            const key = `${senderUserId}:${senderThreadId}`;
+            const entry = grouped.get(key) ?? { senderUserId, threadId: senderThreadId, ids: [] };
+            entry.ids.push(String(r.id));
+            grouped.set(key, entry);
+          }
         }
         for (const entry of grouped.values()) {
           realtime.broadcastReadReceipt({
@@ -1786,18 +2004,26 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         }
       }
 
-      const touchedGroups = await sql`
-        UPDATE group_members
-        SET last_read_at = NOW()
-        WHERE user_id = ${req.user!.id}
-        RETURNING group_id
-      `;
-      for (const gr of touchedGroups) {
-        realtime.broadcastUnreadChanged({
-          userId: req.user!.id,
-          threadId: String(gr.group_id),
-          unreadCount: 0,
-        });
+      const groupsRes = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          UPDATE group_members
+          SET last_read_at = NOW()
+          WHERE user_id = ${req.user!.id}
+          RETURNING group_id
+        `,
+        { strict: false, kind: 'write' }
+      );
+      let touchedGroupsCount = 0;
+      for (const grRes of groupsRes.results) {
+        for (const gr of grRes.value) {
+          touchedGroupsCount += 1;
+          realtime.broadcastUnreadChanged({
+            userId: req.user!.id,
+            threadId: String(gr.group_id),
+            unreadCount: 0,
+          });
+        }
       }
 
       const touchedThreads = new Set(updated.map((r) => String(r.thread_id)));
@@ -1805,7 +2031,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         realtime.broadcastUnreadChanged({ userId: req.user!.id, threadId: tid, unreadCount: 0 });
       }
 
-      res.json({ ok: true, updatedCount: updated.length + touchedGroups.length });
+      res.json({ ok: true, updatedCount: updated.length + touchedGroupsCount });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحديث حالة القراءة.');
     }
@@ -1820,62 +2046,74 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
-      const groupCheck = await sql`
-        SELECT group_id FROM group_members
-        WHERE group_id = ${threadId} AND user_id = ${req.user!.id}
-        LIMIT 1
-      `;
-      if (groupCheck.length > 0) {
-        await sql`
+      await ensureSchema();
+      const storage = getStorageManager();
+      const found = await findThreadById(threadId);
+      if (!found) {
+        res.status(404).json({ error: 'المحادثة غير موجودة.' });
+        return;
+      }
+
+      if (Boolean(found.row.is_group)) {
+        const groupCheck = await storage.executeOnNode('site_data', found.nodeId, 'read', (sql) => sql`
+          SELECT group_id FROM group_members
+          WHERE group_id = ${threadId} AND user_id = ${req.user!.id}
+          LIMIT 1
+        `);
+        if (groupCheck.length === 0) {
+          res.status(404).json({ error: 'المحادثة غير موجودة.' });
+          return;
+        }
+        await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
           UPDATE group_members
           SET last_read_at = NOW()
           WHERE group_id = ${threadId} AND user_id = ${req.user!.id}
-        `;
+        `);
         realtime.broadcastUnreadChanged({ userId: req.user!.id, threadId, unreadCount: 0 });
         res.json({ ok: true, readCount: 0, unreadCount: 0 });
         return;
       }
 
-      const ownership = await sql`
-        SELECT id FROM threads
-        WHERE id = ${threadId} AND owner_user_id = ${req.user!.id}
-        LIMIT 1
-      `;
-      if (ownership.length === 0) {
+      if (String(found.row.owner_user_id) !== req.user!.id) {
         res.status(404).json({ error: 'المحادثة غير موجودة.' });
         return;
       }
 
-      const updated = await sql`
+      const updated = await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
         UPDATE messages
         SET is_read = TRUE
         WHERE thread_id = ${threadId}
           AND sender = 'them'
           AND is_read = FALSE
         RETURNING id, source_message_id
-      `;
+      `);
 
       const sourceIds = updated
         .map((r) => (r.source_message_id ? String(r.source_message_id) : null))
         .filter((id): id is string => Boolean(id));
 
       if (sourceIds.length > 0) {
-        const senderRows = await sql`
-          UPDATE messages
-          SET is_read = TRUE
-          WHERE id = ANY(${sourceIds}::uuid[])
-          RETURNING id, thread_id, user_id
-        `;
+        const senderRes = await storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            UPDATE messages
+            SET is_read = TRUE
+            WHERE id = ANY(${sourceIds}::uuid[])
+            RETURNING id, thread_id, user_id
+          `,
+          { strict: false, kind: 'write' }
+        );
         const grouped = new Map<string, { senderUserId: string; threadId: string; ids: string[] }>();
-        for (const r of senderRows) {
-          const senderUserId = String(r.user_id ?? '');
-          const senderThreadId = String(r.thread_id ?? '');
-          if (!senderUserId || !senderThreadId) continue;
-          const key = `${senderUserId}:${senderThreadId}`;
-          const entry = grouped.get(key) ?? { senderUserId, threadId: senderThreadId, ids: [] };
-          entry.ids.push(String(r.id));
-          grouped.set(key, entry);
+        for (const sr of senderRes.results) {
+          for (const r of sr.value) {
+            const senderUserId = String(r.user_id ?? '');
+            const senderThreadId = String(r.thread_id ?? '');
+            if (!senderUserId || !senderThreadId) continue;
+            const key = `${senderUserId}:${senderThreadId}`;
+            const entry = grouped.get(key) ?? { senderUserId, threadId: senderThreadId, ids: [] };
+            entry.ids.push(String(r.id));
+            grouped.set(key, entry);
+          }
         }
         for (const entry of grouped.values()) {
           realtime.broadcastReadReceipt({
@@ -1902,37 +2140,34 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
-      const ownership = await sql`
-        SELECT id FROM threads
-        WHERE id = ${threadId} AND owner_user_id = ${req.user!.id}
-        LIMIT 1
-      `;
-      if (ownership.length === 0) {
+      await ensureSchema();
+      const storage = getStorageManager();
+      const found = await findThreadById(threadId);
+      if (!found || String(found.row.owner_user_id) !== req.user!.id) {
         res.status(404).json({ error: 'المحادثة غير موجودة.' });
         return;
       }
 
-      const latest = await sql`
+      const latest = await storage.executeOnNode('site_data', found.nodeId, 'read', (sql) => sql`
         SELECT id FROM messages
         WHERE thread_id = ${threadId} AND sender = 'them'
         ORDER BY created_at DESC
         LIMIT 1
-      `;
+      `);
 
       if (latest.length === 0) {
         res.status(400).json({ error: 'لا توجد رسائل واردة لتحديدها كغير مقروءة.' });
         return;
       }
 
-      await sql`
+      await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
         UPDATE messages SET is_read = FALSE WHERE id = ${String(latest[0].id)}
-      `;
+      `);
 
-      const countRows = await sql`
+      const countRows = await storage.executeOnNode('site_data', found.nodeId, 'read', (sql) => sql`
         SELECT COUNT(*)::int AS cnt FROM messages
         WHERE thread_id = ${threadId} AND sender = 'them' AND is_read = FALSE
-      `;
+      `);
       const unreadCount = Number(countRows[0]?.cnt ?? 1);
       realtime.broadcastUnreadChanged({ userId: req.user!.id, threadId, unreadCount });
       res.json({ ok: true, unreadCount });
@@ -1958,19 +2193,30 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
 
       try {
-        const sql = getSql();
+        await ensureSchema();
+        const storage = getStorageManager();
         const groupMembership = await getGroupMembership(threadId, req.user!.id);
         if (groupMembership) {
+          const groupThread = await findThreadById(threadId);
+          if (!groupThread) {
+            res.status(404).json({ error: 'المجموعة غير موجودة.' });
+            return;
+          }
           const msgId = crypto.randomUUID();
-          const inserted = await sql`
-            INSERT INTO messages (id, thread_id, user_id, sender_user_id, sender, body, is_read, is_system)
-            VALUES (${msgId}, ${threadId}, ${req.user!.id}, ${req.user!.id}, 'me', ${parsed.data.text}, TRUE, FALSE)
-            RETURNING id, body, created_at
-          `;
-          await sql`
+          const inserted = await storage.executeOnNode(
+            'site_data',
+            groupThread.nodeId,
+            'write',
+            (sql) => sql`
+              INSERT INTO messages (id, thread_id, user_id, sender_user_id, sender, body, is_read, is_system)
+              VALUES (${msgId}, ${threadId}, ${req.user!.id}, ${req.user!.id}, 'me', ${parsed.data.text}, TRUE, FALSE)
+              RETURNING id, body, created_at
+            `
+          );
+          await storage.executeOnNode('site_data', groupThread.nodeId, 'write', (sql) => sql`
             UPDATE group_members SET last_read_at = NOW()
             WHERE group_id = ${threadId} AND user_id = ${req.user!.id}
-          `;
+          `);
           const row = inserted[0];
           const createdAtIso =
             row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at);
@@ -2014,60 +2260,47 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           return;
         }
 
-        const ownership = await sql`
-          SELECT id, peer_user_id, peer_numio_number FROM threads
-          WHERE id = ${threadId} AND owner_user_id = ${req.user!.id}
-          LIMIT 1
-        `;
-
-        if (ownership.length === 0) {
+        const threadFound = await findThreadById(threadId);
+        if (!threadFound || String(threadFound.row.owner_user_id) !== req.user!.id) {
           res.status(404).json({ error: 'المحادثة غير موجودة.' });
           return;
         }
 
-        const peerNum = ownership[0].peer_numio_number ? String(ownership[0].peer_numio_number) : '';
-        const peerUserIdCheck = ownership[0].peer_user_id ? String(ownership[0].peer_user_id) : null;
+        const peerNum = threadFound.row.peer_numio_number
+          ? String(threadFound.row.peer_numio_number)
+          : '';
+        const peerUserId = threadFound.row.peer_user_id
+          ? String(threadFound.row.peer_user_id)
+          : null;
         if (peerNum) {
-          const blockedByMe = await sql`
-            SELECT 1 FROM blocked_users
-            WHERE blocker_user_id = ${req.user!.id} AND blocked_numio_number = ${peerNum}
-            LIMIT 1
-          `;
-          if (blockedByMe.length > 0) {
-            res.status(403).json({ error: 'لا يمكنك إرسال رسالة لأن هذا المستخدم محظور. قم بإلغاء الحظر أولاً.' });
+          const blocks = await isBlockedBetween(
+            req.user!.id,
+            req.user!.numioNumber,
+            peerUserId,
+            peerNum
+          );
+          if (blocks.aBlockedB) {
+            res.status(403).json({
+              error: 'لا يمكنك إرسال رسالة لأن هذا المستخدم محظور. قم بإلغاء الحظر أولاً.',
+            });
             return;
           }
-          if (peerUserIdCheck) {
-            const blockedByPeer = await sql`
-              SELECT 1 FROM blocked_users
-              WHERE blocker_user_id = ${peerUserIdCheck} AND blocked_numio_number = ${req.user!.numioNumber}
-              LIMIT 1
-            `;
-            if (blockedByPeer.length > 0) {
-              res.status(403).json({ error: 'لا يمكن تسليم رسالتك إلى هذا المستخدم حالياً.' });
-              return;
-            }
+          if (blocks.bBlockedA) {
+            res.status(403).json({ error: 'لا يمكن تسليم رسالتك إلى هذا المستخدم حالياً.' });
+            return;
           }
         }
 
         const msgId = crypto.randomUUID();
-        const inserted = await sql`
-          INSERT INTO messages (id, thread_id, user_id, sender, body, is_read)
-          VALUES (${msgId}, ${threadId}, ${req.user!.id}, 'me', ${parsed.data.text}, FALSE)
-          RETURNING id, sender, body, is_read, created_at
-        `;
+        const shouldMirror = Boolean(peerUserId && peerUserId !== req.user!.id);
+        let insertedRow: DbRow | null = null;
+        let peerThreadId = '';
+        let peerMsgId = '';
 
-        const row = inserted[0];
-        const createdAtIso =
-          row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at);
-        const timeStr = formatMessageTime(row.created_at);
-
-        // Mirror message to registered peer's inbox thread when chatting via real Numio number
-        const peerUserId = ownership[0].peer_user_id ? String(ownership[0].peer_user_id) : null;
-        if (peerUserId && peerUserId !== req.user!.id) {
+        if (shouldMirror && peerUserId) {
           const senderNumber = req.user!.numioNumber;
-          const peerThreadId = `${peerUserId}-num-${senderNumber}`;
-          const peerMsgId = crypto.randomUUID();
+          peerThreadId = `${peerUserId}-num-${senderNumber}`;
+          peerMsgId = crypto.randomUUID();
           const senderLabel = req.user!.isNamedAccount
             ? req.user!.displayName.trim() || senderNumber
             : senderNumber;
@@ -2075,21 +2308,101 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             ? senderLabel.slice(0, 1) || 'N'
             : 'N';
           const senderSubtitle = req.user!.isNamedAccount ? 'حساب بالاسم' : senderNumber;
-          await sql`
-            INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
-            VALUES (${peerThreadId}, ${peerUserId}, ${req.user!.id}, ${senderNumber}, ${senderLabel}, ${senderInitials}, '', ${senderSubtitle}, 0)
-            ON CONFLICT (id) DO NOTHING
-          `;
-          await sql`
-            INSERT INTO messages (id, thread_id, user_id, sender, body, is_read, source_message_id)
-            VALUES (${peerMsgId}, ${peerThreadId}, ${peerUserId}, 'them', ${parsed.data.text}, FALSE, ${msgId})
-          `;
 
+          const peerThreadResolved = await ensureDirectThread({
+            threadId: peerThreadId,
+            ownerUserId: peerUserId,
+            peerUserId: req.user!.id,
+            peerNumioNumber: senderNumber,
+            name: senderLabel,
+            initials: senderInitials,
+            subtitle: senderSubtitle,
+            updateOnConflict: false,
+          });
+
+          const saga = await storage.executeSaga([
+            {
+              name: 'insert_sender_message',
+              shardId: threadFound.nodeId,
+              execute: async () => {
+                const rows = await storage.executeOnNode(
+                  'site_data',
+                  threadFound.nodeId,
+                  'write',
+                  (sql) => sql`
+                    INSERT INTO messages (id, thread_id, user_id, sender, body, is_read)
+                    VALUES (${msgId}, ${threadId}, ${req.user!.id}, 'me', ${parsed.data.text}, FALSE)
+                    RETURNING id, sender, body, is_read, created_at
+                  `
+                );
+                insertedRow = rows[0] as DbRow;
+              },
+              compensate: async () => {
+                await storage.executeOnNode(
+                  'site_data',
+                  threadFound.nodeId,
+                  'write',
+                  (sql) => sql`DELETE FROM messages WHERE id = ${msgId}`
+                );
+              },
+            },
+            {
+              name: 'insert_peer_mirror_message',
+              shardId: peerThreadResolved.nodeId,
+              execute: async () => {
+                await storage.executeOnNode(
+                  'site_data',
+                  peerThreadResolved.nodeId,
+                  'write',
+                  (sql) => sql`
+                    INSERT INTO messages (id, thread_id, user_id, sender, body, is_read, source_message_id)
+                    VALUES (${peerMsgId}, ${peerThreadId}, ${peerUserId}, 'them', ${parsed.data.text}, FALSE, ${msgId})
+                  `
+                );
+              },
+              compensate: async () => {
+                await storage.executeOnNode(
+                  'site_data',
+                  peerThreadResolved.nodeId,
+                  'write',
+                  (sql) => sql`DELETE FROM messages WHERE id = ${peerMsgId}`
+                );
+              },
+            },
+          ]);
+
+          if (saga.status !== 'committed') {
+            throw new ShardUnavailableError(
+              saga.note || 'تعذر حفظ الرسالة على جميع العقد المطلوبة وتم التراجع بأمان.',
+              'site_data',
+              peerThreadResolved.nodeId
+            );
+          }
+        } else {
+          const inserted = await storage.executeOnNode(
+            'site_data',
+            threadFound.nodeId,
+            'write',
+            (sql) => sql`
+              INSERT INTO messages (id, thread_id, user_id, sender, body, is_read)
+              VALUES (${msgId}, ${threadId}, ${req.user!.id}, 'me', ${parsed.data.text}, FALSE)
+              RETURNING id, sender, body, is_read, created_at
+            `
+          );
+          insertedRow = inserted[0] as DbRow;
+        }
+
+        const row = insertedRow!;
+        const createdAtIso =
+          row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at);
+        const timeStr = formatMessageTime(row.created_at);
+
+        if (shouldMirror && peerUserId) {
           realtime.notifyNewMessage({
             userId: peerUserId,
             threadId: peerThreadId,
             senderUserId: req.user!.id,
-            senderNumioNumber: senderNumber,
+            senderNumioNumber: req.user!.numioNumber,
             message: {
               id: peerMsgId,
               sender: 'them',
@@ -2111,7 +2424,6 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           createdAt: createdAtIso,
         };
 
-        // Sync across sender's other tabs
         realtime.notifyNewMessage({
           userId: req.user!.id,
           threadId,
@@ -2127,7 +2439,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
   );
 
-  // Upload image, file, or audio/voice note attachment into a thread
+  // Upload image, file, or audio/voice note attachment into Object Storage (site_media) + metadata in site_data
   app.post(
     '/api/threads/:threadId/attachments',
     requireAuth,
@@ -2163,39 +2475,84 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           res.status(403).json({ error: 'رفع المرفقات متوقف مؤقتاً من قبل الإدارة.' });
           return;
         }
-        const sql = getSql();
+        await ensureSchema();
+        const storage = getStorageManager();
+        if (!storage.isPoolConfigured('site_media')) {
+          res.status(503).json({
+            error:
+              storage.getConfigError('site_media') ||
+              'لم يتم إعداد مستودع الوسائط (images) في STORAGE_CONFIG بعد.',
+          });
+          return;
+        }
+
+        const att = validation.value;
+        const attBuffer = Buffer.from(att.contentBase64, 'base64');
         const groupMembership = await getGroupMembership(threadId, req.user!.id);
+
         if (groupMembership) {
-          const att = validation.value;
+          const groupThread = await findThreadById(threadId);
+          if (!groupThread) {
+            res.status(404).json({ error: 'المجموعة غير موجودة.' });
+            return;
+          }
           const attachmentId = crypto.randomUUID();
           const msgId = crypto.randomUUID();
           const captionText = (parsed.data.caption ?? '').trim();
 
-          await sql`
-            INSERT INTO message_attachments (
-              id, owner_user_id, peer_user_id, kind, original_name, mime_type, size_bytes, duration_sec, content_base64
-            )
-            VALUES (
-              ${attachmentId},
-              ${req.user!.id},
-              NULL,
-              ${att.kind},
-              ${att.fileName},
-              ${att.mimeType},
-              ${att.sizeBytes},
-              ${att.durationSec},
-              ${att.contentBase64}
-            )
-          `;
-          const inserted = await sql`
-            INSERT INTO messages (id, thread_id, user_id, sender_user_id, sender, body, attachment_id, is_read, is_system)
-            VALUES (${msgId}, ${threadId}, ${req.user!.id}, ${req.user!.id}, 'me', ${captionText}, ${attachmentId}, TRUE, FALSE)
-            RETURNING id, body, created_at
-          `;
-          await sql`
+          const storedMedia = await storage.storeMedia({
+            poolGroup: 'site_media',
+            buffer: attBuffer,
+            fileName: att.fileName,
+            mimeType: att.mimeType,
+            objectId: attachmentId,
+          });
+
+          await storage.write({
+            poolGroup: 'site_data',
+            entityType: 'attachment',
+            recordId: attachmentId,
+            idempotencyKey: `attachment:${attachmentId}`,
+            payloadSizeBytes: 256,
+            writeFn: async ({ client }) => {
+              if (!client) throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
+              await client`
+                INSERT INTO message_attachments (
+                  id, owner_user_id, peer_user_id, kind, original_name, mime_type, size_bytes,
+                  duration_sec, content_base64, media_object_id, media_shard_id
+                )
+                VALUES (
+                  ${attachmentId},
+                  ${req.user!.id},
+                  NULL,
+                  ${att.kind},
+                  ${att.fileName},
+                  ${att.mimeType},
+                  ${att.sizeBytes},
+                  ${att.durationSec},
+                  NULL,
+                  ${storedMedia.objectId},
+                  ${storedMedia.shardId}
+                )
+              `;
+              return attachmentId;
+            },
+          });
+
+          const inserted = await storage.executeOnNode(
+            'site_data',
+            groupThread.nodeId,
+            'write',
+            (sql) => sql`
+              INSERT INTO messages (id, thread_id, user_id, sender_user_id, sender, body, attachment_id, is_read, is_system)
+              VALUES (${msgId}, ${threadId}, ${req.user!.id}, ${req.user!.id}, 'me', ${captionText}, ${attachmentId}, TRUE, FALSE)
+              RETURNING id, body, created_at
+            `
+          );
+          await storage.executeOnNode('site_data', groupThread.nodeId, 'write', (sql) => sql`
             UPDATE group_members SET last_read_at = NOW()
             WHERE group_id = ${threadId} AND user_id = ${req.user!.id}
-          `;
+          `);
           const row = inserted[0];
           const createdAtIso =
             row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at);
@@ -2248,73 +2605,178 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           return;
         }
 
-        const ownership = await sql`
-          SELECT id, peer_user_id, peer_numio_number FROM threads
-          WHERE id = ${threadId} AND owner_user_id = ${req.user!.id}
-          LIMIT 1
-        `;
-
-        if (ownership.length === 0) {
+        const threadFound = await findThreadById(threadId);
+        if (!threadFound || String(threadFound.row.owner_user_id) !== req.user!.id) {
           res.status(404).json({ error: 'المحادثة غير موجودة.' });
           return;
         }
 
-        const peerNum = ownership[0].peer_numio_number ? String(ownership[0].peer_numio_number) : '';
-        const peerUserIdCheck = ownership[0].peer_user_id ? String(ownership[0].peer_user_id) : null;
+        const peerNum = threadFound.row.peer_numio_number
+          ? String(threadFound.row.peer_numio_number)
+          : '';
+        const peerUserId = threadFound.row.peer_user_id
+          ? String(threadFound.row.peer_user_id)
+          : null;
         if (peerNum) {
-          const blockedByMe = await sql`
-            SELECT 1 FROM blocked_users
-            WHERE blocker_user_id = ${req.user!.id} AND blocked_numio_number = ${peerNum}
-            LIMIT 1
-          `;
-          if (blockedByMe.length > 0) {
+          const blocks = await isBlockedBetween(
+            req.user!.id,
+            req.user!.numioNumber,
+            peerUserId,
+            peerNum
+          );
+          if (blocks.aBlockedB) {
             res.status(403).json({ error: 'لا يمكنك إرسال مرفقات لأن هذا المستخدم محظور.' });
             return;
           }
-          if (peerUserIdCheck) {
-            const blockedByPeer = await sql`
-              SELECT 1 FROM blocked_users
-              WHERE blocker_user_id = ${peerUserIdCheck} AND blocked_numio_number = ${req.user!.numioNumber}
-              LIMIT 1
-            `;
-            if (blockedByPeer.length > 0) {
-              res.status(403).json({ error: 'لا يمكن تسليم المرفق إلى هذا المستخدم حالياً.' });
-              return;
-            }
+          if (blocks.bBlockedA) {
+            res.status(403).json({ error: 'لا يمكن تسليم المرفق إلى هذا المستخدم حالياً.' });
+            return;
           }
         }
 
-        const peerUserId = ownership[0].peer_user_id ? String(ownership[0].peer_user_id) : null;
         const validPeerId = peerUserId && peerUserId !== req.user!.id ? peerUserId : null;
-        const att = validation.value;
         const attachmentId = crypto.randomUUID();
         const msgId = crypto.randomUUID();
         const captionText = (parsed.data.caption ?? '').trim();
 
-        await sql`
-          INSERT INTO message_attachments (
-            id, owner_user_id, peer_user_id, kind, original_name, mime_type, size_bytes, duration_sec, content_base64
-          )
-          VALUES (
-            ${attachmentId},
-            ${req.user!.id},
-            ${validPeerId},
-            ${att.kind},
-            ${att.fileName},
-            ${att.mimeType},
-            ${att.sizeBytes},
-            ${att.durationSec},
-            ${att.contentBase64}
-          )
-        `;
+        const storedMedia = await storage.storeMedia({
+          poolGroup: 'site_media',
+          buffer: attBuffer,
+          fileName: att.fileName,
+          mimeType: att.mimeType,
+          objectId: attachmentId,
+        });
 
-        const inserted = await sql`
-          INSERT INTO messages (id, thread_id, user_id, sender, body, attachment_id, is_read)
-          VALUES (${msgId}, ${threadId}, ${req.user!.id}, 'me', ${captionText}, ${attachmentId}, FALSE)
-          RETURNING id, sender, body, is_read, created_at
-        `;
+        await storage.write({
+          poolGroup: 'site_data',
+          entityType: 'attachment',
+          recordId: attachmentId,
+          idempotencyKey: `attachment:${attachmentId}`,
+          payloadSizeBytes: 256,
+          writeFn: async ({ client }) => {
+            if (!client) throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
+            await client`
+              INSERT INTO message_attachments (
+                id, owner_user_id, peer_user_id, kind, original_name, mime_type, size_bytes,
+                duration_sec, content_base64, media_object_id, media_shard_id
+              )
+              VALUES (
+                ${attachmentId},
+                ${req.user!.id},
+                ${validPeerId},
+                ${att.kind},
+                ${att.fileName},
+                ${att.mimeType},
+                ${att.sizeBytes},
+                ${att.durationSec},
+                NULL,
+                ${storedMedia.objectId},
+                ${storedMedia.shardId}
+              )
+            `;
+            return attachmentId;
+          },
+        });
 
-        const row = inserted[0];
+        let insertedRow: DbRow | null = null;
+        let peerThreadId = '';
+        let peerMsgId = '';
+
+        if (validPeerId) {
+          const senderNumber = req.user!.numioNumber;
+          peerThreadId = `${validPeerId}-num-${senderNumber}`;
+          peerMsgId = crypto.randomUUID();
+          const senderLabel = req.user!.isNamedAccount
+            ? req.user!.displayName.trim() || senderNumber
+            : senderNumber;
+          const senderInitials = req.user!.isNamedAccount
+            ? senderLabel.slice(0, 1) || 'N'
+            : 'N';
+          const senderSubtitle = req.user!.isNamedAccount ? 'حساب بالاسم' : senderNumber;
+
+          const peerThreadResolved = await ensureDirectThread({
+            threadId: peerThreadId,
+            ownerUserId: validPeerId,
+            peerUserId: req.user!.id,
+            peerNumioNumber: senderNumber,
+            name: senderLabel,
+            initials: senderInitials,
+            subtitle: senderSubtitle,
+            updateOnConflict: false,
+          });
+
+          const saga = await storage.executeSaga([
+            {
+              name: 'insert_sender_attachment_msg',
+              shardId: threadFound.nodeId,
+              execute: async () => {
+                const rows = await storage.executeOnNode(
+                  'site_data',
+                  threadFound.nodeId,
+                  'write',
+                  (sql) => sql`
+                    INSERT INTO messages (id, thread_id, user_id, sender, body, attachment_id, is_read)
+                    VALUES (${msgId}, ${threadId}, ${req.user!.id}, 'me', ${captionText}, ${attachmentId}, FALSE)
+                    RETURNING id, sender, body, is_read, created_at
+                  `
+                );
+                insertedRow = rows[0] as DbRow;
+              },
+              compensate: async () => {
+                await storage.executeOnNode(
+                  'site_data',
+                  threadFound.nodeId,
+                  'write',
+                  (sql) => sql`DELETE FROM messages WHERE id = ${msgId}`
+                );
+              },
+            },
+            {
+              name: 'insert_peer_attachment_msg',
+              shardId: peerThreadResolved.nodeId,
+              execute: async () => {
+                await storage.executeOnNode(
+                  'site_data',
+                  peerThreadResolved.nodeId,
+                  'write',
+                  (sql) => sql`
+                    INSERT INTO messages (id, thread_id, user_id, sender, body, attachment_id, is_read, source_message_id)
+                    VALUES (${peerMsgId}, ${peerThreadId}, ${validPeerId}, 'them', ${captionText}, ${attachmentId}, FALSE, ${msgId})
+                  `
+                );
+              },
+              compensate: async () => {
+                await storage.executeOnNode(
+                  'site_data',
+                  peerThreadResolved.nodeId,
+                  'write',
+                  (sql) => sql`DELETE FROM messages WHERE id = ${peerMsgId}`
+                );
+              },
+            },
+          ]);
+          if (saga.status !== 'committed') {
+            throw new ShardUnavailableError(
+              saga.note || 'تعذر حفظ رسالة المرفق على جميع العقد المطلوبة.',
+              'site_data',
+              peerThreadResolved.nodeId
+            );
+          }
+        } else {
+          const inserted = await storage.executeOnNode(
+            'site_data',
+            threadFound.nodeId,
+            'write',
+            (sql) => sql`
+              INSERT INTO messages (id, thread_id, user_id, sender, body, attachment_id, is_read)
+              VALUES (${msgId}, ${threadId}, ${req.user!.id}, 'me', ${captionText}, ${attachmentId}, FALSE)
+              RETURNING id, sender, body, is_read, created_at
+            `
+          );
+          insertedRow = inserted[0] as DbRow;
+        }
+
+        const row = insertedRow!;
         const createdAtIso =
           row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at);
         const timeStr = formatMessageTime(row.created_at);
@@ -2328,33 +2790,12 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           url: `/api/attachments/${attachmentId}`,
         };
 
-        // Mirror attachment message to registered peer's inbox thread
         if (validPeerId) {
-          const senderNumber = req.user!.numioNumber;
-          const peerThreadId = `${validPeerId}-num-${senderNumber}`;
-          const peerMsgId = crypto.randomUUID();
-          const senderLabel = req.user!.isNamedAccount
-            ? req.user!.displayName.trim() || senderNumber
-            : senderNumber;
-          const senderInitials = req.user!.isNamedAccount
-            ? senderLabel.slice(0, 1) || 'N'
-            : 'N';
-          const senderSubtitle = req.user!.isNamedAccount ? 'حساب بالاسم' : senderNumber;
-          await sql`
-            INSERT INTO threads (id, owner_user_id, peer_user_id, peer_numio_number, name, initials, avatar, subtitle, sort_order)
-            VALUES (${peerThreadId}, ${validPeerId}, ${req.user!.id}, ${senderNumber}, ${senderLabel}, ${senderInitials}, '', ${senderSubtitle}, 0)
-            ON CONFLICT (id) DO NOTHING
-          `;
-          await sql`
-            INSERT INTO messages (id, thread_id, user_id, sender, body, attachment_id, is_read, source_message_id)
-            VALUES (${peerMsgId}, ${peerThreadId}, ${validPeerId}, 'them', ${captionText}, ${attachmentId}, FALSE, ${msgId})
-          `;
-
           realtime.notifyNewMessage({
             userId: validPeerId,
             threadId: peerThreadId,
             senderUserId: req.user!.id,
-            senderNumioNumber: senderNumber,
+            senderNumioNumber: req.user!.numioNumber,
             message: {
               id: peerMsgId,
               sender: 'them',
@@ -2392,7 +2833,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
   );
 
-  // Authenticated attachment download/stream strictly scoped to owner or peer
+  // Authenticated attachment download/stream strictly scoped to owner, peer, or group member
   app.get('/api/attachments/:id', requireAuth, async (req: Request, res: Response) => {
     const attachmentId = String(req.params.id ?? '').trim();
     if (!UUID_REGEX.test(attachmentId)) {
@@ -2401,37 +2842,62 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
-      const rows = await sql`
-        SELECT ma.kind, ma.original_name, ma.mime_type, ma.content_base64
-        FROM message_attachments ma
-        WHERE ma.id = ${attachmentId}
-          AND (
-            ma.owner_user_id = ${req.user!.id}
-            OR ma.peer_user_id = ${req.user!.id}
-            OR EXISTS (
-              SELECT 1
-              FROM messages m
-              INNER JOIN group_members gm ON gm.group_id = m.thread_id
-              WHERE m.attachment_id = ma.id
-                AND gm.user_id = ${req.user!.id}
-            )
-          )
-        LIMIT 1
-      `;
-
-      if (rows.length === 0) {
+      const found = await findAttachmentById(attachmentId);
+      if (!found) {
         res.status(404).json({ error: 'المرفق غير موجود.' });
         return;
       }
 
-      const row = rows[0];
+      const row = found.row;
+      const isDirectParticipant =
+        String(row.owner_user_id ?? '') === req.user!.id ||
+        String(row.peer_user_id ?? '') === req.user!.id;
+
+      let allowed = isDirectParticipant;
+      if (!allowed) {
+        const storage = getStorageManager();
+        const groupCheck = await storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT 1
+            FROM messages m
+            INNER JOIN group_members gm ON gm.group_id = m.thread_id
+            WHERE m.attachment_id = ${attachmentId}
+              AND gm.user_id = ${req.user!.id}
+            LIMIT 1
+          `,
+          { strict: true }
+        );
+        allowed = groupCheck.results.some((r) => r.value.length > 0);
+      }
+
+      if (!allowed) {
+        res.status(404).json({ error: 'المرفق غير موجود.' });
+        return;
+      }
+
       const kind = String(row.kind);
       const fileName = String(row.original_name);
       const mimeType = String(row.mime_type);
-      const bytes = Buffer.from(String(row.content_base64), 'base64');
-      const inline = kind === 'image' || kind === 'audio';
+      let bytes: Buffer;
+      if (row.media_object_id) {
+        const media = await getStorageManager().readMedia({
+          poolGroup: 'site_media',
+          objectId: String(row.media_object_id),
+        });
+        if (!media) {
+          res.status(404).json({ error: 'ملف المرفق غير متاح في مستودع الوسائط.' });
+          return;
+        }
+        bytes = media.buffer;
+      } else if (row.content_base64) {
+        bytes = Buffer.from(String(row.content_base64), 'base64');
+      } else {
+        res.status(404).json({ error: 'ملف المرفق غير موجود.' });
+        return;
+      }
 
+      const inline = kind === 'image' || kind === 'audio';
       res.setHeader('Content-Type', mimeType);
       res.setHeader('Content-Length', String(bytes.length));
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -2443,7 +2909,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
   });
 
-  // Delete a conversation (thread + its messages for this user; archive to admin_trash)
+  // Delete a conversation (thread + its messages for this user; archive to panel_data admin_trash)
   app.delete('/api/threads/:threadId', requireAuth, async (req: Request, res: Response) => {
     const threadId = String(req.params.threadId ?? '').trim();
     if (!threadId || threadId.length > 120) {
@@ -2452,7 +2918,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
+      await ensureSchema();
+      const storage = getStorageManager();
       const userId = req.user!.id;
       const ownerNumioNumber = req.user!.numioNumber;
       const ownerDisplayName = req.user!.displayName || ownerNumioNumber;
@@ -2475,120 +2942,103 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         return;
       }
 
-      const threadRows = (await sql`
-        SELECT t.id,
-               t.name,
-               t.peer_numio_number,
-               c.nickname AS peer_nickname,
-               u.display_name AS peer_display_name
-        FROM threads t
-        LEFT JOIN contacts c
-          ON c.owner_user_id = t.owner_user_id
-         AND t.peer_numio_number IS NOT NULL
-         AND c.contact_numio_number = t.peer_numio_number
-        LEFT JOIN users u
-          ON t.peer_numio_number IS NOT NULL
-         AND u.numio_number = t.peer_numio_number
-        WHERE t.id = ${threadId} AND t.owner_user_id = ${userId}
-        LIMIT 1
-      `) as Array<Record<string, unknown>>;
-
-      if (threadRows.length === 0) {
+      const threadFound = await findThreadById(threadId);
+      if (!threadFound || String(threadFound.row.owner_user_id) !== userId) {
         res.status(404).json({ error: 'المحادثة غير موجودة.' });
         return;
       }
 
-      const threadRow = threadRows[0];
+      const threadRow = threadFound.row;
       const peerNumioNumber = threadRow.peer_numio_number
         ? String(threadRow.peer_numio_number)
         : null;
-      const peerNickname = threadRow.peer_nickname ? String(threadRow.peer_nickname).trim() : '';
-      const peerDisplay = threadRow.peer_display_name
-        ? String(threadRow.peer_display_name).trim()
+      const [contactsMap, peerFound] = await Promise.all([
+        fetchUserContactsMap(userId),
+        peerNumioNumber ? findUserByNumioNumber(peerNumioNumber) : Promise.resolve(null),
+      ]);
+      const peerNickname = peerNumioNumber ? (contactsMap.get(peerNumioNumber) ?? '') : '';
+      const peerDisplay = peerFound?.row.display_name
+        ? String(peerFound.row.display_name).trim()
         : '';
       const threadName = String(threadRow.name ?? '').trim();
       const peerName = peerNickname || peerDisplay || threadName || peerNumioNumber || 'محادثة';
 
-      const msgRows = (await sql`
-        SELECT m.id,
-               m.sender,
-               m.body,
-               m.deleted_for_all,
-               m.created_at,
-               m.attachment_id,
-               m.call_meta,
-               a.kind AS att_kind,
-               a.original_name AS att_name,
-               a.mime_type AS att_mime,
-               a.size_bytes AS att_size,
-               a.duration_sec AS att_duration
-        FROM messages m
-        LEFT JOIN message_attachments a ON a.id = m.attachment_id
-        WHERE m.thread_id = ${threadId}
-        ORDER BY m.created_at ASC
-        LIMIT 1000
-      `) as Array<Record<string, unknown>>;
+      const msgRows = (await storage.executeOnNode(
+        'site_data',
+        threadFound.nodeId,
+        'read',
+        (sql) => sql`
+          SELECT id, sender, body, deleted_for_all, created_at, attachment_id, call_meta
+          FROM messages
+          WHERE thread_id = ${threadId}
+          ORDER BY created_at ASC
+          LIMIT 1000
+        `
+      )) as DbRow[];
 
-      const archivedMessages = msgRows.map((m) => ({
-        id: String(m.id),
-        sender: String(m.sender) === 'me' ? 'me' : 'them',
-        body: String(m.body ?? ''),
-        createdAt: toIsoTimestamp(m.created_at),
-        deletedForAll: Boolean(m.deleted_for_all),
-        attachment: m.attachment_id
-          ? {
-              id: String(m.attachment_id),
-              kind: String(m.att_kind ?? 'file'),
-              name: String(m.att_name ?? ''),
-              mimeType: String(m.att_mime ?? ''),
-              sizeBytes: Number(m.att_size ?? 0),
-              durationSec:
-                m.att_duration !== null && m.att_duration !== undefined
-                  ? Number(m.att_duration)
-                  : null,
-            }
-          : null,
-        callMeta: parseCallMeta(m.call_meta),
-      }));
+      const attIds = msgRows
+        .map((m) => (m.attachment_id ? String(m.attachment_id) : ''))
+        .filter(Boolean);
+      const attMap = await fetchAttachmentMetaMap(attIds);
+
+      const archivedMessages = msgRows.map((m) => {
+        const att = m.attachment_id ? attMap.get(String(m.attachment_id)) : undefined;
+        return {
+          id: String(m.id),
+          sender: String(m.sender) === 'me' ? 'me' : 'them',
+          body: String(m.body ?? ''),
+          createdAt: toIsoTimestamp(m.created_at),
+          deletedForAll: Boolean(m.deleted_for_all),
+          attachment: m.attachment_id
+            ? {
+                id: String(m.attachment_id),
+                kind: String(att?.kind ?? 'file'),
+                name: String(att?.original_name ?? ''),
+                mimeType: String(att?.mime_type ?? ''),
+                sizeBytes: Number(att?.size_bytes ?? 0),
+                durationSec:
+                  att?.duration_sec !== null && att?.duration_sec !== undefined
+                    ? Number(att.duration_sec)
+                    : null,
+              }
+            : null,
+          callMeta: parseCallMeta(m.call_meta),
+        };
+      });
 
       const threadPayload = {
         threadId,
         messageCount: archivedMessages.length,
         messages: archivedMessages,
       };
-
       const threadTitle = `محادثة مع ${peerName}${peerNumioNumber && peerName !== peerNumioNumber ? ` (${peerNumioNumber})` : ''}`;
 
-      const txResult = await sql.transaction([
-        sql`
-          INSERT INTO admin_trash (
-            id, owner_user_id, owner_numio_number, owner_display_name,
-            item_type, title, peer_numio_number, peer_name, payload, deleted_at
-          ) VALUES (
-            ${crypto.randomUUID()},
-            ${userId},
-            ${ownerNumioNumber},
-            ${ownerDisplayName},
-            'thread',
-            ${threadTitle},
-            ${peerNumioNumber},
-            ${peerName},
-            ${JSON.stringify(threadPayload)}::jsonb,
-            NOW()
-          )
-        `,
-        sql`
+      await archiveToPanelTrash({
+        ownerUserId: userId,
+        ownerNumioNumber,
+        ownerDisplayName,
+        itemType: 'thread',
+        title: threadTitle,
+        peerNumioNumber,
+        peerName,
+        payload: threadPayload,
+      });
+
+      const deletedRows = await storage.executeOnNode(
+        'site_data',
+        threadFound.nodeId,
+        'write',
+        (sql) => sql`
           DELETE FROM threads
           WHERE id = ${threadId} AND owner_user_id = ${userId}
           RETURNING id
-        `,
-      ]);
-
-      const deletedRows = txResult[1] as Array<Record<string, unknown>>;
-      if (!deletedRows || deletedRows.length === 0) {
+        `
+      );
+      if (deletedRows.length === 0) {
         res.status(404).json({ error: 'المحادثة غير موجودة.' });
         return;
       }
+      await storage.getRegistry().markDeleted('site_data', 'thread', threadId).catch(() => {});
 
       realtime.broadcastThreadDeleted({ userId, threadId });
       res.json({ ok: true });
@@ -2612,23 +3062,34 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
 
       try {
-        const sql = getSql();
+        await ensureSchema();
+        const storage = getStorageManager();
         const userId = req.user!.id;
         const ownerNumioNumber = req.user!.numioNumber;
         const ownerDisplayName = req.user!.displayName || ownerNumioNumber;
 
         const groupMembership = await getGroupMembership(threadId, userId);
         if (groupMembership) {
-          const gMsgRows = (await sql`
-            SELECT m.id, m.sender_user_id, COALESCE(m.is_system, FALSE) AS is_system,
-                   t.pinned_message_id, gm_author.role AS author_role
-            FROM messages m
-            INNER JOIN threads t ON t.id = m.thread_id
-            LEFT JOIN group_members gm_author
-              ON gm_author.group_id = m.thread_id AND gm_author.user_id = m.sender_user_id
-            WHERE m.id = ${messageId} AND m.thread_id = ${threadId}
-            LIMIT 1
-          `) as Array<Record<string, unknown>>;
+          const groupThread = await findThreadById(threadId);
+          if (!groupThread) {
+            res.status(404).json({ error: 'المجموعة غير موجودة.' });
+            return;
+          }
+          const gMsgRows = (await storage.executeOnNode(
+            'site_data',
+            groupThread.nodeId,
+            'read',
+            (sql) => sql`
+              SELECT m.id, m.sender_user_id, COALESCE(m.is_system, FALSE) AS is_system,
+                     t.pinned_message_id, gm_author.role AS author_role
+              FROM messages m
+              INNER JOIN threads t ON t.id = m.thread_id
+              LEFT JOIN group_members gm_author
+                ON gm_author.group_id = m.thread_id AND gm_author.user_id = m.sender_user_id
+              WHERE m.id = ${messageId} AND m.thread_id = ${threadId}
+              LIMIT 1
+            `
+          )) as DbRow[];
           if (gMsgRows.length === 0) {
             res.status(404).json({ error: 'الرسالة غير موجودة.' });
             return;
@@ -2649,14 +3110,16 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
               res.status(403).json({ error: 'لا تملك صلاحية حذف هذه الرسالة لدى الجميع.' });
               return;
             }
-            await sql`
+            await storage.executeOnNode('site_data', groupThread.nodeId, 'write', (sql) => sql`
               UPDATE messages
               SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
               WHERE id = ${messageId} AND thread_id = ${threadId}
-            `;
+            `);
             const memberIds = await getGroupMemberIds(threadId);
             if (String(gMsg.pinned_message_id ?? '') === messageId) {
-              await sql`UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}`;
+              await storage.executeOnNode('site_data', groupThread.nodeId, 'write', (sql) => sql`
+                UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}
+              `);
               for (const uid of memberIds) {
                 realtime.broadcastPinChanged({ userId: uid, threadId, pinnedMessageId: null });
               }
@@ -2672,12 +3135,11 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             res.json({ ok: true, mode: 'everyone', messageId });
             return;
           }
-          // Delete for me only in unified group chat
-          await sql`
+          await storage.executeOnNode('site_data', groupThread.nodeId, 'write', (sql) => sql`
             INSERT INTO group_message_deletions (message_id, user_id)
             VALUES (${messageId}, ${userId})
             ON CONFLICT (message_id, user_id) DO NOTHING
-          `;
+          `);
           realtime.broadcastMessageDeleted({
             userId,
             threadId,
@@ -2688,40 +3150,23 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           return;
         }
 
-        const ownership = (await sql`
-          SELECT m.id,
-                 m.sender,
-                 m.thread_id,
-                 m.body,
-                 m.created_at,
-                 m.attachment_id,
-                 m.call_meta,
-                 m.deleted_for_all,
-                 t.pinned_message_id,
-                 t.name AS thread_name,
-                 t.peer_numio_number,
-                 c.nickname AS peer_nickname,
-                 u.display_name AS peer_display_name,
-                 a.kind AS att_kind,
-                 a.original_name AS att_name,
-                 a.mime_type AS att_mime,
-                 a.size_bytes AS att_size,
-                 a.duration_sec AS att_duration
-          FROM messages m
-          INNER JOIN threads t ON t.id = m.thread_id
-          LEFT JOIN contacts c
-            ON c.owner_user_id = t.owner_user_id
-           AND t.peer_numio_number IS NOT NULL
-           AND c.contact_numio_number = t.peer_numio_number
-          LEFT JOIN users u
-            ON t.peer_numio_number IS NOT NULL
-           AND u.numio_number = t.peer_numio_number
-          LEFT JOIN message_attachments a ON a.id = m.attachment_id
-          WHERE m.id = ${messageId}
-            AND m.thread_id = ${threadId}
-            AND t.owner_user_id = ${userId}
-          LIMIT 1
-        `) as Array<Record<string, unknown>>;
+        const threadFound = await findThreadById(threadId);
+        if (!threadFound || String(threadFound.row.owner_user_id) !== userId) {
+          res.status(404).json({ error: 'الرسالة غير موجودة.' });
+          return;
+        }
+
+        const ownership = (await storage.executeOnNode(
+          'site_data',
+          threadFound.nodeId,
+          'read',
+          (sql) => sql`
+            SELECT id, sender, thread_id, body, created_at, attachment_id, call_meta, deleted_for_all
+            FROM messages
+            WHERE id = ${messageId} AND thread_id = ${threadId}
+            LIMIT 1
+          `
+        )) as DbRow[];
 
         if (ownership.length === 0) {
           res.status(404).json({ error: 'الرسالة غير موجودة.' });
@@ -2730,63 +3175,65 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
         const msgRow = ownership[0];
         const alreadyDeletedForAll = Boolean(msgRow.deleted_for_all);
-        const peerNumioNumber = msgRow.peer_numio_number ? String(msgRow.peer_numio_number) : null;
-        const peerNickname = msgRow.peer_nickname ? String(msgRow.peer_nickname).trim() : '';
-        const peerDisplay = msgRow.peer_display_name
-          ? String(msgRow.peer_display_name).trim()
+        const peerNumioNumber = threadFound.row.peer_numio_number
+          ? String(threadFound.row.peer_numio_number)
+          : null;
+        const [contactsMap, peerFound, attMap] = await Promise.all([
+          fetchUserContactsMap(userId),
+          peerNumioNumber ? findUserByNumioNumber(peerNumioNumber) : Promise.resolve(null),
+          msgRow.attachment_id
+            ? fetchAttachmentMetaMap([String(msgRow.attachment_id)])
+            : Promise.resolve(new Map<string, DbRow>()),
+        ]);
+        const peerNickname = peerNumioNumber ? (contactsMap.get(peerNumioNumber) ?? '') : '';
+        const peerDisplay = peerFound?.row.display_name
+          ? String(peerFound.row.display_name).trim()
           : '';
-        const threadName = String(msgRow.thread_name ?? '').trim();
+        const threadName = String(threadFound.row.name ?? '').trim();
         const peerName = peerNickname || peerDisplay || threadName || peerNumioNumber || 'محادثة';
         const callMeta = parseCallMeta(msgRow.call_meta);
         const bodyText = String(msgRow.body ?? '');
+        const att = msgRow.attachment_id ? attMap.get(String(msgRow.attachment_id)) : undefined;
         const attMeta = msgRow.attachment_id
           ? {
               id: String(msgRow.attachment_id),
-              kind: String(msgRow.att_kind ?? 'file'),
-              name: String(msgRow.att_name ?? ''),
-              mimeType: String(msgRow.att_mime ?? ''),
-              sizeBytes: Number(msgRow.att_size ?? 0),
+              kind: String(att?.kind ?? 'file'),
+              name: String(att?.original_name ?? ''),
+              mimeType: String(att?.mime_type ?? ''),
+              sizeBytes: Number(att?.size_bytes ?? 0),
               durationSec:
-                msgRow.att_duration !== null && msgRow.att_duration !== undefined
-                  ? Number(msgRow.att_duration)
+                att?.duration_sec !== null && att?.duration_sec !== undefined
+                  ? Number(att.duration_sec)
                   : null,
             }
           : null;
 
-        const buildArchiveInsert = () => {
-          const payload = {
-            messageId: String(msgRow.id),
-            threadId,
-            scope,
-            sender: String(msgRow.sender) === 'me' ? 'me' : 'them',
-            body: bodyText,
-            createdAt: toIsoTimestamp(msgRow.created_at),
-            attachment: attMeta,
-            callMeta,
-          };
-          const title = buildTrashMessageTitle({
-            body: bodyText,
-            attKind: attMeta?.kind ?? null,
-            attName: attMeta?.name ?? null,
-            callMeta,
+        const archiveMsg = async () => {
+          if (alreadyDeletedForAll) return;
+          await archiveToPanelTrash({
+            ownerUserId: userId,
+            ownerNumioNumber,
+            ownerDisplayName,
+            itemType: 'message',
+            title: buildTrashMessageTitle({
+              body: bodyText,
+              attKind: attMeta?.kind ?? null,
+              attName: attMeta?.name ?? null,
+              callMeta,
+            }),
+            peerNumioNumber,
+            peerName,
+            payload: {
+              messageId: String(msgRow.id),
+              threadId,
+              scope,
+              sender: String(msgRow.sender) === 'me' ? 'me' : 'them',
+              body: bodyText,
+              createdAt: toIsoTimestamp(msgRow.created_at),
+              attachment: attMeta,
+              callMeta,
+            },
           });
-          return sql`
-            INSERT INTO admin_trash (
-              id, owner_user_id, owner_numio_number, owner_display_name,
-              item_type, title, peer_numio_number, peer_name, payload, deleted_at
-            ) VALUES (
-              ${crypto.randomUUID()},
-              ${userId},
-              ${ownerNumioNumber},
-              ${ownerDisplayName},
-              'message',
-              ${title},
-              ${peerNumioNumber},
-              ${peerName},
-              ${JSON.stringify(payload)}::jsonb,
-              NOW()
-            )
-          `;
         };
 
         if (scope === 'everyone') {
@@ -2795,18 +3242,17 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             return;
           }
 
-          const txOps = [
-            ...(!alreadyDeletedForAll ? [buildArchiveInsert()] : []),
-            sql`
-              UPDATE messages
-              SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
-              WHERE id = ${messageId}
-            `,
-          ];
-          await sql.transaction(txOps);
+          await archiveMsg();
+          await storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) => sql`
+            UPDATE messages
+            SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
+            WHERE id = ${messageId}
+          `);
 
-          if (String(msgRow.pinned_message_id ?? '') === messageId) {
-            await sql`UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}`;
+          if (String(threadFound.row.pinned_message_id ?? '') === messageId) {
+            await storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) => sql`
+              UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}
+            `);
             realtime.broadcastPinChanged({
               userId,
               threadId,
@@ -2814,40 +3260,50 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             });
           }
 
-          // Mirror delete-for-everyone to peer's copied message row
-          const peerUpdated = await sql`
-            UPDATE messages
-            SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW(), is_read = TRUE
-            WHERE source_message_id = ${messageId}
-            RETURNING id, thread_id, user_id
-          `;
+          const peerUpdatedRes = await storage.queryAll(
+            'site_data',
+            (sql) => sql`
+              UPDATE messages
+              SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW(), is_read = TRUE
+              WHERE source_message_id = ${messageId}
+              RETURNING id, thread_id, user_id
+            `,
+            { strict: false, kind: 'write' }
+          );
 
-          for (const pRow of peerUpdated) {
-            const pUserId = String(pRow.user_id ?? '');
-            const pThreadId = String(pRow.thread_id ?? '');
-            const pMsgId = String(pRow.id ?? '');
-            if (!pUserId || !pThreadId || !pMsgId) continue;
+          for (const pr of peerUpdatedRes.results) {
+            for (const pRow of pr.value) {
+              const pUserId = String(pRow.user_id ?? '');
+              const pThreadId = String(pRow.thread_id ?? '');
+              const pMsgId = String(pRow.id ?? '');
+              if (!pUserId || !pThreadId || !pMsgId) continue;
 
-            const clearedPin = await sql`
-              UPDATE threads
-              SET pinned_message_id = NULL
-              WHERE id = ${pThreadId} AND pinned_message_id = ${pMsgId}
-              RETURNING id
-            `;
-            if (clearedPin.length > 0) {
-              realtime.broadcastPinChanged({
+              const clearedPin = await storage.executeOnNode(
+                'site_data',
+                pr.nodeId,
+                'write',
+                (sql) => sql`
+                  UPDATE threads
+                  SET pinned_message_id = NULL
+                  WHERE id = ${pThreadId} AND pinned_message_id = ${pMsgId}
+                  RETURNING id
+                `
+              );
+              if (clearedPin.length > 0) {
+                realtime.broadcastPinChanged({
+                  userId: pUserId,
+                  threadId: pThreadId,
+                  pinnedMessageId: null,
+                });
+              }
+
+              realtime.broadcastMessageDeleted({
                 userId: pUserId,
                 threadId: pThreadId,
-                pinnedMessageId: null,
+                messageId: pMsgId,
+                mode: 'everyone',
               });
             }
-
-            realtime.broadcastMessageDeleted({
-              userId: pUserId,
-              threadId: pThreadId,
-              messageId: pMsgId,
-              mode: 'everyone',
-            });
           }
 
           realtime.broadcastMessageDeleted({
@@ -2862,14 +3318,15 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         }
 
         // Delete for me only
-        const txOps = [
-          ...(!alreadyDeletedForAll ? [buildArchiveInsert()] : []),
-          sql`DELETE FROM messages WHERE id = ${messageId} AND thread_id = ${threadId}`,
-        ];
-        await sql.transaction(txOps);
+        await archiveMsg();
+        await storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) => sql`
+          DELETE FROM messages WHERE id = ${messageId} AND thread_id = ${threadId}
+        `);
 
-        if (String(msgRow.pinned_message_id ?? '') === messageId) {
-          await sql`UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}`;
+        if (String(threadFound.row.pinned_message_id ?? '') === messageId) {
+          await storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) => sql`
+            UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}
+          `);
           realtime.broadcastPinChanged({
             userId,
             threadId,
@@ -2907,19 +3364,25 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
+      await ensureSchema();
+      const storage = getStorageManager();
       const groupMembership = await getGroupMembership(threadId, req.user!.id);
       if (groupMembership) {
+        const groupThread = await findThreadById(threadId);
+        if (!groupThread) {
+          res.status(404).json({ error: 'المجموعة غير موجودة.' });
+          return;
+        }
         if (groupMembership.role !== 'owner' && groupMembership.role !== 'admin') {
           res.status(403).json({ error: 'تثبيت الرسائل متاح للمشرفين فقط.' });
           return;
         }
         if (messageId) {
-          const msgCheck = await sql`
+          const msgCheck = await storage.executeOnNode('site_data', groupThread.nodeId, 'read', (sql) => sql`
             SELECT id, deleted_for_all FROM messages
             WHERE id = ${messageId} AND thread_id = ${threadId}
             LIMIT 1
-          `;
+          `);
           if (msgCheck.length === 0) {
             res.status(404).json({ error: 'الرسالة غير موجودة في هذه المجموعة.' });
             return;
@@ -2929,11 +3392,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             return;
           }
         }
-        await sql`
-          UPDATE threads
-          SET pinned_message_id = ${messageId}
-          WHERE id = ${threadId}
-        `;
+        await storage.executeOnNode('site_data', groupThread.nodeId, 'write', (sql) => sql`
+          UPDATE threads SET pinned_message_id = ${messageId} WHERE id = ${threadId}
+        `);
         const memberIds = await getGroupMemberIds(threadId);
         for (const uid of memberIds) {
           realtime.broadcastPinChanged({
@@ -2946,23 +3407,19 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         return;
       }
 
-      const ownership = await sql`
-        SELECT id, peer_user_id FROM threads
-        WHERE id = ${threadId} AND owner_user_id = ${req.user!.id}
-        LIMIT 1
-      `;
-      if (ownership.length === 0) {
+      const threadFound = await findThreadById(threadId);
+      if (!threadFound || String(threadFound.row.owner_user_id) !== req.user!.id) {
         res.status(404).json({ error: 'المحادثة غير موجودة.' });
         return;
       }
 
       let sourceMsgId: string | null = null;
       if (messageId) {
-        const msgCheck = await sql`
+        const msgCheck = await storage.executeOnNode('site_data', threadFound.nodeId, 'read', (sql) => sql`
           SELECT id, source_message_id, deleted_for_all FROM messages
           WHERE id = ${messageId} AND thread_id = ${threadId}
           LIMIT 1
-        `;
+        `);
         if (msgCheck.length === 0) {
           res.status(404).json({ error: 'الرسالة غير موجودة في هذه المحادثة.' });
           return;
@@ -2976,11 +3433,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           : null;
       }
 
-      await sql`
-        UPDATE threads
-        SET pinned_message_id = ${messageId}
-        WHERE id = ${threadId}
-      `;
+      await storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) => sql`
+        UPDATE threads SET pinned_message_id = ${messageId} WHERE id = ${threadId}
+      `);
 
       realtime.broadcastPinChanged({
         userId: req.user!.id,
@@ -2988,32 +3443,36 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         pinnedMessageId: messageId,
       });
 
-      // Sync single pinned message to peer thread if this is a real Numio chat
-      const peerUserId = ownership[0].peer_user_id ? String(ownership[0].peer_user_id) : null;
+      const peerUserId = threadFound.row.peer_user_id
+        ? String(threadFound.row.peer_user_id)
+        : null;
       if (peerUserId && peerUserId !== req.user!.id) {
         const peerThreadId = `${peerUserId}-num-${req.user!.numioNumber}`;
-        let peerPinnedId: string | null = null;
-
-        if (messageId) {
-          // Case 1: I sent this message -> peer has a row with source_message_id = messageId
-          const mirrorRows = await sql`
-            SELECT id FROM messages
-            WHERE thread_id = ${peerThreadId}
-              AND (source_message_id = ${messageId} OR id = ${sourceMsgId})
-            LIMIT 1
-          `;
-          if (mirrorRows.length > 0) {
-            peerPinnedId = String(mirrorRows[0].id);
+        const peerThread = await findThreadById(peerThreadId);
+        if (peerThread && String(peerThread.row.owner_user_id) === peerUserId) {
+          let peerPinnedId: string | null = null;
+          if (messageId) {
+            const mirrorRows = await storage.executeOnNode(
+              'site_data',
+              peerThread.nodeId,
+              'read',
+              (sql) => sql`
+                SELECT id FROM messages
+                WHERE thread_id = ${peerThreadId}
+                  AND (source_message_id = ${messageId} OR id = ${sourceMsgId})
+                LIMIT 1
+              `
+            );
+            if (mirrorRows.length > 0) {
+              peerPinnedId = String(mirrorRows[0].id);
+            }
           }
-        }
 
-        const updatedPeer = await sql`
-          UPDATE threads
-          SET pinned_message_id = ${peerPinnedId}
-          WHERE id = ${peerThreadId} AND owner_user_id = ${peerUserId}
-          RETURNING id
-        `;
-        if (updatedPeer.length > 0) {
+          await storage.executeOnNode('site_data', peerThread.nodeId, 'write', (sql) => sql`
+            UPDATE threads
+            SET pinned_message_id = ${peerPinnedId}
+            WHERE id = ${peerThreadId} AND owner_user_id = ${peerUserId}
+          `);
           realtime.broadcastPinChanged({
             userId: peerUserId,
             threadId: peerThreadId,
@@ -3031,27 +3490,47 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
   // Blocked users management (Account tab + Chat/Contacts block action)
   app.get('/api/blocks', requireAuth, async (req: Request, res: Response) => {
     try {
-      const sql = getSql();
-      const rows = await sql`
-        SELECT b.id, b.blocked_numio_number, b.display_label, b.created_at,
-               c.nickname AS contact_nickname
-        FROM blocked_users b
-        LEFT JOIN contacts c
-          ON c.owner_user_id = b.blocker_user_id
-         AND c.contact_numio_number = b.blocked_numio_number
-        WHERE b.blocker_user_id = ${req.user!.id}
-        ORDER BY b.created_at DESC
-      `;
+      await ensureSchema();
+      const storage = getStorageManager();
+      const [{ results }, contactsMap] = await Promise.all([
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT id, blocked_numio_number, display_label, created_at
+            FROM blocked_users
+            WHERE blocker_user_id = ${req.user!.id}
+            ORDER BY created_at DESC
+          `,
+          { strict: false }
+        ),
+        fetchUserContactsMap(req.user!.id),
+      ]);
+      const rows: DbRow[] = [];
+      const seen = new Set<string>();
+      for (const r of results) {
+        for (const row of r.value) {
+          const id = String(row.id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          rows.push(row as DbRow);
+        }
+      }
+      rows.sort(
+        (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
+      );
       res.json({
-        blocks: rows.map((r) => ({
-          id: String(r.id),
-          numioNumber: String(r.blocked_numio_number),
-          label:
-            String(r.display_label ?? '').trim() ||
-            String(r.contact_nickname ?? '').trim() ||
-            String(r.blocked_numio_number),
-          createdAt: String(r.created_at),
-        })),
+        blocks: rows.map((r) => {
+          const num = String(r.blocked_numio_number);
+          return {
+            id: String(r.id),
+            numioNumber: num,
+            label:
+              String(r.display_label ?? '').trim() ||
+              (contactsMap.get(num) ?? '').trim() ||
+              num,
+            createdAt: String(r.created_at),
+          };
+        }),
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحميل قائمة المحظورين.');
@@ -3078,21 +3557,53 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
-      const peerRows = await sql`
-        SELECT id FROM users WHERE numio_number = ${numioNumber} LIMIT 1
-      `;
-      const blockedUserId = peerRows[0]?.id ? String(peerRows[0].id) : null;
+      await ensureSchema();
+      const storage = getStorageManager();
+      const peerFound = await findUserByNumioNumber(numioNumber);
+      const blockedUserId = peerFound?.row.id ? String(peerFound.row.id) : null;
       const finalLabel = label && label.length > 0 ? label : null;
 
-      const rows = await sql`
-        INSERT INTO blocked_users (id, blocker_user_id, blocked_user_id, blocked_numio_number, display_label)
-        VALUES (${crypto.randomUUID()}, ${req.user!.id}, ${blockedUserId}, ${numioNumber}, ${finalLabel})
-        ON CONFLICT (blocker_user_id, blocked_numio_number) DO UPDATE
-        SET display_label = COALESCE(EXCLUDED.display_label, blocked_users.display_label)
-        RETURNING id, blocked_numio_number, display_label, created_at
-      `;
-      const r = rows[0];
+      const existingRes = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT id, display_label, created_at FROM blocked_users
+          WHERE blocker_user_id = ${req.user!.id} AND blocked_numio_number = ${numioNumber}
+          LIMIT 1
+        `,
+        { strict: true }
+      );
+      const hit = existingRes.results.find((r) => r.value.length > 0);
+      let r: DbRow;
+      if (hit) {
+        const existingRow = hit.value[0] as DbRow;
+        const updated = await storage.executeOnNode('site_data', hit.nodeId, 'write', (sql) => sql`
+          UPDATE blocked_users
+          SET display_label = COALESCE(${finalLabel}, display_label)
+          WHERE id = ${String(existingRow.id)}
+          RETURNING id, blocked_numio_number, display_label, created_at
+        `);
+        r = updated[0] as DbRow;
+      } else {
+        const blockId = crypto.randomUUID();
+        const written = await storage.write({
+          poolGroup: 'site_data',
+          entityType: 'block',
+          recordId: blockId,
+          idempotencyKey: `block:${req.user!.id}:${numioNumber}`,
+          payloadSizeBytes: 128,
+          writeFn: async ({ client }) => {
+            if (!client) throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
+            const rows = await client`
+              INSERT INTO blocked_users (id, blocker_user_id, blocked_user_id, blocked_numio_number, display_label)
+              VALUES (${blockId}, ${req.user!.id}, ${blockedUserId}, ${numioNumber}, ${finalLabel})
+              RETURNING id, blocked_numio_number, display_label, created_at
+            `;
+            return rows[0] as DbRow;
+          },
+        });
+        r = written.result;
+      }
+
       realtime.broadcastBlockChanged({
         userId: req.user!.id,
         blockedNumioNumber: numioNumber,
@@ -3120,11 +3631,22 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
-      await sql`
-        DELETE FROM blocked_users
-        WHERE blocker_user_id = ${req.user!.id} AND blocked_numio_number = ${cleanNum}
-      `;
+      await ensureSchema();
+      const storage = getStorageManager();
+      const delRes = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          DELETE FROM blocked_users
+          WHERE blocker_user_id = ${req.user!.id} AND blocked_numio_number = ${cleanNum}
+          RETURNING id
+        `,
+        { strict: true, kind: 'write' }
+      );
+      for (const dr of delRes.results) {
+        for (const row of dr.value) {
+          await storage.getRegistry().markDeleted('site_data', 'block', String(row.id)).catch(() => {});
+        }
+      }
       realtime.broadcastBlockChanged({
         userId: req.user!.id,
         blockedNumioNumber: cleanNum,
@@ -3137,7 +3659,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
   });
 
   // ------------------------------------------------------------------
-  // Comprehensive Admin Dashboard Endpoints
+  // Comprehensive Admin Dashboard Endpoints (control plane -> panel_data)
   // ------------------------------------------------------------------
   app.get('/api/admin/status', async (_req: Request, res: Response) => {
     try {
@@ -3145,6 +3667,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       res.json({
         ...status,
         databaseConfigured: isDatabaseConfigured(),
+        panelConfigured: isPanelDatabaseConfigured(),
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر فحص حالة لوحة التحكم.');
@@ -3158,8 +3681,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       });
       return;
     }
-    if (!isDatabaseConfigured()) {
-      res.status(503).json({ error: MISSING_DB_MESSAGE });
+    if (!isPanelDatabaseConfigured()) {
+      res.status(503).json({ error: getStorageUnavailableMessage('panel_data') });
       return;
     }
 
@@ -3170,16 +3693,36 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      await ensureSchema();
-      const sql = getSql();
+      await ensurePanelSchema();
+      const storage = getStorageManager();
+      const existing = await storage.queryAll(
+        'panel_data',
+        (sql) => sql`SELECT id FROM admin_credentials WHERE id = 1 LIMIT 1`,
+        { strict: true }
+      );
+      if (existing.results.some((r) => r.value.length > 0)) {
+        res.status(409).json({ error: 'تم إعداد كلمة مرور لوحة التحكم مسبقاً.' });
+        return;
+      }
       const hash = await hashPassword(parsed.data.passcode);
-      const inserted = await sql`
-        INSERT INTO admin_credentials (id, password_hash)
-        VALUES (1, ${hash})
-        ON CONFLICT (id) DO NOTHING
-        RETURNING id
-      `;
-      if (inserted.length === 0) {
+      const written = await storage.write({
+        poolGroup: 'panel_data',
+        entityType: 'admin_credential',
+        recordId: '1',
+        idempotencyKey: 'admin_credential:1',
+        payloadSizeBytes: 128,
+        writeFn: async ({ client }) => {
+          if (!client) throw new DatabaseConfigError(MISSING_PANEL_STORAGE_MESSAGE);
+          const inserted = await client`
+            INSERT INTO admin_credentials (id, password_hash)
+            VALUES (1, ${hash})
+            ON CONFLICT (id) DO NOTHING
+            RETURNING id
+          `;
+          return inserted.length > 0;
+        },
+      });
+      if (!written.result) {
         res.status(409).json({ error: 'تم إعداد كلمة مرور لوحة التحكم مسبقاً.' });
         return;
       }
@@ -3192,8 +3735,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
   });
 
   app.post('/api/admin/login', async (req: Request, res: Response) => {
-    if (!isDatabaseConfigured()) {
-      res.status(503).json({ error: MISSING_DB_MESSAGE });
+    if (!isPanelDatabaseConfigured() && !getEnvAdminPasscode()) {
+      res.status(503).json({ error: getStorageUnavailableMessage('panel_data') });
       return;
     }
 
@@ -3229,107 +3772,155 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   app.get('/api/admin/overview', requireAdmin, async (_req: Request, res: Response) => {
     try {
-      const sql = getSql();
+      await ensureSchema();
+      const storage = getStorageManager();
       const [allowedPrefixes, siteConfig] = await Promise.all([
         getAllowedPrefixes(),
         getSiteConfig(),
       ]);
 
       const [
-        userStatsRows,
-        sessionCountRows,
-        msgStatsRows,
-        threadCountRows,
-        contactCountRows,
-        blockCountRows,
-        attStatsRows,
-        callStatsRows,
-        dailyUsersRows,
-        dailyMsgsRows,
-        prefixDistRows,
-        recentUsers,
-        recentLogs,
+        userStatsRes,
+        sessionCountRes,
+        msgStatsRes,
+        threadCountRes,
+        contactCountRes,
+        blockCountRes,
+        attStatsRes,
+        callStatsRes,
+        dailyUsersRes,
+        dailyMsgsRes,
+        prefixDistRes,
+        recentUsersRes,
+        recentLogsRes,
       ] = await Promise.all([
-        sql`
-          SELECT
-            COUNT(*)::int AS total_users,
-            COUNT(*) FILTER (WHERE email IS NOT NULL)::int AS with_email,
-            COUNT(*) FILTER (WHERE password_hash IS NOT NULL)::int AS with_password,
-            COUNT(*) FILTER (WHERE totp_enabled = TRUE)::int AS with_2fa,
-            COUNT(*) FILTER (WHERE is_banned = TRUE)::int AS banned_users,
-            COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days')::int AS new_7d
-          FROM users
-        `,
-        sql`SELECT COUNT(*)::int AS active_sessions FROM sessions WHERE revoked_at IS NULL AND expires_at > NOW()`,
-        sql`
-          SELECT
-            COUNT(*)::int AS total_messages,
-            COUNT(*) FILTER (WHERE deleted_for_all = TRUE)::int AS deleted_messages,
-            COUNT(*) FILTER (WHERE attachment_id IS NOT NULL)::int AS attachment_messages,
-            COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days')::int AS msgs_7d
-          FROM messages
-        `,
-        sql`SELECT COUNT(*)::int AS total_threads FROM threads WHERE owner_user_id IS NOT NULL`,
-        sql`SELECT COUNT(*)::int AS total_contacts FROM contacts`,
-        sql`SELECT COUNT(*)::int AS total_blocks FROM blocked_users`,
-        sql`
-          SELECT
-            COUNT(*)::int AS total_attachments,
-            COALESCE(SUM(size_bytes), 0)::bigint AS total_bytes,
-            COUNT(*) FILTER (WHERE kind = 'image')::int AS images_count,
-            COUNT(*) FILTER (WHERE kind = 'file')::int AS files_count,
-            COUNT(*) FILTER (WHERE kind = 'audio')::int AS audio_count
-          FROM message_attachments
-        `,
-        sql`
-          SELECT
-            COUNT(*)::int AS total_calls,
-            COUNT(*) FILTER (WHERE call_type = 'video')::int AS video_calls,
-            COUNT(*) FILTER (WHERE call_type = 'audio')::int AS audio_calls,
-            COUNT(*) FILTER (WHERE status = 'completed')::int AS completed_calls,
-            COALESCE(SUM(duration_sec), 0)::int AS total_duration_sec
-          FROM call_logs
-        `,
-        sql`
-          SELECT TO_CHAR(DATE_TRUNC('day', created_at), 'YYYY-MM-DD') AS day, COUNT(*)::int AS cnt
-          FROM users
-          WHERE created_at >= NOW() - INTERVAL '13 days'
-          GROUP BY 1
-          ORDER BY 1 ASC
-        `,
-        sql`
-          SELECT TO_CHAR(DATE_TRUNC('day', created_at), 'YYYY-MM-DD') AS day, COUNT(*)::int AS cnt
-          FROM messages
-          WHERE created_at >= NOW() - INTERVAL '13 days'
-          GROUP BY 1
-          ORDER BY 1 ASC
-        `,
-        sql`
-          SELECT LEFT(numio_number, 2) AS prefix, COUNT(*)::int AS cnt
-          FROM users
-          WHERE numio_number IS NOT NULL AND LENGTH(numio_number) >= 2
-          GROUP BY 1
-          ORDER BY cnt DESC
-          LIMIT 8
-        `,
-        sql`
-          SELECT id, numio_number, display_name,
-                 (email IS NOT NULL) AS has_email,
-                 (password_hash IS NOT NULL) AS has_password,
-                 totp_enabled,
-                 is_banned,
-                 created_at
-          FROM users
-          ORDER BY created_at DESC
-          LIMIT 10
-        `,
-        sql`
-          SELECT id, actor_label, action, target, details, created_at
-          FROM admin_audit_logs
-          ORDER BY created_at DESC
-          LIMIT 10
-        `,
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT
+              COUNT(*)::int AS total_users,
+              COUNT(*) FILTER (WHERE email IS NOT NULL)::int AS with_email,
+              COUNT(*) FILTER (WHERE password_hash IS NOT NULL)::int AS with_password,
+              COUNT(*) FILTER (WHERE totp_enabled = TRUE)::int AS with_2fa,
+              COUNT(*) FILTER (WHERE is_banned = TRUE)::int AS banned_users,
+              COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days')::int AS new_7d
+            FROM users
+          `,
+          { strict: false }
+        ),
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`SELECT COUNT(*)::int AS active_sessions FROM sessions WHERE revoked_at IS NULL AND expires_at > NOW()`,
+          { strict: false }
+        ),
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT
+              COUNT(*)::int AS total_messages,
+              COUNT(*) FILTER (WHERE deleted_for_all = TRUE)::int AS deleted_messages,
+              COUNT(*) FILTER (WHERE attachment_id IS NOT NULL)::int AS attachment_messages,
+              COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days')::int AS msgs_7d
+            FROM messages
+          `,
+          { strict: false }
+        ),
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`SELECT COUNT(*)::int AS total_threads FROM threads WHERE owner_user_id IS NOT NULL`,
+          { strict: false }
+        ),
+        storage.queryAll('site_data', (sql) => sql`SELECT COUNT(*)::int AS total_contacts FROM contacts`, { strict: false }),
+        storage.queryAll('site_data', (sql) => sql`SELECT COUNT(*)::int AS total_blocks FROM blocked_users`, { strict: false }),
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT
+              COUNT(*)::int AS total_attachments,
+              COALESCE(SUM(size_bytes), 0)::bigint AS total_bytes,
+              COUNT(*) FILTER (WHERE kind = 'image')::int AS images_count,
+              COUNT(*) FILTER (WHERE kind = 'file')::int AS files_count,
+              COUNT(*) FILTER (WHERE kind = 'audio')::int AS audio_count
+            FROM message_attachments
+          `,
+          { strict: false }
+        ),
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT
+              COUNT(*)::int AS total_calls,
+              COUNT(*) FILTER (WHERE call_type = 'video')::int AS video_calls,
+              COUNT(*) FILTER (WHERE call_type = 'audio')::int AS audio_calls,
+              COUNT(*) FILTER (WHERE status = 'completed')::int AS completed_calls,
+              COALESCE(SUM(duration_sec), 0)::int AS total_duration_sec
+            FROM call_logs
+          `,
+          { strict: false }
+        ),
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT TO_CHAR(DATE_TRUNC('day', created_at), 'YYYY-MM-DD') AS day, COUNT(*)::int AS cnt
+            FROM users
+            WHERE created_at >= NOW() - INTERVAL '13 days'
+            GROUP BY 1
+          `,
+          { strict: false }
+        ),
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT TO_CHAR(DATE_TRUNC('day', created_at), 'YYYY-MM-DD') AS day, COUNT(*)::int AS cnt
+            FROM messages
+            WHERE created_at >= NOW() - INTERVAL '13 days'
+            GROUP BY 1
+          `,
+          { strict: false }
+        ),
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT LEFT(numio_number, 2) AS prefix, COUNT(*)::int AS cnt
+            FROM users
+            WHERE numio_number IS NOT NULL AND LENGTH(numio_number) >= 2
+            GROUP BY 1
+          `,
+          { strict: false }
+        ),
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT id, numio_number, display_name,
+                   (email IS NOT NULL) AS has_email,
+                   (password_hash IS NOT NULL) AS has_password,
+                   totp_enabled, is_banned, created_at
+            FROM users
+            ORDER BY created_at DESC
+            LIMIT 10
+          `,
+          { strict: false }
+        ),
+        isPanelDatabaseConfigured()
+          ? ensurePanelSchema().then(() =>
+              storage.queryAll(
+                'panel_data',
+                (sql) => sql`
+                  SELECT id, actor_label, action, target, details, created_at
+                  FROM admin_audit_logs
+                  ORDER BY created_at DESC
+                  LIMIT 10
+                `,
+                { strict: false }
+              )
+            )
+          : Promise.resolve({ results: [], unavailableNodes: [] }),
       ]);
+
+      const sumField = (
+        resSet: { results: Array<{ value: Array<Record<string, unknown>> }> },
+        field: string
+      ) => resSet.results.reduce((acc, r) => acc + Number(r.value[0]?.[field] ?? 0), 0);
 
       const dailyMap = new Map<string, { day: string; users: number; messages: number }>();
       for (let i = 13; i >= 0; i -= 1) {
@@ -3337,56 +3928,92 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         const key = d.toISOString().slice(0, 10);
         dailyMap.set(key, { day: key, users: 0, messages: 0 });
       }
-      for (const r of dailyUsersRows) {
-        const entry = dailyMap.get(String(r.day));
-        if (entry) entry.users = Number(r.cnt ?? 0);
+      for (const rs of dailyUsersRes.results) {
+        for (const r of rs.value) {
+          const entry = dailyMap.get(String(r.day));
+          if (entry) entry.users += Number(r.cnt ?? 0);
+        }
       }
-      for (const r of dailyMsgsRows) {
-        const entry = dailyMap.get(String(r.day));
-        if (entry) entry.messages = Number(r.cnt ?? 0);
+      for (const rs of dailyMsgsRes.results) {
+        for (const r of rs.value) {
+          const entry = dailyMap.get(String(r.day));
+          if (entry) entry.messages += Number(r.cnt ?? 0);
+        }
       }
 
-      const uStats = userStatsRows[0] ?? {};
-      const mStats = msgStatsRows[0] ?? {};
-      const aStats = attStatsRows[0] ?? {};
-      const cStats = callStatsRows[0] ?? {};
+      const prefixCounts = new Map<string, number>();
+      for (const rs of prefixDistRes.results) {
+        for (const r of rs.value) {
+          const p = String(r.prefix);
+          prefixCounts.set(p, (prefixCounts.get(p) ?? 0) + Number(r.cnt ?? 0));
+        }
+      }
+      const prefixDistribution = Array.from(prefixCounts.entries())
+        .map(([prefix, count]) => ({ prefix, count }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 8);
+
+      const recentUsersAll: DbRow[] = [];
+      const seenUserIds = new Set<string>();
+      for (const rs of recentUsersRes.results) {
+        for (const r of rs.value) {
+          const id = String(r.id);
+          if (seenUserIds.has(id)) continue;
+          seenUserIds.add(id);
+          recentUsersAll.push(r as DbRow);
+        }
+      }
+      recentUsersAll.sort(
+        (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
+      );
+
+      const recentLogsAll: DbRow[] = [];
+      const seenLogIds = new Set<string>();
+      for (const rs of recentLogsRes.results) {
+        for (const r of rs.value) {
+          const id = String(r.id);
+          if (seenLogIds.has(id)) continue;
+          seenLogIds.add(id);
+          recentLogsAll.push(r as DbRow);
+        }
+      }
+      recentLogsAll.sort(
+        (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
+      );
 
       res.json({
         allowedPrefixes,
         siteConfig,
         stats: {
-          totalUsers: Number(uStats.total_users ?? 0),
-          usersWithEmail: Number(uStats.with_email ?? 0),
-          usersWithPassword: Number(uStats.with_password ?? 0),
-          usersWith2FA: Number(uStats.with_2fa ?? 0),
-          bannedUsers: Number(uStats.banned_users ?? 0),
-          newUsersLast7d: Number(uStats.new_7d ?? 0),
-          activeSessions: Number(sessionCountRows[0]?.active_sessions ?? 0),
+          totalUsers: sumField(userStatsRes, 'total_users'),
+          usersWithEmail: sumField(userStatsRes, 'with_email'),
+          usersWithPassword: sumField(userStatsRes, 'with_password'),
+          usersWith2FA: sumField(userStatsRes, 'with_2fa'),
+          bannedUsers: sumField(userStatsRes, 'banned_users'),
+          newUsersLast7d: sumField(userStatsRes, 'new_7d'),
+          activeSessions: sumField(sessionCountRes, 'active_sessions'),
           onlineNow: realtime.getOnlineUserCount(),
-          totalThreads: Number(threadCountRows[0]?.total_threads ?? 0),
-          totalMessages: Number(mStats.total_messages ?? 0),
-          deletedMessages: Number(mStats.deleted_messages ?? 0),
-          attachmentMessages: Number(mStats.attachment_messages ?? 0),
-          newMessagesLast7d: Number(mStats.msgs_7d ?? 0),
-          totalContacts: Number(contactCountRows[0]?.total_contacts ?? 0),
-          totalBlocks: Number(blockCountRows[0]?.total_blocks ?? 0),
-          totalAttachments: Number(aStats.total_attachments ?? 0),
-          totalAttachmentBytes: Number(aStats.total_bytes ?? 0),
-          imagesCount: Number(aStats.images_count ?? 0),
-          filesCount: Number(aStats.files_count ?? 0),
-          audioCount: Number(aStats.audio_count ?? 0),
-          totalCalls: Number(cStats.total_calls ?? 0),
-          videoCalls: Number(cStats.video_calls ?? 0),
-          audioCalls: Number(cStats.audio_calls ?? 0),
-          completedCalls: Number(cStats.completed_calls ?? 0),
-          totalCallDurationSec: Number(cStats.total_duration_sec ?? 0),
+          totalThreads: sumField(threadCountRes, 'total_threads'),
+          totalMessages: sumField(msgStatsRes, 'total_messages'),
+          deletedMessages: sumField(msgStatsRes, 'deleted_messages'),
+          attachmentMessages: sumField(msgStatsRes, 'attachment_messages'),
+          newMessagesLast7d: sumField(msgStatsRes, 'msgs_7d'),
+          totalContacts: sumField(contactCountRes, 'total_contacts'),
+          totalBlocks: sumField(blockCountRes, 'total_blocks'),
+          totalAttachments: sumField(attStatsRes, 'total_attachments'),
+          totalAttachmentBytes: sumField(attStatsRes, 'total_bytes'),
+          imagesCount: sumField(attStatsRes, 'images_count'),
+          filesCount: sumField(attStatsRes, 'files_count'),
+          audioCount: sumField(attStatsRes, 'audio_count'),
+          totalCalls: sumField(callStatsRes, 'total_calls'),
+          videoCalls: sumField(callStatsRes, 'video_calls'),
+          audioCalls: sumField(callStatsRes, 'audio_calls'),
+          completedCalls: sumField(callStatsRes, 'completed_calls'),
+          totalCallDurationSec: sumField(callStatsRes, 'total_duration_sec'),
         },
         dailyActivity: Array.from(dailyMap.values()),
-        prefixDistribution: prefixDistRows.map((r) => ({
-          prefix: String(r.prefix),
-          count: Number(r.cnt ?? 0),
-        })),
-        recentUsers: recentUsers.map((row) => ({
+        prefixDistribution,
+        recentUsers: recentUsersAll.slice(0, 10).map((row) => ({
           id: String(row.id),
           numioNumber: String(row.numio_number ?? ''),
           displayName: String(row.display_name ?? ''),
@@ -3397,7 +4024,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           isAdmin: isAdminNumber(String(row.numio_number ?? '')),
           createdAt: String(row.created_at),
         })),
-        recentLogs: recentLogs.map((l) => ({
+        recentLogs: recentLogsAll.slice(0, 10).map((l) => ({
           id: String(l.id),
           actorLabel: String(l.actor_label),
           action: String(l.action),
@@ -3419,78 +4046,162 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     const pattern = `%${search}%`;
 
     try {
-      const sql = getSql();
-      const rows = await sql`
-        SELECT
-          u.id,
-          u.numio_number,
-          u.display_name,
-          u.email,
-          (u.password_hash IS NOT NULL) AS has_password,
-          u.totp_enabled,
-          u.is_banned,
-          u.ban_reason,
-          u.banned_at,
-          COALESCE(u.is_named_account, FALSE) AS is_named_account,
-          COALESCE(u.is_verified, FALSE) AS is_verified,
-          u.created_at,
-          (SELECT COUNT(*)::int FROM sessions s WHERE s.user_id = u.id AND s.revoked_at IS NULL AND s.expires_at > NOW()) AS active_sessions,
-          (SELECT COUNT(*)::int FROM messages m WHERE m.user_id = u.id AND m.sender = 'me') AS sent_messages,
-          (SELECT COUNT(*)::int FROM contacts c WHERE c.owner_user_id = u.id) AS contacts_count,
-          (SELECT COUNT(*)::int FROM blocked_users b WHERE b.blocker_user_id = u.id) AS blocks_count,
-          (SELECT MAX(s.last_active_at) FROM sessions s WHERE s.user_id = u.id) AS last_active_at
-        FROM users u
-        WHERE (${search} = '' OR u.numio_number ILIKE ${pattern} OR u.display_name ILIKE ${pattern} OR COALESCE(u.email, '') ILIKE ${pattern})
-          AND (
-            ${status} = 'all'
-            OR (${status} = 'banned' AND u.is_banned = TRUE)
-            OR (${status} = 'active' AND u.is_banned = FALSE)
-            OR (${status} = 'with_email' AND u.email IS NOT NULL)
-            OR (${status} = 'with_2fa' AND u.totp_enabled = TRUE)
-            OR (${status} = 'named' AND COALESCE(u.is_named_account, FALSE) = TRUE)
-            OR (${status} = 'verified' AND COALESCE(u.is_verified, FALSE) = TRUE)
-          )
-        ORDER BY u.created_at DESC
-        LIMIT ${limit} OFFSET ${offset}
-      `;
+      await ensureSchema();
+      const storage = getStorageManager();
+      const [usersRes, countRes, sessionsAggRes, msgsAggRes, contactsAggRes, blocksAggRes] =
+        await Promise.all([
+          storage.queryAll(
+            'site_data',
+            (sql) => sql`
+              SELECT
+                id, numio_number, display_name, email,
+                (password_hash IS NOT NULL) AS has_password,
+                totp_enabled, is_banned, ban_reason, banned_at,
+                COALESCE(is_named_account, FALSE) AS is_named_account,
+                COALESCE(is_verified, FALSE) AS is_verified,
+                created_at
+              FROM users
+              WHERE (${search} = '' OR numio_number ILIKE ${pattern} OR display_name ILIKE ${pattern} OR COALESCE(email, '') ILIKE ${pattern})
+                AND (
+                  ${status} = 'all'
+                  OR (${status} = 'banned' AND is_banned = TRUE)
+                  OR (${status} = 'active' AND is_banned = FALSE)
+                  OR (${status} = 'with_email' AND email IS NOT NULL)
+                  OR (${status} = 'with_2fa' AND totp_enabled = TRUE)
+                  OR (${status} = 'named' AND COALESCE(is_named_account, FALSE) = TRUE)
+                  OR (${status} = 'verified' AND COALESCE(is_verified, FALSE) = TRUE)
+                )
+              ORDER BY created_at DESC
+              LIMIT ${limit + offset}
+            `,
+            { strict: false }
+          ),
+          storage.queryAll(
+            'site_data',
+            (sql) => sql`
+              SELECT COUNT(*)::int AS total FROM users
+              WHERE (${search} = '' OR numio_number ILIKE ${pattern} OR display_name ILIKE ${pattern} OR COALESCE(email, '') ILIKE ${pattern})
+                AND (
+                  ${status} = 'all'
+                  OR (${status} = 'banned' AND is_banned = TRUE)
+                  OR (${status} = 'active' AND is_banned = FALSE)
+                  OR (${status} = 'with_email' AND email IS NOT NULL)
+                  OR (${status} = 'with_2fa' AND totp_enabled = TRUE)
+                  OR (${status} = 'named' AND COALESCE(is_named_account, FALSE) = TRUE)
+                  OR (${status} = 'verified' AND COALESCE(is_verified, FALSE) = TRUE)
+                )
+            `,
+            { strict: false }
+          ),
+          storage.queryAll(
+            'site_data',
+            (sql) => sql`
+              SELECT user_id,
+                     COUNT(*) FILTER (WHERE revoked_at IS NULL AND expires_at > NOW())::int AS active_sessions,
+                     MAX(last_active_at) AS last_active_at
+              FROM sessions
+              GROUP BY user_id
+            `,
+            { strict: false }
+          ),
+          storage.queryAll(
+            'site_data',
+            (sql) => sql`
+              SELECT user_id, COUNT(*)::int AS cnt
+              FROM messages
+              WHERE sender = 'me'
+              GROUP BY user_id
+            `,
+            { strict: false }
+          ),
+          storage.queryAll(
+            'site_data',
+            (sql) => sql`SELECT owner_user_id, COUNT(*)::int AS cnt FROM contacts GROUP BY owner_user_id`,
+            { strict: false }
+          ),
+          storage.queryAll(
+            'site_data',
+            (sql) => sql`SELECT blocker_user_id, COUNT(*)::int AS cnt FROM blocked_users GROUP BY blocker_user_id`,
+            { strict: false }
+          ),
+        ]);
 
-      const countRows = await sql`
-        SELECT COUNT(*)::int AS total FROM users u
-        WHERE (${search} = '' OR u.numio_number ILIKE ${pattern} OR u.display_name ILIKE ${pattern} OR COALESCE(u.email, '') ILIKE ${pattern})
-          AND (
-            ${status} = 'all'
-            OR (${status} = 'banned' AND u.is_banned = TRUE)
-            OR (${status} = 'active' AND u.is_banned = FALSE)
-            OR (${status} = 'with_email' AND u.email IS NOT NULL)
-            OR (${status} = 'with_2fa' AND u.totp_enabled = TRUE)
-            OR (${status} = 'named' AND COALESCE(u.is_named_account, FALSE) = TRUE)
-            OR (${status} = 'verified' AND COALESCE(u.is_verified, FALSE) = TRUE)
-          )
-      `;
+      const sessionsMap = new Map<string, { count: number; lastActiveAt: string | null }>();
+      for (const rs of sessionsAggRes.results) {
+        for (const r of rs.value) {
+          const uid = String(r.user_id);
+          const prev = sessionsMap.get(uid) ?? { count: 0, lastActiveAt: null };
+          const candidate = r.last_active_at ? String(r.last_active_at) : null;
+          const nextLast =
+            candidate && (!prev.lastActiveAt || new Date(candidate) > new Date(prev.lastActiveAt))
+              ? candidate
+              : prev.lastActiveAt;
+          sessionsMap.set(uid, {
+            count: prev.count + Number(r.active_sessions ?? 0),
+            lastActiveAt: nextLast,
+          });
+        }
+      }
+
+      const mergeCounts = (
+        resSet: { results: Array<{ value: Array<Record<string, unknown>> }> },
+        idCol: string
+      ) => {
+        const m = new Map<string, number>();
+        for (const rs of resSet.results) {
+          for (const r of rs.value) {
+            const id = String(r[idCol]);
+            m.set(id, (m.get(id) ?? 0) + Number(r.cnt ?? 0));
+          }
+        }
+        return m;
+      };
+      const msgsMap = mergeCounts(msgsAggRes, 'user_id');
+      const contactsMap = mergeCounts(contactsAggRes, 'owner_user_id');
+      const blocksMap = mergeCounts(blocksAggRes, 'blocker_user_id');
+
+      const allUsers: DbRow[] = [];
+      const seen = new Set<string>();
+      for (const rs of usersRes.results) {
+        for (const r of rs.value) {
+          const id = String(r.id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          allUsers.push(r as DbRow);
+        }
+      }
+      allUsers.sort(
+        (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
+      );
+      const total = countRes.results.reduce((acc, r) => acc + Number(r.value[0]?.total ?? 0), 0);
 
       res.json({
-        total: Number(countRows[0]?.total ?? 0),
-        users: rows.map((r) => ({
-          id: String(r.id),
-          numioNumber: String(r.numio_number ?? ''),
-          displayName: String(r.display_name ?? ''),
-          email: r.email ? String(r.email) : null,
-          hasPassword: Boolean(r.has_password),
-          totpEnabled: Boolean(r.totp_enabled),
-          isNamedAccount: Boolean(r.is_named_account),
-          isVerified: Boolean(r.is_verified),
-          isBanned: Boolean(r.is_banned),
-          banReason: r.ban_reason ? String(r.ban_reason) : null,
-          bannedAt: r.banned_at ? String(r.banned_at) : null,
-          isAdmin: isAdminNumber(String(r.numio_number ?? '')),
-          activeSessions: Number(r.active_sessions ?? 0),
-          sentMessages: Number(r.sent_messages ?? 0),
-          contactsCount: Number(r.contacts_count ?? 0),
-          blocksCount: Number(r.blocks_count ?? 0),
-          lastActiveAt: r.last_active_at ? String(r.last_active_at) : null,
-          onlineNow: realtime.isUserOnline(String(r.id)),
-          createdAt: String(r.created_at),
-        })),
+        total,
+        users: allUsers.slice(offset, offset + limit).map((r) => {
+          const uid = String(r.id);
+          const sess = sessionsMap.get(uid);
+          return {
+            id: uid,
+            numioNumber: String(r.numio_number ?? ''),
+            displayName: String(r.display_name ?? ''),
+            email: r.email ? String(r.email) : null,
+            hasPassword: Boolean(r.has_password),
+            totpEnabled: Boolean(r.totp_enabled),
+            isNamedAccount: Boolean(r.is_named_account),
+            isVerified: Boolean(r.is_verified),
+            isBanned: Boolean(r.is_banned),
+            banReason: r.ban_reason ? String(r.ban_reason) : null,
+            bannedAt: r.banned_at ? String(r.banned_at) : null,
+            isAdmin: isAdminNumber(String(r.numio_number ?? '')),
+            activeSessions: sess?.count ?? 0,
+            sentMessages: msgsMap.get(uid) ?? 0,
+            contactsCount: contactsMap.get(uid) ?? 0,
+            blocksCount: blocksMap.get(uid) ?? 0,
+            lastActiveAt: sess?.lastActiveAt ?? null,
+            onlineNow: realtime.isUserOnline(uid),
+            createdAt: String(r.created_at),
+          };
+        }),
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحميل قائمة المستخدمين.');
@@ -3542,7 +4253,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
+      await ensureSchema();
       let finalNumber = parsed.data.numioNumber ?? '';
 
       if (parsed.data.mode === 'random' && !finalNumber) {
@@ -3560,23 +4271,15 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         return;
       }
 
-      const existing = await sql`
-        SELECT 1 FROM users WHERE numio_number = ${finalNumber} LIMIT 1
-      `;
-      if (existing.length > 0) {
+      const existing = await findUserByNumioNumber(finalNumber);
+      if (existing) {
         res.status(409).json({ error: 'رقم Salmy هذا مستخدم بالفعل لحساب آخر.' });
         return;
       }
 
       if (parsed.data.isNamedAccount && parsed.data.displayName) {
-        const cleanOfficial = parsed.data.displayName.trim();
-        const nameTaken = await sql`
-          SELECT 1 FROM users
-          WHERE is_named_account = TRUE
-            AND LOWER(BTRIM(display_name)) = LOWER(BTRIM(${cleanOfficial}))
-          LIMIT 1
-        `;
-        if (nameTaken.length > 0) {
+        const nameTaken = await findNamedAccountByName(parsed.data.displayName.trim());
+        if (nameTaken) {
           res.status(409).json({ error: 'يوجد حساب بالاسم بنفس هذا الاسم الرسمي بالفعل.' });
           return;
         }
@@ -3584,10 +4287,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
       const normalizedEmail = parsed.data.email ? parsed.data.email.trim().toLowerCase() : null;
       if (normalizedEmail) {
-        const emailExists = await sql`
-          SELECT 1 FROM users WHERE LOWER(email) = ${normalizedEmail} LIMIT 1
-        `;
-        if (emailExists.length > 0) {
+        const emailExists = await findUserByEmail(normalizedEmail);
+        if (emailExists) {
           res.status(409).json({ error: 'البريد الإلكتروني مرتبط بحساب آخر بالفعل.' });
           return;
         }
@@ -3599,10 +4300,21 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const isVerified = Boolean(parsed.data.isVerified);
       const passwordHash = await hashPassword(parsed.data.password);
 
-      await sql`
-        INSERT INTO users (id, numio_number, display_name, email, password_hash, is_named_account, is_verified)
-        VALUES (${userId}, ${finalNumber}, ${displayName}, ${normalizedEmail}, ${passwordHash}, ${isNamedAccount}, ${isVerified})
-      `;
+      await getStorageManager().write({
+        poolGroup: 'site_data',
+        entityType: 'user',
+        recordId: userId,
+        idempotencyKey: `user:admin_create:${finalNumber}`,
+        payloadSizeBytes: 256,
+        writeFn: async ({ client }) => {
+          if (!client) throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
+          await client`
+            INSERT INTO users (id, numio_number, display_name, email, password_hash, is_named_account, is_verified)
+            VALUES (${userId}, ${finalNumber}, ${displayName}, ${normalizedEmail}, ${passwordHash}, ${isNamedAccount}, ${isVerified})
+          `;
+          return userId;
+        },
+      });
 
       await writeAdminAuditLog({
         actorLabel: adminActorLabel(req),
@@ -3638,11 +4350,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         },
       });
     } catch (err) {
-      const pgCode =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: unknown }).code)
-          : '';
-      if (pgCode === '23505') {
+      if (getSafePgCode(err) === '23505') {
         res.status(409).json({ error: 'رقم Salmy أو البريد الإلكتروني مستخدم بالفعل.' });
         return;
       }
@@ -3676,21 +4384,18 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
-      const targetRows = await sql`
-        SELECT id, numio_number, display_name,
-               COALESCE(is_named_account, FALSE) AS is_named_account,
-               COALESCE(is_verified, FALSE) AS is_verified
-        FROM users WHERE id = ${userId} LIMIT 1
-      `;
-      if (targetRows.length === 0) {
+      await ensureSchema();
+      const storage = getStorageManager();
+      const found = await findUserById(userId);
+      if (!found) {
         res.status(404).json({ error: 'المستخدم غير موجود.' });
         return;
       }
-      const oldNumber = String(targetRows[0].numio_number ?? '');
-      const oldDisplayName = String(targetRows[0].display_name ?? '');
-      const oldIsNamed = Boolean(targetRows[0].is_named_account);
-      const oldIsVerified = Boolean(targetRows[0].is_verified);
+      const userNodeId = found.nodeId;
+      const oldNumber = String(found.row.numio_number ?? '');
+      const oldDisplayName = String(found.row.display_name ?? '');
+      const oldIsNamed = Boolean(found.row.is_named_account);
+      const oldIsVerified = Boolean(found.row.is_verified);
       let effectiveNumber = oldNumber;
       let effectiveDisplayName = oldDisplayName;
       let effectiveIsNamed = oldIsNamed;
@@ -3712,58 +4417,60 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           res.status(400).json({ error: 'هذا الرقم محجوز لحساب الإدارة الرئيسي.' });
           return;
         }
-        const collision = await sql`
-          SELECT 1 FROM users WHERE numio_number = ${nextNumber} AND id <> ${userId} LIMIT 1
-        `;
-        if (collision.length > 0) {
+        const collision = await findUserByNumioNumber(nextNumber);
+        if (collision && String(collision.row.id) !== userId) {
           res.status(409).json({ error: 'الرقم الجديد مستخدم بالفعل لحساب آخر.' });
           return;
         }
 
-        await sql`UPDATE users SET numio_number = ${nextNumber} WHERE id = ${userId}`;
+        await storage.executeOnNode('site_data', userNodeId, 'write', (sql) => sql`
+          UPDATE users SET numio_number = ${nextNumber} WHERE id = ${userId}
+        `);
 
-        // Sync cached number references safely without triggering unique constraint collisions
-        await sql`
-          UPDATE threads
-          SET peer_numio_number = ${nextNumber},
-              name = CASE WHEN name = ${oldNumber} THEN ${nextNumber} ELSE name END
-          WHERE peer_user_id = ${userId} OR peer_numio_number = ${oldNumber}
-        `;
-
-        await sql`
-          DELETE FROM contacts c1
-          WHERE c1.contact_numio_number = ${oldNumber}
-            AND EXISTS (
-              SELECT 1 FROM contacts c2
-              WHERE c2.owner_user_id = c1.owner_user_id
-                AND c2.contact_numio_number = ${nextNumber}
-            )
-        `;
-        await sql`
-          UPDATE contacts
-          SET contact_numio_number = ${nextNumber},
-              nickname = CASE WHEN nickname = ${oldNumber} THEN ${nextNumber} ELSE nickname END
-          WHERE contact_numio_number = ${oldNumber}
-        `;
-
-        await sql`
-          DELETE FROM blocked_users b1
-          WHERE b1.blocked_numio_number = ${oldNumber}
-            AND EXISTS (
-              SELECT 1 FROM blocked_users b2
-              WHERE b2.blocker_user_id = b1.blocker_user_id
-                AND b2.blocked_numio_number = ${nextNumber}
-            )
-        `;
-        await sql`
-          UPDATE blocked_users
-          SET blocked_numio_number = ${nextNumber},
-              label = CASE WHEN label = ${oldNumber} THEN ${nextNumber} ELSE label END
-          WHERE blocked_numio_number = ${oldNumber}
-        `;
-
-        // Disconnect stale sessions so the user signs in cleanly with their new number
-        await sql`DELETE FROM sessions WHERE user_id = ${userId}`;
+        await storage.queryAll(
+          'site_data',
+          async (sql) => {
+            await sql`
+              UPDATE threads
+              SET peer_numio_number = ${nextNumber},
+                  name = CASE WHEN name = ${oldNumber} THEN ${nextNumber} ELSE name END
+              WHERE peer_user_id = ${userId} OR peer_numio_number = ${oldNumber}
+            `;
+            await sql`
+              DELETE FROM contacts c1
+              WHERE c1.contact_numio_number = ${oldNumber}
+                AND EXISTS (
+                  SELECT 1 FROM contacts c2
+                  WHERE c2.owner_user_id = c1.owner_user_id
+                    AND c2.contact_numio_number = ${nextNumber}
+                )
+            `;
+            await sql`
+              UPDATE contacts
+              SET contact_numio_number = ${nextNumber},
+                  nickname = CASE WHEN nickname = ${oldNumber} THEN ${nextNumber} ELSE nickname END
+              WHERE contact_numio_number = ${oldNumber}
+            `;
+            await sql`
+              DELETE FROM blocked_users b1
+              WHERE b1.blocked_numio_number = ${oldNumber}
+                AND EXISTS (
+                  SELECT 1 FROM blocked_users b2
+                  WHERE b2.blocker_user_id = b1.blocker_user_id
+                    AND b2.blocked_numio_number = ${nextNumber}
+                )
+            `;
+            await sql`
+              UPDATE blocked_users
+              SET blocked_numio_number = ${nextNumber},
+                  label = CASE WHEN label = ${oldNumber} THEN ${nextNumber} ELSE label END
+              WHERE blocked_numio_number = ${oldNumber}
+            `;
+            await sql`DELETE FROM sessions WHERE user_id = ${userId}`;
+            return true;
+          },
+          { strict: false, kind: 'write' }
+        );
         realtime.disconnectUser(userId);
 
         effectiveNumber = nextNumber;
@@ -3790,87 +4497,108 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
 
       if (effectiveIsNamed && (effectiveDisplayName !== oldDisplayName || effectiveIsNamed !== oldIsNamed)) {
-        const nameTaken = await sql`
-          SELECT 1 FROM users
-          WHERE is_named_account = TRUE
-            AND id <> ${userId}
-            AND LOWER(BTRIM(display_name)) = LOWER(BTRIM(${effectiveDisplayName}))
-          LIMIT 1
-        `;
-        if (nameTaken.length > 0) {
+        const nameTaken = await findNamedAccountByName(effectiveDisplayName);
+        if (nameTaken && String(nameTaken.row.id) !== userId) {
           res.status(409).json({ error: 'يوجد حساب بالاسم بنفس هذا الاسم الرسمي بالفعل.' });
           return;
         }
       }
 
       if (effectiveDisplayName !== oldDisplayName) {
-        await sql`UPDATE users SET display_name = ${effectiveDisplayName} WHERE id = ${userId}`;
+        await storage.executeOnNode('site_data', userNodeId, 'write', (sql) => sql`
+          UPDATE users SET display_name = ${effectiveDisplayName} WHERE id = ${userId}
+        `);
       }
       if (effectiveIsNamed !== oldIsNamed) {
-        await sql`UPDATE users SET is_named_account = ${effectiveIsNamed} WHERE id = ${userId}`;
+        await storage.executeOnNode('site_data', userNodeId, 'write', (sql) => sql`
+          UPDATE users SET is_named_account = ${effectiveIsNamed} WHERE id = ${userId}
+        `);
       }
 
       if (typeof parsed.data.isVerified === 'boolean') {
         effectiveIsVerified = parsed.data.isVerified;
         if (effectiveIsVerified !== oldIsVerified) {
-          await sql`UPDATE users SET is_verified = ${effectiveIsVerified} WHERE id = ${userId}`;
+          await storage.executeOnNode('site_data', userNodeId, 'write', (sql) => sql`
+            UPDATE users SET is_verified = ${effectiveIsVerified} WHERE id = ${userId}
+          `);
         }
       }
 
       if (effectiveIsNamed && (effectiveDisplayName !== oldDisplayName || effectiveIsNamed !== oldIsNamed || numberChanged)) {
         const initials = effectiveDisplayName.trim().slice(0, 1) || 'N';
-        await sql`
-          UPDATE contacts
-          SET nickname = ${effectiveDisplayName}
-          WHERE contact_user_id = ${userId} OR contact_numio_number = ${effectiveNumber}
-        `;
-        await sql`
-          UPDATE threads
-          SET name = ${effectiveDisplayName},
-              initials = ${initials},
-              subtitle = 'حساب بالاسم'
-          WHERE peer_user_id = ${userId} OR peer_numio_number = ${effectiveNumber}
-        `;
+        await storage.queryAll(
+          'site_data',
+          async (sql) => {
+            await sql`
+              UPDATE contacts
+              SET nickname = ${effectiveDisplayName}
+              WHERE contact_user_id = ${userId} OR contact_numio_number = ${effectiveNumber}
+            `;
+            await sql`
+              UPDATE threads
+              SET name = ${effectiveDisplayName},
+                  initials = ${initials},
+                  subtitle = 'حساب بالاسم'
+              WHERE peer_user_id = ${userId} OR peer_numio_number = ${effectiveNumber}
+            `;
+            return true;
+          },
+          { strict: false, kind: 'write' }
+        );
       } else if (!effectiveIsNamed && oldIsNamed) {
-        await sql`
-          UPDATE threads
-          SET subtitle = COALESCE(peer_numio_number, subtitle)
-          WHERE peer_user_id = ${userId} OR peer_numio_number = ${effectiveNumber}
-        `;
+        await storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            UPDATE threads
+            SET subtitle = COALESCE(peer_numio_number, subtitle)
+            WHERE peer_user_id = ${userId} OR peer_numio_number = ${effectiveNumber}
+          `,
+          { strict: false, kind: 'write' }
+        );
       }
 
       if (typeof parsed.data.isBanned === 'boolean') {
         if (parsed.data.isBanned) {
-          await sql`
+          await storage.executeOnNode('site_data', userNodeId, 'write', (sql) => sql`
             UPDATE users
             SET is_banned = TRUE,
                 ban_reason = ${parsed.data.banReason ?? null},
                 banned_at = NOW()
             WHERE id = ${userId}
-          `;
-          await sql`DELETE FROM sessions WHERE user_id = ${userId}`;
+          `);
+          await storage.queryAll(
+            'site_data',
+            (sql) => sql`DELETE FROM sessions WHERE user_id = ${userId}`,
+            { strict: false, kind: 'write' }
+          );
           realtime.disconnectUser(userId);
         } else {
-          await sql`
+          await storage.executeOnNode('site_data', userNodeId, 'write', (sql) => sql`
             UPDATE users
             SET is_banned = FALSE, ban_reason = NULL, banned_at = NULL
             WHERE id = ${userId}
-          `;
+          `);
         }
       }
 
       if (parsed.data.disableTwoFactor) {
-        await sql`
+        await storage.executeOnNode('site_data', userNodeId, 'write', (sql) => sql`
           UPDATE users
           SET totp_enabled = FALSE, totp_secret_encrypted = NULL, totp_pending_secret_encrypted = NULL
           WHERE id = ${userId}
-        `;
+        `);
       }
 
       if (parsed.data.newPassword) {
         const hash = await hashPassword(parsed.data.newPassword);
-        await sql`UPDATE users SET password_hash = ${hash} WHERE id = ${userId}`;
-        await sql`DELETE FROM sessions WHERE user_id = ${userId}`;
+        await storage.executeOnNode('site_data', userNodeId, 'write', (sql) => sql`
+          UPDATE users SET password_hash = ${hash} WHERE id = ${userId}
+        `);
+        await storage.queryAll(
+          'site_data',
+          (sql) => sql`DELETE FROM sessions WHERE user_id = ${userId}`,
+          { strict: false, kind: 'write' }
+        );
         realtime.disconnectUser(userId);
       }
 
@@ -3904,11 +4632,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         isVerified: effectiveIsVerified,
       });
     } catch (err) {
-      const pgCode =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: unknown }).code)
-          : '';
-      if (pgCode === '23505') {
+      if (getSafePgCode(err) === '23505') {
         res.status(409).json({ error: 'الرقم الجديد مستخدم بالفعل لحساب آخر.' });
         return;
       }
@@ -3927,18 +4651,22 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
 
       try {
-        const sql = getSql();
-        const rows = await sql`SELECT numio_number FROM users WHERE id = ${userId} LIMIT 1`;
-        if (rows.length === 0) {
+        await ensureSchema();
+        const found = await findUserById(userId);
+        if (!found) {
           res.status(404).json({ error: 'المستخدم غير موجود.' });
           return;
         }
-        await sql`DELETE FROM sessions WHERE user_id = ${userId}`;
+        await getStorageManager().queryAll(
+          'site_data',
+          (sql) => sql`DELETE FROM sessions WHERE user_id = ${userId}`,
+          { strict: false, kind: 'write' }
+        );
         realtime.disconnectUser(userId);
         await writeAdminAuditLog({
           actorLabel: adminActorLabel(req),
           action: 'إنهاء جلسات مستخدم',
-          target: String(rows[0].numio_number ?? userId),
+          target: String(found.row.numio_number ?? userId),
         });
         res.json({ ok: true });
       } catch (err) {
@@ -3955,20 +4683,29 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
-      const targetRows = await sql`SELECT numio_number FROM users WHERE id = ${userId} LIMIT 1`;
-      if (targetRows.length === 0) {
+      await ensureSchema();
+      const storage = getStorageManager();
+      const found = await findUserById(userId);
+      if (!found) {
         res.status(404).json({ error: 'المستخدم غير موجود.' });
         return;
       }
-      const targetNum = String(targetRows[0].numio_number ?? '');
+      const targetNum = String(found.row.numio_number ?? '');
       if (isAdminNumber(targetNum)) {
         res.status(400).json({ error: 'لا يمكن حذف حساب الإدارة الرئيسي.' });
         return;
       }
 
       realtime.disconnectUser(userId);
-      await sql`DELETE FROM users WHERE id = ${userId}`;
+      await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
+        DELETE FROM users WHERE id = ${userId}
+      `);
+      await storage.queryAll(
+        'site_data',
+        (sql) => sql`DELETE FROM sessions WHERE user_id = ${userId}`,
+        { strict: false, kind: 'write' }
+      );
+      await storage.getRegistry().markDeleted('site_data', 'user', userId).catch(() => {});
       await writeAdminAuditLog({
         actorLabel: adminActorLabel(req),
         action: 'حذف حساب نهائياً',
@@ -3984,51 +4721,82 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     const search = String(req.query.search ?? '').trim().slice(0, 80);
     const kind = String(req.query.kind ?? 'all');
     const limit = Math.min(100, Math.max(10, Number(req.query.limit ?? 40) || 40));
-    const pattern = `%${search}%`;
 
     try {
-      const sql = getSql();
-      const rows = await sql`
-        SELECT
-          m.id, m.thread_id, m.sender, m.body, m.is_read, m.deleted_for_all, m.created_at,
-          u.numio_number AS owner_number,
-          t.peer_numio_number,
-          t.name AS thread_name,
-          a.kind AS att_kind,
-          a.original_name AS att_name
-        FROM messages m
-        INNER JOIN threads t ON t.id = m.thread_id
-        LEFT JOIN users u ON u.id = t.owner_user_id
-        LEFT JOIN message_attachments a ON a.id = m.attachment_id
-        WHERE t.owner_user_id IS NOT NULL
-          AND (${search} = '' OR m.body ILIKE ${pattern} OR COALESCE(u.numio_number, '') ILIKE ${pattern} OR COALESCE(t.peer_numio_number, '') ILIKE ${pattern})
-          AND (
-            ${kind} = 'all'
-            OR (${kind} = 'deleted' AND m.deleted_for_all = TRUE)
-            OR (${kind} = 'text' AND m.attachment_id IS NULL AND m.deleted_for_all = FALSE)
-            OR (${kind} = 'image' AND a.kind = 'image')
-            OR (${kind} = 'file' AND a.kind = 'file')
-            OR (${kind} = 'audio' AND a.kind = 'audio')
-          )
-        ORDER BY m.created_at DESC
-        LIMIT ${limit}
-      `;
-      res.json({
-        messages: rows.map((r) => ({
-          id: String(r.id),
-          threadId: String(r.thread_id),
-          threadName: String(r.thread_name ?? ''),
-          ownerNumber: r.owner_number ? String(r.owner_number) : 'معاينة',
-          peerNumber: r.peer_numio_number ? String(r.peer_numio_number) : null,
-          sender: r.sender === 'me' ? 'me' : 'them',
-          body: String(r.body ?? ''),
-          isRead: Boolean(r.is_read),
-          deletedForAll: Boolean(r.deleted_for_all),
-          attKind: r.att_kind ? String(r.att_kind) : null,
-          attName: r.att_name ? String(r.att_name) : null,
-          createdAt: String(r.created_at),
-        })),
-      });
+      await ensureSchema();
+      const storage = getStorageManager();
+      const { results } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT
+            m.id, m.thread_id, m.sender, m.body, m.is_read, m.deleted_for_all, m.created_at,
+            m.attachment_id, t.owner_user_id, t.peer_numio_number, t.name AS thread_name
+          FROM messages m
+          INNER JOIN threads t ON t.id = m.thread_id
+          WHERE t.owner_user_id IS NOT NULL
+            AND (
+              ${kind} = 'all'
+              OR (${kind} = 'deleted' AND m.deleted_for_all = TRUE)
+              OR (${kind} = 'text' AND m.attachment_id IS NULL AND m.deleted_for_all = FALSE)
+              OR (${kind} IN ('image', 'file', 'audio') AND m.attachment_id IS NOT NULL)
+            )
+          ORDER BY m.created_at DESC
+          LIMIT ${Math.max(limit * 2, 100)}
+        `,
+        { strict: false }
+      );
+
+      const rawRows: DbRow[] = [];
+      const seen = new Set<string>();
+      for (const rs of results) {
+        for (const r of rs.value) {
+          const id = String(r.id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          rawRows.push(r as DbRow);
+        }
+      }
+
+      const [usersMap, attMap] = await Promise.all([
+        fetchUsersMapByIds(rawRows.map((r) => String(r.owner_user_id ?? '')).filter(Boolean)),
+        fetchAttachmentMetaMap(rawRows.map((r) => String(r.attachment_id ?? '')).filter(Boolean)),
+      ]);
+
+      const searchLower = search.toLowerCase();
+      const filtered = rawRows
+        .map((r) => {
+          const owner = r.owner_user_id ? usersMap.get(String(r.owner_user_id)) : undefined;
+          const att = r.attachment_id ? attMap.get(String(r.attachment_id)) : undefined;
+          return {
+            id: String(r.id),
+            threadId: String(r.thread_id),
+            threadName: String(r.thread_name ?? ''),
+            ownerNumber: owner?.numio_number ? String(owner.numio_number) : 'معاينة',
+            peerNumber: r.peer_numio_number ? String(r.peer_numio_number) : null,
+            sender: r.sender === 'me' ? 'me' : 'them',
+            body: String(r.body ?? ''),
+            isRead: Boolean(r.is_read),
+            deletedForAll: Boolean(r.deleted_for_all),
+            attKind: att?.kind ? String(att.kind) : null,
+            attName: att?.original_name ? String(att.original_name) : null,
+            createdAt: String(r.created_at),
+          };
+        })
+        .filter((m) => {
+          if (kind === 'image' || kind === 'file' || kind === 'audio') {
+            if (m.attKind !== kind) return false;
+          }
+          if (!searchLower) return true;
+          return (
+            m.body.toLowerCase().includes(searchLower) ||
+            m.ownerNumber.toLowerCase().includes(searchLower) ||
+            (m.peerNumber ?? '').toLowerCase().includes(searchLower)
+          );
+        })
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .slice(0, limit);
+
+      res.json({ messages: filtered });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحميل الرسائل.');
     }
@@ -4042,20 +4810,29 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
-      const updated = await sql`
-        UPDATE messages
-        SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
-        WHERE id = ${messageId} OR source_message_id = ${messageId}
-        RETURNING id, thread_id, user_id
-      `;
-      for (const r of updated) {
-        const uid = r.user_id ? String(r.user_id) : '';
-        const tid = String(r.thread_id ?? '');
-        const mid = String(r.id ?? '');
-        await sql`UPDATE threads SET pinned_message_id = NULL WHERE id = ${tid} AND pinned_message_id = ${mid}`;
-        if (uid) {
-          realtime.broadcastMessageDeleted({ userId: uid, threadId: tid, messageId: mid, mode: 'everyone' });
+      await ensureSchema();
+      const storage = getStorageManager();
+      const updatedRes = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          UPDATE messages
+          SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
+          WHERE id = ${messageId} OR source_message_id = ${messageId}
+          RETURNING id, thread_id, user_id
+        `,
+        { strict: false, kind: 'write' }
+      );
+      for (const rs of updatedRes.results) {
+        for (const r of rs.value) {
+          const uid = r.user_id ? String(r.user_id) : '';
+          const tid = String(r.thread_id ?? '');
+          const mid = String(r.id ?? '');
+          await storage.executeOnNode('site_data', rs.nodeId, 'write', (sql) => sql`
+            UPDATE threads SET pinned_message_id = NULL WHERE id = ${tid} AND pinned_message_id = ${mid}
+          `);
+          if (uid) {
+            realtime.broadcastMessageDeleted({ userId: uid, threadId: tid, messageId: mid, mode: 'everyone' });
+          }
         }
       }
       await writeAdminAuditLog({
@@ -4071,34 +4848,67 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   app.get('/api/admin/threads', requireAdmin, async (req: Request, res: Response) => {
     const search = String(req.query.search ?? '').trim().slice(0, 80);
-    const pattern = `%${search}%`;
+    const searchLower = search.toLowerCase();
     try {
-      const sql = getSql();
-      const rows = await sql`
-        SELECT
-          t.id, t.name, t.peer_numio_number, t.pinned_message_id, t.created_at,
-          u.numio_number AS owner_number,
-          (SELECT COUNT(*)::int FROM messages m WHERE m.thread_id = t.id) AS messages_count,
-          (SELECT MAX(m.created_at) FROM messages m WHERE m.thread_id = t.id) AS last_message_at
-        FROM threads t
-        LEFT JOIN users u ON u.id = t.owner_user_id
-        WHERE t.owner_user_id IS NOT NULL
-          AND (${search} = '' OR t.name ILIKE ${pattern} OR COALESCE(u.numio_number, '') ILIKE ${pattern} OR COALESCE(t.peer_numio_number, '') ILIKE ${pattern})
-        ORDER BY last_message_at DESC NULLS LAST, t.created_at DESC
-        LIMIT 60
-      `;
-      res.json({
-        threads: rows.map((r) => ({
-          id: String(r.id),
-          name: String(r.name ?? ''),
-          ownerNumber: r.owner_number ? String(r.owner_number) : '',
-          peerNumber: r.peer_numio_number ? String(r.peer_numio_number) : null,
-          hasPin: Boolean(r.pinned_message_id),
-          messagesCount: Number(r.messages_count ?? 0),
-          lastMessageAt: r.last_message_at ? String(r.last_message_at) : null,
-          createdAt: String(r.created_at),
-        })),
-      });
+      await ensureSchema();
+      const storage = getStorageManager();
+      const { results } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT
+            t.id, t.name, t.owner_user_id, t.peer_numio_number, t.pinned_message_id, t.created_at,
+            (SELECT COUNT(*)::int FROM messages m WHERE m.thread_id = t.id) AS messages_count,
+            (SELECT MAX(m.created_at) FROM messages m WHERE m.thread_id = t.id) AS last_message_at
+          FROM threads t
+          WHERE t.owner_user_id IS NOT NULL
+          ORDER BY last_message_at DESC NULLS LAST, t.created_at DESC
+          LIMIT 60
+        `,
+        { strict: false }
+      );
+      const rawRows: DbRow[] = [];
+      const seen = new Set<string>();
+      for (const rs of results) {
+        for (const r of rs.value) {
+          const id = String(r.id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          rawRows.push(r as DbRow);
+        }
+      }
+      const usersMap = await fetchUsersMapByIds(
+        rawRows.map((r) => String(r.owner_user_id ?? '')).filter(Boolean)
+      );
+      const threads = rawRows
+        .map((r) => {
+          const owner = r.owner_user_id ? usersMap.get(String(r.owner_user_id)) : undefined;
+          return {
+            id: String(r.id),
+            name: String(r.name ?? ''),
+            ownerNumber: owner?.numio_number ? String(owner.numio_number) : '',
+            peerNumber: r.peer_numio_number ? String(r.peer_numio_number) : null,
+            hasPin: Boolean(r.pinned_message_id),
+            messagesCount: Number(r.messages_count ?? 0),
+            lastMessageAt: r.last_message_at ? String(r.last_message_at) : null,
+            createdAt: String(r.created_at),
+          };
+        })
+        .filter((t) => {
+          if (!searchLower) return true;
+          return (
+            t.name.toLowerCase().includes(searchLower) ||
+            t.ownerNumber.toLowerCase().includes(searchLower) ||
+            (t.peerNumber ?? '').toLowerCase().includes(searchLower)
+          );
+        })
+        .sort((a, b) => {
+          const ta = new Date(a.lastMessageAt ?? a.createdAt).getTime();
+          const tb = new Date(b.lastMessageAt ?? b.createdAt).getTime();
+          return tb - ta;
+        })
+        .slice(0, 60);
+
+      res.json({ threads });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحميل المحادثات.');
     }
@@ -4111,12 +4921,17 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       return;
     }
     try {
-      const sql = getSql();
-      const deleted = await sql`
-        DELETE FROM threads WHERE id = ${threadId} RETURNING id, owner_user_id
-      `;
-      if (deleted.length > 0 && deleted[0].owner_user_id) {
-        realtime.broadcastThreadDeleted({ userId: String(deleted[0].owner_user_id), threadId });
+      await ensureSchema();
+      const storage = getStorageManager();
+      const found = await findThreadById(threadId);
+      if (found) {
+        const deleted = await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
+          DELETE FROM threads WHERE id = ${threadId} RETURNING id, owner_user_id
+        `);
+        if (deleted.length > 0 && deleted[0].owner_user_id) {
+          realtime.broadcastThreadDeleted({ userId: String(deleted[0].owner_user_id), threadId });
+        }
+        await storage.getRegistry().markDeleted('site_data', Boolean(found.row.is_group) ? 'group' : 'thread', threadId).catch(() => {});
       }
       await writeAdminAuditLog({
         actorLabel: adminActorLabel(req),
@@ -4131,26 +4946,50 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   app.get('/api/admin/attachments', requireAdmin, async (_req: Request, res: Response) => {
     try {
-      const sql = getSql();
-      const rows = await sql`
-        SELECT a.id, a.kind, a.original_name, a.mime_type, a.size_bytes, a.duration_sec, a.created_at,
-               u.numio_number AS owner_number
-        FROM message_attachments a
-        LEFT JOIN users u ON u.id = a.owner_user_id
-        ORDER BY a.created_at DESC
-        LIMIT 80
-      `;
+      await ensureSchema();
+      const storage = getStorageManager();
+      const { results } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT id, owner_user_id, kind, original_name, mime_type, size_bytes, duration_sec,
+                 media_object_id, media_shard_id, created_at
+          FROM message_attachments
+          ORDER BY created_at DESC
+          LIMIT 80
+        `,
+        { strict: false }
+      );
+      const rawRows: DbRow[] = [];
+      const seen = new Set<string>();
+      for (const rs of results) {
+        for (const r of rs.value) {
+          const id = String(r.id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          rawRows.push(r as DbRow);
+        }
+      }
+      rawRows.sort(
+        (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
+      );
+      const usersMap = await fetchUsersMapByIds(
+        rawRows.map((r) => String(r.owner_user_id ?? '')).filter(Boolean)
+      );
       res.json({
-        attachments: rows.map((r) => ({
-          id: String(r.id),
-          kind: String(r.kind),
-          name: String(r.original_name),
-          mimeType: String(r.mime_type),
-          sizeBytes: Number(r.size_bytes ?? 0),
-          durationSec: r.duration_sec !== null ? Number(r.duration_sec) : null,
-          ownerNumber: r.owner_number ? String(r.owner_number) : '',
-          createdAt: String(r.created_at),
-        })),
+        attachments: rawRows.slice(0, 80).map((r) => {
+          const owner = r.owner_user_id ? usersMap.get(String(r.owner_user_id)) : undefined;
+          return {
+            id: String(r.id),
+            kind: String(r.kind),
+            name: String(r.original_name),
+            mimeType: String(r.mime_type),
+            sizeBytes: Number(r.size_bytes ?? 0),
+            durationSec: r.duration_sec !== null && r.duration_sec !== undefined ? Number(r.duration_sec) : null,
+            ownerNumber: owner?.numio_number ? String(owner.numio_number) : '',
+            mediaShardId: r.media_shard_id ? String(r.media_shard_id) : null,
+            createdAt: String(r.created_at),
+          };
+        }),
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحميل المرفقات.');
@@ -4165,24 +5004,34 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const sql = getSql();
-      const rows = (await sql`
-        SELECT kind, original_name, mime_type, content_base64
-        FROM message_attachments
-        WHERE id = ${attId}
-        LIMIT 1
-      `) as Array<Record<string, unknown>>;
-
-      if (rows.length === 0) {
+      const found = await findAttachmentById(attId);
+      if (!found) {
         res.status(404).json({ error: 'المرفق غير موجود أو تم حذفه من التخزين.' });
         return;
       }
 
-      const row = rows[0];
+      const row = found.row;
       const kind = String(row.kind);
       const fileName = String(row.original_name);
       const mimeType = String(row.mime_type);
-      const bytes = Buffer.from(String(row.content_base64), 'base64');
+      let bytes: Buffer;
+      if (row.media_object_id) {
+        const media = await getStorageManager().readMedia({
+          poolGroup: 'site_media',
+          objectId: String(row.media_object_id),
+        });
+        if (!media) {
+          res.status(404).json({ error: 'ملف المرفق غير موجود في مستودع الوسائط.' });
+          return;
+        }
+        bytes = media.buffer;
+      } else if (row.content_base64) {
+        bytes = Buffer.from(String(row.content_base64), 'base64');
+      } else {
+        res.status(404).json({ error: 'المرفق غير موجود أو تم حذفه من التخزين.' });
+        return;
+      }
+
       const forceDownload = String(req.query.download ?? '') === '1';
       const inline = !forceDownload && (kind === 'image' || kind === 'audio');
 
@@ -4204,8 +5053,26 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       return;
     }
     try {
-      const sql = getSql();
-      await sql`DELETE FROM message_attachments WHERE id = ${attId}`;
+      await ensureSchema();
+      const storage = getStorageManager();
+      const found = await findAttachmentById(attId);
+      const mediaObjectId = found?.row.media_object_id ? String(found.row.media_object_id) : null;
+      if (found) {
+        await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
+          DELETE FROM message_attachments WHERE id = ${attId}
+        `);
+        await storage.getRegistry().markDeleted('site_data', 'attachment', attId).catch(() => {});
+      }
+      if (mediaObjectId && storage.isPoolConfigured('site_media')) {
+        const refCheck = await storage.queryAll(
+          'site_data',
+          (sql) => sql`SELECT 1 FROM message_attachments WHERE media_object_id = ${mediaObjectId} LIMIT 1`,
+          { strict: false }
+        );
+        if (!refCheck.results.some((r) => r.value.length > 0)) {
+          await storage.deleteMedia({ poolGroup: 'site_media', objectId: mediaObjectId }).catch(() => {});
+        }
+      }
       await writeAdminAuditLog({
         actorLabel: adminActorLabel(req),
         action: 'حذف مرفق',
@@ -4219,23 +5086,45 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   app.get('/api/admin/blocks', requireAdmin, async (_req: Request, res: Response) => {
     try {
-      const sql = getSql();
-      const rows = await sql`
-        SELECT b.id, b.blocked_numio_number, b.display_label, b.created_at,
-               u.numio_number AS blocker_number
-        FROM blocked_users b
-        LEFT JOIN users u ON u.id = b.blocker_user_id
-        ORDER BY b.created_at DESC
-        LIMIT 100
-      `;
+      await ensureSchema();
+      const storage = getStorageManager();
+      const { results } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT id, blocker_user_id, blocked_numio_number, display_label, created_at
+          FROM blocked_users
+          ORDER BY created_at DESC
+          LIMIT 100
+        `,
+        { strict: false }
+      );
+      const rawRows: DbRow[] = [];
+      const seen = new Set<string>();
+      for (const rs of results) {
+        for (const r of rs.value) {
+          const id = String(r.id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          rawRows.push(r as DbRow);
+        }
+      }
+      rawRows.sort(
+        (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
+      );
+      const usersMap = await fetchUsersMapByIds(
+        rawRows.map((r) => String(r.blocker_user_id ?? '')).filter(Boolean)
+      );
       res.json({
-        blocks: rows.map((r) => ({
-          id: String(r.id),
-          blockerNumber: r.blocker_number ? String(r.blocker_number) : '',
-          blockedNumber: String(r.blocked_numio_number),
-          label: r.display_label ? String(r.display_label) : null,
-          createdAt: String(r.created_at),
-        })),
+        blocks: rawRows.slice(0, 100).map((r) => {
+          const blocker = r.blocker_user_id ? usersMap.get(String(r.blocker_user_id)) : undefined;
+          return {
+            id: String(r.id),
+            blockerNumber: blocker?.numio_number ? String(blocker.numio_number) : '',
+            blockedNumber: String(r.blocked_numio_number),
+            label: r.display_label ? String(r.display_label) : null,
+            createdAt: String(r.created_at),
+          };
+        }),
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحميل قائمة الحظر.');
@@ -4249,8 +5138,14 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       return;
     }
     try {
-      const sql = getSql();
-      await sql`DELETE FROM blocked_users WHERE id = ${blockId}`;
+      await ensureSchema();
+      const storage = getStorageManager();
+      await storage.queryAll(
+        'site_data',
+        (sql) => sql`DELETE FROM blocked_users WHERE id = ${blockId}`,
+        { strict: false, kind: 'write' }
+      );
+      await storage.getRegistry().markDeleted('site_data', 'block', blockId).catch(() => {});
       await writeAdminAuditLog({
         actorLabel: adminActorLabel(req),
         action: 'إزالة حظر بين مستخدمين',
@@ -4264,27 +5159,51 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   app.get('/api/admin/calls', requireAdmin, async (_req: Request, res: Response) => {
     try {
-      const sql = getSql();
-      const rows = await sql`
-        SELECT c.id, c.call_type, c.status, c.duration_sec, c.created_at,
-               u1.numio_number AS caller_number,
-               u2.numio_number AS callee_number
-        FROM call_logs c
-        LEFT JOIN users u1 ON u1.id = c.caller_user_id
-        LEFT JOIN users u2 ON u2.id = c.callee_user_id
-        ORDER BY c.created_at DESC
-        LIMIT 80
-      `;
+      await ensureSchema();
+      const storage = getStorageManager();
+      const { results } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT id, caller_user_id, callee_user_id, call_type, status, duration_sec, created_at
+          FROM call_logs
+          ORDER BY created_at DESC
+          LIMIT 80
+        `,
+        { strict: false }
+      );
+      const rawRows: DbRow[] = [];
+      const seen = new Set<string>();
+      for (const rs of results) {
+        for (const r of rs.value) {
+          const id = String(r.id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          rawRows.push(r as DbRow);
+        }
+      }
+      rawRows.sort(
+        (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
+      );
+      const userIds: string[] = [];
+      for (const r of rawRows) {
+        if (r.caller_user_id) userIds.push(String(r.caller_user_id));
+        if (r.callee_user_id) userIds.push(String(r.callee_user_id));
+      }
+      const usersMap = await fetchUsersMapByIds(userIds);
       res.json({
-        calls: rows.map((r) => ({
-          id: String(r.id),
-          callType: String(r.call_type),
-          status: String(r.status),
-          durationSec: Number(r.duration_sec ?? 0),
-          callerNumber: r.caller_number ? String(r.caller_number) : '—',
-          calleeNumber: r.callee_number ? String(r.callee_number) : '—',
-          createdAt: String(r.created_at),
-        })),
+        calls: rawRows.slice(0, 80).map((r) => {
+          const caller = r.caller_user_id ? usersMap.get(String(r.caller_user_id)) : undefined;
+          const callee = r.callee_user_id ? usersMap.get(String(r.callee_user_id)) : undefined;
+          return {
+            id: String(r.id),
+            callType: String(r.call_type),
+            status: String(r.status),
+            durationSec: Number(r.duration_sec ?? 0),
+            callerNumber: caller?.numio_number ? String(caller.numio_number) : '—',
+            calleeNumber: callee?.numio_number ? String(callee.numio_number) : '—',
+            createdAt: String(r.created_at),
+          };
+        }),
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحميل سجل المكالمات.');
@@ -4293,28 +5212,53 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   app.get('/api/admin/sessions', requireAdmin, async (req: Request, res: Response) => {
     try {
-      const sql = getSql();
-      const rows = await sql`
-        SELECT s.id, s.user_id, s.last_active_at, s.created_at,
-               u.numio_number, u.display_name
-        FROM sessions s
-        INNER JOIN users u ON u.id = s.user_id
-        WHERE s.revoked_at IS NULL AND s.expires_at > NOW()
-        ORDER BY s.last_active_at DESC
-        LIMIT 100
-      `;
+      await ensureSchema();
+      const storage = getStorageManager();
+      const { results } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT id, user_id, last_active_at, created_at
+          FROM sessions
+          WHERE revoked_at IS NULL AND expires_at > NOW()
+          ORDER BY last_active_at DESC
+          LIMIT 100
+        `,
+        { strict: false }
+      );
+      const rawRows: DbRow[] = [];
+      const seen = new Set<string>();
+      for (const rs of results) {
+        for (const r of rs.value) {
+          const id = String(r.id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          rawRows.push(r as DbRow);
+        }
+      }
+      rawRows.sort(
+        (a, b) =>
+          new Date(String(b.last_active_at)).getTime() - new Date(String(a.last_active_at)).getTime()
+      );
+      const usersMap = await fetchUsersMapByIds(
+        rawRows.map((r) => String(r.user_id ?? '')).filter(Boolean)
+      );
       res.json({
-        sessions: rows.map((r) => ({
-          id: String(r.id),
-          userId: String(r.user_id),
-          numioNumber: String(r.numio_number ?? ''),
-          displayName: String(r.display_name ?? ''),
-          isCurrent: Boolean(req.sessionId && req.sessionId === String(r.id)),
-          isAdmin: isAdminNumber(String(r.numio_number ?? '')),
-          onlineNow: realtime.isUserOnline(String(r.user_id)),
-          lastActiveAt: String(r.last_active_at),
-          createdAt: String(r.created_at),
-        })),
+        sessions: rawRows.slice(0, 100).map((r) => {
+          const uid = String(r.user_id);
+          const u = usersMap.get(uid);
+          const num = u?.numio_number ? String(u.numio_number) : '';
+          return {
+            id: String(r.id),
+            userId: uid,
+            numioNumber: num,
+            displayName: u?.display_name ? String(u.display_name) : '',
+            isCurrent: Boolean(req.sessionId && req.sessionId === String(r.id)),
+            isAdmin: isAdminNumber(num),
+            onlineNow: realtime.isUserOnline(uid),
+            lastActiveAt: String(r.last_active_at),
+            createdAt: String(r.created_at),
+          };
+        }),
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحميل الجلسات النشطة.');
@@ -4328,11 +5272,19 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       return;
     }
     try {
-      const sql = getSql();
-      const deleted = await sql`DELETE FROM sessions WHERE id = ${sid} RETURNING user_id`;
-      if (deleted.length > 0 && deleted[0].user_id) {
-        realtime.disconnectUser(String(deleted[0].user_id));
+      await ensureSchema();
+      const storage = getStorageManager();
+      const delRes = await storage.queryAll(
+        'site_data',
+        (sql) => sql`DELETE FROM sessions WHERE id = ${sid} RETURNING user_id`,
+        { strict: false, kind: 'write' }
+      );
+      for (const rs of delRes.results) {
+        for (const r of rs.value) {
+          if (r.user_id) realtime.disconnectUser(String(r.user_id));
+        }
       }
+      await storage.getRegistry().markDeleted('site_data', 'session', sid).catch(() => {});
       await writeAdminAuditLog({
         actorLabel: adminActorLabel(req),
         action: 'إنهاء جلسة محددة',
@@ -4346,11 +5298,21 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   app.post('/api/admin/sessions/revoke-all', requireAdmin, async (req: Request, res: Response) => {
     try {
-      const sql = getSql();
+      await ensureSchema();
+      const storage = getStorageManager();
       if (req.sessionId) {
-        await sql`DELETE FROM sessions WHERE id <> ${req.sessionId}`;
+        const keepId = req.sessionId;
+        await storage.queryAll(
+          'site_data',
+          (sql) => sql`DELETE FROM sessions WHERE id <> ${keepId}`,
+          { strict: false, kind: 'write' }
+        );
       } else {
-        await sql`DELETE FROM sessions`;
+        await storage.queryAll(
+          'site_data',
+          (sql) => sql`DELETE FROM sessions`,
+          { strict: false, kind: 'write' }
+        );
       }
       await writeAdminAuditLog({
         actorLabel: adminActorLabel(req),
@@ -4416,15 +5378,36 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   app.get('/api/admin/logs', requireAdmin, async (_req: Request, res: Response) => {
     try {
-      const sql = getSql();
-      const rows = await sql`
-        SELECT id, actor_label, action, target, details, created_at
-        FROM admin_audit_logs
-        ORDER BY created_at DESC
-        LIMIT 120
-      `;
+      if (!isPanelDatabaseConfigured()) {
+        res.status(503).json({ error: getStorageUnavailableMessage('panel_data') });
+        return;
+      }
+      await ensurePanelSchema();
+      const { results } = await getStorageManager().queryAll(
+        'panel_data',
+        (sql) => sql`
+          SELECT id, actor_label, action, target, details, created_at
+          FROM admin_audit_logs
+          ORDER BY created_at DESC
+          LIMIT 120
+        `,
+        { strict: false }
+      );
+      const rows: DbRow[] = [];
+      const seen = new Set<string>();
+      for (const rs of results) {
+        for (const r of rs.value) {
+          const id = String(r.id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          rows.push(r as DbRow);
+        }
+      }
+      rows.sort(
+        (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
+      );
       res.json({
-        logs: rows.map((l) => ({
+        logs: rows.slice(0, 120).map((l) => ({
           id: String(l.id),
           actorLabel: String(l.actor_label),
           action: String(l.action),
@@ -4448,80 +5431,126 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     const likePattern = search ? `%${search}%` : '';
 
     try {
-      await ensureSchema();
-      const sql = getSql();
+      if (!isPanelDatabaseConfigured()) {
+        res.status(503).json({ error: getStorageUnavailableMessage('panel_data') });
+        return;
+      }
+      await ensurePanelSchema();
+      const storage = getStorageManager();
 
-      const [userRows, countRows, itemRows] = await Promise.all([
-        sql`
-          SELECT
-            owner_numio_number,
-            COALESCE(MAX(NULLIF(BTRIM(owner_display_name), '')), owner_numio_number) AS owner_display_name,
-            COUNT(*)::int AS total,
-            COUNT(*) FILTER (WHERE item_type = 'message')::int AS messages,
-            COUNT(*) FILTER (WHERE item_type = 'thread')::int AS threads,
-            COUNT(*) FILTER (WHERE item_type = 'call')::int AS calls,
-            MAX(deleted_at) AS latest_deleted_at
-          FROM admin_trash
-          GROUP BY owner_numio_number
-          ORDER BY MAX(deleted_at) DESC
-        `,
-        sql`
-          SELECT
-            COUNT(*)::int AS total,
-            COUNT(*) FILTER (WHERE item_type = 'message')::int AS messages,
-            COUNT(*) FILTER (WHERE item_type = 'thread')::int AS threads,
-            COUNT(*) FILTER (WHERE item_type = 'call')::int AS calls,
-            COUNT(DISTINCT owner_numio_number)::int AS users_count
-          FROM admin_trash
-        `,
-        sql`
-          SELECT
-            id,
-            owner_user_id,
-            owner_numio_number,
-            owner_display_name,
-            item_type,
-            title,
-            peer_numio_number,
-            peer_name,
-            payload,
-            deleted_at
-          FROM admin_trash
-          WHERE (${ownerFilter} = '' OR owner_numio_number = ${ownerFilter})
-            AND (${typeFilter} = '' OR item_type = ${typeFilter})
-            AND (
-              ${likePattern} = ''
-              OR owner_numio_number ILIKE ${likePattern}
-              OR owner_display_name ILIKE ${likePattern}
-              OR title ILIKE ${likePattern}
-              OR COALESCE(peer_numio_number, '') ILIKE ${likePattern}
-              OR COALESCE(peer_name, '') ILIKE ${likePattern}
-              OR payload::text ILIKE ${likePattern}
-            )
-          ORDER BY owner_numio_number ASC, deleted_at DESC
-          LIMIT 500
-        `,
+      const [userRes, itemRes] = await Promise.all([
+        storage.queryAll(
+          'panel_data',
+          (sql) => sql`
+            SELECT
+              owner_numio_number,
+              COALESCE(MAX(NULLIF(BTRIM(owner_display_name), '')), owner_numio_number) AS owner_display_name,
+              COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE item_type = 'message')::int AS messages,
+              COUNT(*) FILTER (WHERE item_type = 'thread')::int AS threads,
+              COUNT(*) FILTER (WHERE item_type = 'call')::int AS calls,
+              MAX(deleted_at) AS latest_deleted_at
+            FROM admin_trash
+            GROUP BY owner_numio_number
+          `,
+          { strict: false }
+        ),
+        storage.queryAll(
+          'panel_data',
+          (sql) => sql`
+            SELECT
+              id, owner_user_id, owner_numio_number, owner_display_name,
+              item_type, title, peer_numio_number, peer_name, payload, deleted_at
+            FROM admin_trash
+            WHERE (${ownerFilter} = '' OR owner_numio_number = ${ownerFilter})
+              AND (${typeFilter} = '' OR item_type = ${typeFilter})
+              AND (
+                ${likePattern} = ''
+                OR owner_numio_number ILIKE ${likePattern}
+                OR owner_display_name ILIKE ${likePattern}
+                OR title ILIKE ${likePattern}
+                OR COALESCE(peer_numio_number, '') ILIKE ${likePattern}
+                OR COALESCE(peer_name, '') ILIKE ${likePattern}
+                OR payload::text ILIKE ${likePattern}
+              )
+            ORDER BY owner_numio_number ASC, deleted_at DESC
+            LIMIT 500
+          `,
+          { strict: false }
+        ),
       ]);
 
-      const c = (countRows[0] ?? {}) as Record<string, unknown>;
+      const usersAgg = new Map<
+        string,
+        {
+          ownerNumioNumber: string;
+          ownerDisplayName: string;
+          total: number;
+          messages: number;
+          threads: number;
+          calls: number;
+          latestDeletedAt: string;
+        }
+      >();
+      let totalAll = 0;
+      let totalMessages = 0;
+      let totalThreads = 0;
+      let totalCalls = 0;
+
+      for (const rs of userRes.results) {
+        for (const u of rs.value) {
+          const num = String(u.owner_numio_number ?? '');
+          const prev = usersAgg.get(num);
+          const ts = toIsoTimestamp(u.latest_deleted_at);
+          const mCount = Number(u.messages ?? 0);
+          const tCount = Number(u.threads ?? 0);
+          const cCount = Number(u.calls ?? 0);
+          const rowTotal = Number(u.total ?? 0);
+          totalAll += rowTotal;
+          totalMessages += mCount;
+          totalThreads += tCount;
+          totalCalls += cCount;
+          usersAgg.set(num, {
+            ownerNumioNumber: num,
+            ownerDisplayName: String(u.owner_display_name ?? prev?.ownerDisplayName ?? num),
+            total: (prev?.total ?? 0) + rowTotal,
+            messages: (prev?.messages ?? 0) + mCount,
+            threads: (prev?.threads ?? 0) + tCount,
+            calls: (prev?.calls ?? 0) + cCount,
+            latestDeletedAt: prev && prev.latestDeletedAt > ts ? prev.latestDeletedAt : ts,
+          });
+        }
+      }
+
+      const items: DbRow[] = [];
+      const seenItems = new Set<string>();
+      for (const rs of itemRes.results) {
+        for (const row of rs.value) {
+          const id = String(row.id);
+          if (seenItems.has(id)) continue;
+          seenItems.add(id);
+          items.push(row as DbRow);
+        }
+      }
+      items.sort((a, b) => {
+        const oa = String(a.owner_numio_number ?? '');
+        const ob = String(b.owner_numio_number ?? '');
+        if (oa !== ob) return oa.localeCompare(ob);
+        return new Date(String(b.deleted_at)).getTime() - new Date(String(a.deleted_at)).getTime();
+      });
+
       res.json({
         counts: {
-          total: Number(c.total ?? 0),
-          messages: Number(c.messages ?? 0),
-          threads: Number(c.threads ?? 0),
-          calls: Number(c.calls ?? 0),
-          usersCount: Number(c.users_count ?? 0),
+          total: totalAll,
+          messages: totalMessages,
+          threads: totalThreads,
+          calls: totalCalls,
+          usersCount: usersAgg.size,
         },
-        users: (userRows as Array<Record<string, unknown>>).map((u) => ({
-          ownerNumioNumber: String(u.owner_numio_number ?? ''),
-          ownerDisplayName: String(u.owner_display_name ?? u.owner_numio_number ?? ''),
-          total: Number(u.total ?? 0),
-          messages: Number(u.messages ?? 0),
-          threads: Number(u.threads ?? 0),
-          calls: Number(u.calls ?? 0),
-          latestDeletedAt: toIsoTimestamp(u.latest_deleted_at),
-        })),
-        items: (itemRows as Array<Record<string, unknown>>).map((row) => ({
+        users: Array.from(usersAgg.values()).sort(
+          (a, b) => new Date(b.latestDeletedAt).getTime() - new Date(a.latestDeletedAt).getTime()
+        ),
+        items: items.slice(0, 500).map((row) => ({
           id: String(row.id),
           ownerUserId: row.owner_user_id ? String(row.owner_user_id) : null,
           ownerNumioNumber: String(row.owner_numio_number ?? ''),
@@ -4552,24 +5581,34 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      await ensureSchema();
-      const sql = getSql();
-      const deleted = (await sql`
-        DELETE FROM admin_trash
-        WHERE id = ${id}
-        RETURNING owner_numio_number, item_type
-      `) as Array<Record<string, unknown>>;
-
-      if (deleted.length === 0) {
+      if (!isPanelDatabaseConfigured()) {
+        res.status(503).json({ error: getStorageUnavailableMessage('panel_data') });
+        return;
+      }
+      await ensurePanelSchema();
+      const storage = getStorageManager();
+      const delRes = await storage.queryAll(
+        'panel_data',
+        (sql) => sql`
+          DELETE FROM admin_trash
+          WHERE id = ${id}
+          RETURNING owner_numio_number, item_type
+        `,
+        { strict: true, kind: 'write' }
+      );
+      const hit = delRes.results.find((r) => r.value.length > 0);
+      if (!hit) {
         res.status(404).json({ error: 'العنصر غير موجود في المهملات.' });
         return;
       }
+      const deletedRow = hit.value[0] as DbRow;
+      await storage.getRegistry().markDeleted('panel_data', 'admin_trash', id).catch(() => {});
 
       await writeAdminAuditLog({
         actorLabel: adminActorLabel(req),
         action: 'حذف نهائي من المهملات',
-        target: String(deleted[0].owner_numio_number ?? id),
-        details: `نوع العنصر: ${String(deleted[0].item_type ?? '')}`,
+        target: String(deletedRow.owner_numio_number ?? id),
+        details: `نوع العنصر: ${String(deletedRow.item_type ?? '')}`,
       });
       res.json({ ok: true });
     } catch (err) {
@@ -4582,8 +5621,12 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     const clearAll = String(req.query.all ?? '') === 'true';
 
     try {
-      await ensureSchema();
-      const sql = getSql();
+      if (!isPanelDatabaseConfigured()) {
+        res.status(503).json({ error: getStorageUnavailableMessage('panel_data') });
+        return;
+      }
+      await ensurePanelSchema();
+      const storage = getStorageManager();
 
       if (rawOwner) {
         const ownerNum = normalizeNumioNumber(rawOwner);
@@ -4591,35 +5634,40 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           res.status(400).json({ error: 'رقم المستخدم غير صالح.' });
           return;
         }
-        const deleted = (await sql`
-          DELETE FROM admin_trash
-          WHERE owner_numio_number = ${ownerNum}
-          RETURNING id
-        `) as Array<Record<string, unknown>>;
-
+        const delRes = await storage.queryAll(
+          'panel_data',
+          (sql) => sql`
+            DELETE FROM admin_trash
+            WHERE owner_numio_number = ${ownerNum}
+            RETURNING id
+          `,
+          { strict: true, kind: 'write' }
+        );
+        const deletedIds = delRes.results.flatMap((r) => r.value.map((row) => String(row.id)));
         await writeAdminAuditLog({
           actorLabel: adminActorLabel(req),
           action: 'تفريغ مهملات مستخدم',
           target: ownerNum,
-          details: `عدد العناصر المحذوفة نهائياً: ${deleted.length}`,
+          details: `عدد العناصر المحذوفة نهائياً: ${deletedIds.length}`,
         });
-        res.json({ ok: true, deletedCount: deleted.length });
+        res.json({ ok: true, deletedCount: deletedIds.length });
         return;
       }
 
       if (clearAll) {
-        const deleted = (await sql`
-          DELETE FROM admin_trash
-          RETURNING id
-        `) as Array<Record<string, unknown>>;
-
+        const delRes = await storage.queryAll(
+          'panel_data',
+          (sql) => sql`DELETE FROM admin_trash RETURNING id`,
+          { strict: true, kind: 'write' }
+        );
+        const deletedCount = delRes.results.reduce((acc, r) => acc + r.value.length, 0);
         await writeAdminAuditLog({
           actorLabel: adminActorLabel(req),
           action: 'إفراغ سلة المهملات بالكامل',
           target: 'all',
-          details: `عدد العناصر المحذوفة نهائياً: ${deleted.length}`,
+          details: `عدد العناصر المحذوفة نهائياً: ${deletedCount}`,
         });
-        res.json({ ok: true, deletedCount: deleted.length });
+        res.json({ ok: true, deletedCount });
         return;
       }
 
@@ -4628,6 +5676,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       handleDbError(res, err, 'تعذر تفريغ المهملات.');
     }
   });
+
+  registerShardingAdminRoutes(app, { requireAdmin, adminActorLabel });
 
   app.all('/api/*', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'المسار غير موجود.' });

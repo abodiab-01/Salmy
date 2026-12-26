@@ -1242,3 +1242,307 @@ export async function regenerateGroupInvite(
   return data.inviteCode;
 }
 
+// ------------------------------------------------------------------
+// Horizontal Database Sharding Monitoring & Admin API
+// ------------------------------------------------------------------
+
+export type ShardPoolGroup = 'site_data' | 'site_media' | 'panel_data' | 'panel_media';
+export type ShardNodeStatus = 'healthy' | 'degraded' | 'offline' | 'draining' | 'unconfigured';
+
+export interface ShardNodeSnapshot {
+  config: {
+    id: string;
+    envKey: string;
+    poolGroup: ShardPoolGroup;
+    slotIndex: number;
+    backendKind: 'postgres' | 'object_storage' | 'unconfigured';
+    redactedEndpoint: string;
+    isLegacyFallback: boolean;
+    weight: number;
+    virtualShardCount: number;
+    configured: boolean;
+    region?: string;
+    authType?: 'none' | 'bearer' | 's3_sigv4';
+  };
+  status: ShardNodeStatus;
+  schemaVersion: number;
+  circuitBreaker: {
+    state: 'closed' | 'open' | 'half_open';
+    consecutiveFailures: number;
+    openedAt: string | null;
+    nextProbeAt: string | null;
+    lastErrorCode: string | null;
+    lastErrorMessage: string | null;
+  };
+  metrics: {
+    reads: number;
+    writes: number;
+    errors: number;
+    retries: number;
+    dedupHits: number;
+    activeConnections: number;
+    peakActiveConnections: number;
+    avgLatencyMs: number;
+    p95LatencyMs: number;
+    lastLatencyMs: number | null;
+    storageSizeBytes: number;
+    recordCount: number;
+    distributionPercent: number;
+    lastSuccessAt: string | null;
+    lastFailureAt: string | null;
+    lastHealthCheckAt: string | null;
+  };
+  draining: boolean;
+  availableForWrite: boolean;
+  availableForRead: boolean;
+}
+
+export interface ShardingSchemaReport {
+  runId: string;
+  mode: 'dry_run' | 'apply_missing';
+  startedAt: string;
+  finishedAt: string;
+  appVersion: string;
+  targetSchemaVersion: number;
+  totalMissing: number;
+  totalCreated: number;
+  totalWarnings: number;
+  nodes: Array<{
+    nodeId: string;
+    envKey: string;
+    poolGroup: ShardPoolGroup;
+    checkedAt: string;
+    reachable: boolean;
+    latencyMs: number;
+    appliedVersion: number;
+    targetVersion: number;
+    appliedMigrations: string[];
+    missingItems: Array<{
+      category: string;
+      name: string;
+      tableName: string;
+      action: string;
+      detail: string;
+    }>;
+    warnings: string[];
+    error: string | null;
+  }>;
+}
+
+export interface ShardingConsistencyReport {
+  checkedAt: string;
+  poolGroupsChecked: ShardPoolGroup[];
+  recordsScanned: number;
+  issueCount: number;
+  healthy: boolean;
+  issues: Array<{
+    recordId: string;
+    entityType: string;
+    poolGroup: ShardPoolGroup;
+    issueType: string;
+    expectedShardId: string;
+    actualShardId: string | null;
+    detail: string;
+    detectedAt: string;
+  }>;
+}
+
+export interface ShardingRebalancePlan {
+  planId: string;
+  poolGroup: ShardPoolGroup;
+  createdAt: string;
+  totalRecordsAnalyzed: number;
+  proposedMoves: Array<{
+    recordId: string;
+    entityType: string;
+    sourceShardId: string;
+    targetShardId: string;
+    sizeBytes: number;
+    reason: string;
+  }>;
+  totalBytesToMove: number;
+  currentDistribution: Record<string, { records: number; bytes: number; percent: number }>;
+  projectedDistribution: Record<string, { records: number; bytes: number; percent: number }>;
+  dryRunOnly: boolean;
+  warnings: string[];
+}
+
+export interface ShardingRebalanceJob {
+  jobId: string;
+  poolGroup: ShardPoolGroup;
+  status: 'planned' | 'running' | 'verifying' | 'completed' | 'rolled_back' | 'failed';
+  totalItems: number;
+  copiedItems: number;
+  verifiedItems: number;
+  switchedItems: number;
+  failedItems: number;
+  startedAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  lastError: string | null;
+  canRollback: boolean;
+}
+
+export interface ShardingRegistryEntry {
+  recordId: string;
+  entityType: string;
+  poolGroup: ShardPoolGroup;
+  shardId: string;
+  locationUri: string;
+  schemaVersion: number;
+  contentHash: string | null;
+  sizeBytes: number;
+  status: 'active' | 'migrating' | 'deleted' | 'tombstoned';
+  version: number;
+  replicaShards: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ShardConfigSource = 'storage_config' | 'unconfigured';
+
+export interface ShardingOverviewResponse {
+  generatedAt: string;
+  architectureMode: 'sharded' | 'invalid_config' | 'unconfigured';
+  legacyFallbackActive: boolean;
+  configSource: ShardConfigSource;
+  storageConfigStatus: {
+    present: boolean;
+    valid: boolean;
+    parsedAt: string;
+    totalEndpoints: number;
+    counts: {
+      database: number;
+      images: number;
+      panel: number;
+      panel_images: number;
+    };
+    groupValid?: {
+      database: boolean;
+      images: boolean;
+      panel: boolean;
+      panel_images: boolean;
+    };
+    diagnostics: Array<{
+      level: 'error' | 'warning';
+      group: 'database' | 'images' | 'panel' | 'panel_images' | 'root';
+      messageAr: string;
+    }>;
+  };
+  consistencyDisclaimerAr: string;
+  availabilityDisclaimerAr: string;
+  pools: Array<{
+    spec: {
+      id: ShardPoolGroup;
+      labelAr: string;
+      descriptionAr: string;
+      envPrefixes: string[];
+      requiredSlotNames: string[];
+      supportsObjectStorage: boolean;
+    };
+    configSource: ShardConfigSource;
+    nodes: ShardNodeSnapshot[];
+    totalConfiguredNodes: number;
+    healthyNodes: number;
+    degradedNodes: number;
+    offlineNodes: number;
+    totalRecords: number;
+    totalBytes: number;
+    totalReads: number;
+    totalWrites: number;
+    virtualShardsTotal: number;
+  }>;
+  registryStats: {
+    cachedEntries: number;
+    persistentBackendNodes: number;
+    replicationFactor: number;
+    rebuiltFromDiskAt: string | null;
+  };
+  pendingJournalOps: number;
+  recentSchemaReport: ShardingSchemaReport | null;
+  recentConsistencyReport: ShardingConsistencyReport | null;
+  rebalanceJobs: ShardingRebalanceJob[];
+}
+
+export async function fetchAdminShardingOverview(token: string): Promise<ShardingOverviewResponse> {
+  return requestJson<ShardingOverviewResponse>('/api/admin/sharding/overview', {
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function probeAdminShardingNodes(
+  token: string,
+  nodeId?: string
+): Promise<{ ok: boolean; nodes: ShardNodeSnapshot[]; snapshot: ShardingOverviewResponse }> {
+  return requestJson('/api/admin/sharding/probe', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify(nodeId ? { nodeId } : {}),
+  });
+}
+
+export async function inspectAdminShardingSchemas(
+  token: string,
+  applyMissing: boolean
+): Promise<ShardingSchemaReport> {
+  return requestJson<ShardingSchemaReport>('/api/admin/sharding/inspect', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify({ applyMissing }),
+  });
+}
+
+export async function checkAdminShardingConsistency(
+  token: string,
+  poolGroups?: ShardPoolGroup[]
+): Promise<ShardingConsistencyReport> {
+  return requestJson<ShardingConsistencyReport>('/api/admin/sharding/consistency', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify(poolGroups ? { poolGroups } : {}),
+  });
+}
+
+export async function planAdminShardingRebalance(
+  token: string,
+  poolGroup: ShardPoolGroup
+): Promise<ShardingRebalancePlan> {
+  return requestJson<ShardingRebalancePlan>('/api/admin/sharding/rebalance/plan', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify({ poolGroup }),
+  });
+}
+
+export async function toggleAdminShardDrain(
+  token: string,
+  nodeId: string,
+  draining: boolean
+): Promise<{ ok: boolean; node: ShardNodeSnapshot }> {
+  return requestJson(`/api/admin/sharding/nodes/${encodeURIComponent(nodeId)}/drain`, {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify({ draining }),
+  });
+}
+
+export async function fetchAdminShardRegistry(
+  token: string,
+  params?: { poolGroup?: string; search?: string; limit?: number; offset?: number }
+): Promise<{
+  items: ShardingRegistryEntry[];
+  total: number;
+  stats: ShardingOverviewResponse['registryStats'];
+}> {
+  const qs = new URLSearchParams();
+  if (params?.poolGroup && params.poolGroup !== 'all') qs.set('poolGroup', params.poolGroup);
+  if (params?.search) qs.set('search', params.search);
+  if (params?.limit) qs.set('limit', String(params.limit));
+  if (params?.offset) qs.set('offset', String(params.offset));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestJson(`/api/admin/sharding/registry${suffix}`, {
+    headers: buildAuthHeaders(token),
+  });
+}
+
+
