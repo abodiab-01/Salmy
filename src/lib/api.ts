@@ -1264,7 +1264,7 @@ export interface ShardNodeSnapshot {
     region?: string;
     bucket?: string;
     envSlot?: number;
-    configSource?: 'storage_config' | 's3_env';
+    configSource?: 'storage_config_database' | 'storage_config_object_storage' | 'storage_config' | 's3_env';
     authType?: 'none' | 'bearer' | 's3_sigv4';
   };
   status: ShardNodeStatus;
@@ -1378,13 +1378,18 @@ export interface ShardingRebalanceJob {
   copiedItems: number;
   verifiedItems: number;
   switchedItems: number;
+  rolledBackItems?: number;
   failedItems: number;
   startedAt: string;
   updatedAt: string;
   completedAt: string | null;
+  sourceShards?: string[];
+  targetShards?: string[];
   lastError: string | null;
   canRollback: boolean;
 }
+
+export type ShardingRegistryStatus = 'active' | 'migrating' | 'deleted' | 'tombstoned';
 
 export interface ShardingRegistryEntry {
   recordId: string;
@@ -1395,11 +1400,52 @@ export interface ShardingRegistryEntry {
   schemaVersion: number;
   contentHash: string | null;
   sizeBytes: number;
-  status: 'active' | 'migrating' | 'deleted' | 'tombstoned';
+  status: ShardingRegistryStatus;
   version: number;
   replicaShards: string[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ShardingMigrationRecord {
+  id: string;
+  version: number;
+  description: string;
+  checksum: string;
+  appVersion: string;
+  rollbackNote: string;
+  appliedAt: string;
+}
+
+export interface ShardingMigrationHistoryNode {
+  nodeId: string;
+  envKey: string;
+  poolGroup: ShardPoolGroup;
+  migrations: ShardingMigrationRecord[];
+}
+
+export interface ShardingConfigValidationResponse {
+  present: boolean;
+  valid: boolean;
+  parsedAt: string;
+  totalEndpoints: number;
+  counts: {
+    postgres: number;
+    objectStorage: number;
+    database: number;
+    images: number;
+    panel: number;
+    panel_images: number;
+  };
+  groupValid: {
+    postgres: boolean;
+    objectStorage: boolean;
+  };
+  diagnostics: Array<{
+    level: 'error' | 'warning';
+    group: 'postgres' | 'object_storage' | 'root';
+    messageAr: string;
+  }>;
 }
 
 export type ShardConfigSource = 'storage_config' | 'unconfigured';
@@ -1439,29 +1485,7 @@ export interface ShardingOverviewResponse {
   architectureMode: 'sharded' | 'invalid_config' | 'unconfigured';
   legacyFallbackActive: boolean;
   configSource: ShardConfigSource;
-  storageConfigStatus: {
-    present: boolean;
-    valid: boolean;
-    parsedAt: string;
-    totalEndpoints: number;
-    counts: {
-      postgres: number;
-      objectStorage: number;
-      database: number;
-      images: number;
-      panel: number;
-      panel_images: number;
-    };
-    groupValid: {
-      postgres: boolean;
-      objectStorage: boolean;
-    };
-    diagnostics: Array<{
-      level: 'error' | 'warning';
-      group: 'postgres' | 'object_storage' | 'root';
-      messageAr: string;
-    }>;
-  };
+  storageConfigStatus: ShardingConfigValidationResponse;
   postgresDatabases: ShardNodeSnapshot[];
   objectStorages: ShardNodeSnapshot[];
   postgresEnvStatus: PostgresEnvSlotSummary[];
@@ -1507,6 +1531,15 @@ export async function fetchAdminShardingOverview(token: string): Promise<Shardin
   });
 }
 
+export async function validateAdminShardingConfig(
+  token: string
+): Promise<ShardingConfigValidationResponse> {
+  return requestJson<ShardingConfigValidationResponse>('/api/admin/sharding/validate-config', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+  });
+}
+
 export async function probeAdminShardingNodes(
   token: string,
   nodeId?: string
@@ -1529,6 +1562,14 @@ export async function inspectAdminShardingSchemas(
   });
 }
 
+export async function fetchAdminShardingMigrations(
+  token: string
+): Promise<{ nodes: ShardingMigrationHistoryNode[] }> {
+  return requestJson<{ nodes: ShardingMigrationHistoryNode[] }>('/api/admin/sharding/migrations', {
+    headers: buildAuthHeaders(token),
+  });
+}
+
 export async function checkAdminShardingConsistency(
   token: string,
   poolGroups?: ShardPoolGroup[]
@@ -1542,13 +1583,28 @@ export async function checkAdminShardingConsistency(
 
 export async function planAdminShardingRebalance(
   token: string,
-  poolGroup: ShardPoolGroup
+  poolGroup: ShardPoolGroup,
+  maxMoves = 500
 ): Promise<ShardingRebalancePlan> {
   return requestJson<ShardingRebalancePlan>('/api/admin/sharding/rebalance/plan', {
     method: 'POST',
     headers: buildAuthHeaders(token),
-    body: JSON.stringify({ poolGroup }),
+    body: JSON.stringify({ poolGroup, maxMoves }),
   });
+}
+
+export async function rollbackAdminRebalanceJob(
+  token: string,
+  jobId: string
+): Promise<{ ok: boolean; job: ShardingRebalanceJob }> {
+  return requestJson<{ ok: boolean; job: ShardingRebalanceJob }>(
+    '/api/admin/sharding/rebalance/rollback',
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(token),
+      body: JSON.stringify({ jobId }),
+    }
+  );
 }
 
 export async function toggleAdminShardDrain(
@@ -1565,7 +1621,15 @@ export async function toggleAdminShardDrain(
 
 export async function fetchAdminShardRegistry(
   token: string,
-  params?: { poolGroup?: string; search?: string; limit?: number; offset?: number }
+  params?: {
+    poolGroup?: string;
+    status?: string;
+    shardId?: string;
+    entityType?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  }
 ): Promise<{
   items: ShardingRegistryEntry[];
   total: number;
@@ -1573,13 +1637,15 @@ export async function fetchAdminShardRegistry(
 }> {
   const qs = new URLSearchParams();
   if (params?.poolGroup && params.poolGroup !== 'all') qs.set('poolGroup', params.poolGroup);
+  if (params?.status && params.status !== 'all') qs.set('status', params.status);
+  if (params?.shardId && params.shardId !== 'all') qs.set('shardId', params.shardId);
+  if (params?.entityType) qs.set('entityType', params.entityType);
   if (params?.search) qs.set('search', params.search);
   if (params?.limit) qs.set('limit', String(params.limit));
-  if (params?.offset) qs.set('offset', String(params.offset));
+  if (params?.offset !== undefined && params.offset > 0) qs.set('offset', String(params.offset));
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   return requestJson(`/api/admin/sharding/registry${suffix}`, {
     headers: buildAuthHeaders(token),
   });
 }
-
 
