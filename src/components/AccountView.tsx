@@ -14,6 +14,7 @@ import { SecuritySection } from './SecuritySection';
 import { PrivacySection } from './PrivacySection';
 import { AppearanceSection } from './AppearanceSection';
 import { VerifiedBadge } from './VerifiedBadge';
+import { NumioLogo } from './NumioLogo';
 
 interface AccountViewProps {
   token: string;
@@ -249,6 +250,30 @@ export function AccountView({
             </button>
           )}
         </div>
+
+        {/* Minimal Brand Footer */}
+        <footer className="flex w-full flex-col items-center justify-center gap-2 bg-[#F4F5F7] px-4 py-8 text-center sm:px-8 lg:px-12">
+          <div className="inline-flex items-center gap-2.5">
+            <NumioLogo size="sm" showWordmark={false} />
+            <div className="flex items-center gap-1.5 text-[15px] leading-none">
+              <span
+                dir="ltr"
+                className="font-brand font-bold tracking-[-0.04em] text-[#0D1117] dark:text-[#F1F5F9]"
+              >
+                Salmy
+              </span>
+              <span className="text-[#94A3B8] dark:text-[#64748B]" aria-hidden="true">
+                -
+              </span>
+              <span className="font-semibold text-[#0D1117] dark:text-[#F1F5F9]">
+                سالمي
+              </span>
+            </div>
+          </div>
+          <p className="text-[11.5px] text-[#64748B] dark:text-[#94A3B8]">
+            رسائلك، بسرعة وببساطة
+          </p>
+        </footer>
       </div>
     </div>
   );

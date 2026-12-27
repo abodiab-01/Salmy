@@ -26,7 +26,7 @@ export function VerifiedBadge({ size = 'sm', className = '' }: VerifiedBadgeProp
         <path
           d="M12 2.25l2.36 1.69 2.9-.12.83 2.78 2.45 1.56-.83 2.78.83 2.78-2.45 1.56-.83 2.78-2.9-.12L12 19.63l-2.36-1.69-2.9.12-.83-2.78-2.45-1.56.83-2.78-.83-2.78 2.45-1.56.83-2.78 2.9.12L12 2.25z"
           transform="translate(0 1.06)"
-          fill="#1D63ED"
+          className="fill-[#1D63ED] dark:fill-[#4C8DFF]"
         />
         <path
           d="M8.6 12.2l2.25 2.25 4.7-4.9"

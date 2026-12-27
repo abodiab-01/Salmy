@@ -6,13 +6,11 @@ import {
   PhoneMissed,
   PhoneOff,
   PhoneOutgoing,
-  Search,
   Trash2,
   Video,
   X,
 } from 'lucide-react';
 import { ApiCallLogItem, ApiError } from '../lib/api';
-import { toEnglishDigits } from '../lib/digits';
 import { CallType } from '../lib/useRealtime';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -136,7 +134,6 @@ export function CallsView({
   onClearAll,
 }: CallsViewProps) {
   const [filter, setFilter] = useState<CallFilter>('all');
-  const [search, setSearch] = useState('');
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [clearError, setClearError] = useState('');
@@ -182,18 +179,13 @@ export function CallsView({
   }, [calls]);
 
   const filteredCalls = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const qDigits = toEnglishDigits(search).replace(/\D/g, '');
     return calls.filter((entry) => {
       if (filter === 'missed' && !isMissedLike(entry)) return false;
       if (filter === 'outgoing' && entry.direction !== 'outgoing') return false;
       if (filter === 'incoming' && entry.direction !== 'incoming') return false;
-      if (!q && !qDigits) return true;
-      const matchesName = entry.peerName.toLowerCase().includes(q);
-      const matchesNum = qDigits ? entry.peerNumioNumber.includes(qDigits) : false;
-      return matchesName || matchesNum;
+      return true;
     });
-  }, [calls, filter, search]);
+  }, [calls, filter]);
 
   const groupedCalls = useMemo(() => {
     const groups: Array<{ label: string; items: ApiCallLogItem[] }> = [];
@@ -218,35 +210,12 @@ export function CallsView({
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#F4F5F7]">
-      {/* Fixed Architectural Search, Clear Action & Underline Tabs */}
+      {/* Fixed Header, Clear Action & Underline Tabs */}
       <div className="z-20 shrink-0 border-b border-[#DCE0E7] bg-white">
-        <div className="mx-auto w-full max-w-[820px] px-4 pt-3 sm:px-6">
-          <div className="flex items-center gap-2">
-            <div className="relative min-w-0 flex-1">
-              <Search
-                className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="ابحث بالاسم أو رقم Salmy..."
-                className="h-10 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pl-9 pr-10 text-[13.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch('')}
-                  aria-label="مسح البحث"
-                  className="absolute left-2.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] transition hover:bg-[#E2E6EC] hover:text-[#080B12]"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-
-            {calls.length > 0 && (
+        <div className="mx-auto w-full max-w-[820px] px-4 sm:px-6">
+          {calls.length > 0 && (
+            <div className="flex items-center justify-between gap-2 pt-3 pb-1">
+              <span className="text-[13px] font-semibold text-[#080B12]">سجل المكالمات</span>
               <button
                 type="button"
                 onClick={() => {
@@ -255,16 +224,16 @@ export function CallsView({
                 }}
                 aria-label="مسح سجل المكالمات بالكامل"
                 title="مسح سجل المكالمات بالكامل"
-                className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#DCE0E7] bg-white px-3 text-[12.5px] font-medium text-[#525D6A] transition-colors hover:border-[#F3D3CF] hover:bg-[#FFF5F4] hover:text-[#DC2626] active:bg-[#FEE2E2]"
+                className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#DCE0E7] bg-white px-2.5 text-[12px] font-medium text-[#525D6A] transition-colors hover:border-[#F3D3CF] hover:bg-[#FFF5F4] hover:text-[#DC2626] active:bg-[#FEE2E2]"
               >
-                <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>مسح الكل</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           <div
-            className="mt-2 grid grid-cols-4 gap-1"
+            className="grid grid-cols-4 gap-1 pt-1"
             role="tablist"
             aria-label="تصفية سجل المكالمات"
           >
@@ -346,20 +315,16 @@ export function CallsView({
               )}
             </div>
             <p className="mt-4 text-[14.5px] font-semibold text-[#0D1117]">
-              {search
-                ? 'لا توجد مكالمات مطابقة للبحث'
-                : filter === 'missed'
-                  ? 'لا توجد مكالمات فائتة'
-                  : filter === 'outgoing'
-                    ? 'لا توجد مكالمات صادرة بعد'
-                    : filter === 'incoming'
-                      ? 'لا توجد مكالمات واردة بعد'
-                      : 'سجل المكالمات فارغ'}
+              {filter === 'missed'
+                ? 'لا توجد مكالمات فائتة'
+                : filter === 'outgoing'
+                  ? 'لا توجد مكالمات صادرة بعد'
+                  : filter === 'incoming'
+                    ? 'لا توجد مكالمات واردة بعد'
+                    : 'سجل المكالمات فارغ'}
             </p>
             <p className="mt-1 max-w-[260px] text-[12.5px] leading-relaxed text-[#64748B]">
-              {search
-                ? 'جرّب البحث باسم آخر أو رقم مختلف.'
-                : 'ستظهر هنا جميع المكالمات الصوتية ومكالمات الفيديو فور انتهائها.'}
+              ستظهر هنا جميع المكالمات الصوتية ومكالمات الفيديو فور انتهائها.
             </p>
           </div>
         ) : (

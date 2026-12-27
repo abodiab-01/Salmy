@@ -1,61 +1,77 @@
-import { useId } from 'react';
-
 interface NumioLogoProps {
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'lg';
   variant?: 'dark' | 'light';
+  showWordmark?: boolean;
+  className?: string;
 }
 
-export function NumioLogo({ size = 'md', variant = 'dark' }: NumioLogoProps) {
-  const gradientId = useId();
-  const iconSize = size === 'sm' ? 'h-7 w-7' : 'h-9 w-9';
-  const textSize = size === 'sm' ? 'text-[17px]' : 'text-[20px]';
-  const wordmarkColor =
-    variant === 'light' ? 'text-white' : 'text-[#0D1117] dark:text-[#F1F5F9]';
+const ICON_SIZES = {
+  sm: 'h-[26px] w-[26px]',
+  md: 'h-[32px] w-[32px]',
+  lg: 'h-[44px] w-[44px]',
+} as const;
+
+const TEXT_SIZES = {
+  sm: 'text-[17.5px]',
+  md: 'text-[21px]',
+  lg: 'text-[28px]',
+} as const;
+
+const GAP_SIZES = {
+  sm: 'gap-2',
+  md: 'gap-2.5',
+  lg: 'gap-3',
+} as const;
+
+// Precision Swiss architectural half-S with uniform 6px ribbon weight and parallel 21.8° miter cuts.
+// The second half is an exact 180° rotation around (18, 18), separated by a crisp 3.2px diagonal void.
+const HALF_S_PATH =
+  'M14.5 5 H29.2 L26.8 11 H14.5 A2 2 0 0 0 14.5 15 H17.6 L15.2 21 H14.5 A8 8 0 0 1 14.5 5 Z';
+
+export function NumioLogo({
+  size = 'md',
+  variant = 'dark',
+  showWordmark = true,
+  className = '',
+}: NumioLogoProps) {
+  const isLight = variant === 'light';
+  const primaryColorClass = isLight
+    ? 'fill-white'
+    : 'fill-[#0D1117] dark:fill-[#F1F5F9]';
+  const accentColorClass = isLight
+    ? 'fill-[#4C8DFF]'
+    : 'fill-[#1D63ED] dark:fill-[#4C8DFF]';
+  const wordmarkColor = isLight
+    ? 'text-white'
+    : 'text-[#0D1117] dark:text-[#F1F5F9]';
 
   return (
-    <span className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0" dir="ltr">
+    <span
+      className={`inline-flex shrink-0 items-center whitespace-nowrap ${GAP_SIZES[size]} ${className}`}
+      dir="ltr"
+    >
       <svg
-        className={`${iconSize} shrink-0`}
-        viewBox="0 0 40 40"
+        className={`${ICON_SIZES[size]} shrink-0`}
+        viewBox="2 2 32 32"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
       >
-        <defs>
-          <linearGradient id={gradientId} x1="6" y1="2" x2="34" y2="38" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#3B82FF" />
-            <stop offset="55%" stopColor="#1D63ED" />
-            <stop offset="100%" stopColor="#1242B8" />
-          </linearGradient>
-        </defs>
-        <rect width="40" height="40" rx="12" fill={`url(#${gradientId})`} />
-        <rect
-          x="0.75"
-          y="0.75"
-          width="38.5"
-          height="38.5"
-          rx="11.25"
-          stroke="white"
-          strokeOpacity="0.24"
-          strokeWidth="1.5"
-        />
+        <path d={HALF_S_PATH} className={primaryColorClass} />
         <path
-          d="M11.5 26.8V13.8C11.5 11.7 13.2 10 15.3 10H24.7C26.8 10 28.5 11.7 28.5 13.8V21.7C28.5 23.8 26.8 25.5 24.7 25.5H17.2L12.7 28.7C12.05 29.16 11.5 28.7 11.5 26.8Z"
-          fill="white"
-          fillOpacity="0.16"
+          d={HALF_S_PATH}
+          transform="rotate(180 18 18)"
+          className={accentColorClass}
         />
-        <path
-          d="M23.5 14.3C22.4 13.1 20.6 12.6 18.8 13C16.9 13.4 15.8 14.6 16 16.1C16.2 17.5 17.6 18.1 19.9 18.5C22.3 18.9 24.1 19.7 24.3 21.5C24.5 23.2 22.9 24.6 20.4 24.8C18.2 25 16.2 24.3 15 23"
-          stroke="white"
-          strokeWidth="2.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="26.5" cy="12.5" r="2.1" fill="#A8CCFF" />
       </svg>
-      <span className={`font-brand font-bold tracking-[-0.03em] ${wordmarkColor} ${textSize}`}>
-        Salmy
-      </span>
+
+      {showWordmark && (
+        <span
+          className={`font-brand font-bold leading-none tracking-[-0.045em] ${wordmarkColor} ${TEXT_SIZES[size]}`}
+        >
+          Salmy
+        </span>
+      )}
     </span>
   );
 }
