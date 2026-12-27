@@ -736,8 +736,8 @@ export async function ensureSchema(): Promise<void> {
 }
 
 /**
- * Ensures all configured `panel_data` shards have the isolated panel schema initialized.
- * NEVER mixes panel tables into `site_data`.
+ * Ensures all PostgreSQL nodes in `STORAGE_CONFIG.database` have the panel schema initialized.
+ * Nodes are shared across `site_data` and `panel_data` with logical `pool_group` scoping in Shard Registry.
  */
 export async function ensurePanelSchema(): Promise<void> {
   const storage = getStorageManager();

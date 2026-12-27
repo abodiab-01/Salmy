@@ -392,21 +392,14 @@ export async function inspectNodeSchema(
       }
     }
 
-    // Read-only domain-isolated verification of core Salmy tables
-    if (node.poolGroup === 'site_data') {
+    // Read-only verification of core Salmy site & admin tables across unified STORAGE_CONFIG.database nodes
+    if (node.poolGroup === 'site_data' || node.poolGroup === 'panel_data') {
       const missingSite = SITE_DOMAIN_TABLES.filter((t) => !existingTables.has(t));
       if (missingSite.length > 0 && missingSite.length < SITE_DOMAIN_TABLES.length) {
         warnings.push(
           `بعض جداول الموقع غير موجودة على هذه العقدة: ${missingSite.join(', ')}`
         );
       }
-      const leakedPanel = PANEL_DOMAIN_TABLES.filter((t) => existingTables.has(t));
-      if (leakedPanel.length > 0) {
-        warnings.push(
-          `تنبيه عزل النطاق: تم رصد جداول لوحة التحكم (${leakedPanel.join(', ')}) داخل عقدة site_data (تُترك دون حذف لأمان البيانات القديمة).`
-        );
-      }
-    } else if (node.poolGroup === 'panel_data') {
       const missingPanel = PANEL_DOMAIN_TABLES.filter((t) => !existingTables.has(t));
       if (missingPanel.length > 0 && missingPanel.length < PANEL_DOMAIN_TABLES.length) {
         warnings.push(
