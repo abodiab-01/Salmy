@@ -221,24 +221,24 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
         onClick={toggleMenu}
         aria-expanded={menuOpen}
         aria-controls="security-settings-panel"
-        className="flex w-full items-center justify-between gap-4 rounded-xl border border-[#DCE0E7] bg-white px-4 py-3.5 text-right transition-colors hover:border-[#080B12]/40 hover:bg-[#FAFBFD]"
+        className="flex w-full items-center justify-between gap-3 rounded-lg border border-[#DCE0E7] bg-white px-3 py-2.5 text-right transition-colors hover:border-[#080B12]/40 hover:bg-[#FAFBFD]"
       >
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#080B12] text-white">
-            <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#080B12] text-white">
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <h2 id="security-heading" className="text-[15.5px] font-bold text-[#080B12]">
+            <h2 id="security-heading" className="text-[13px] font-bold text-[#080B12]">
               إعدادات الأمان
             </h2>
-            <p className="mt-0.5 truncate text-[12.5px] text-[#525D6A]">
+            <p className="mt-0.5 truncate text-[11.5px] text-[#525D6A]">
               كلمة المرور والمصادقة الثنائية
             </p>
           </div>
         </div>
 
         <ChevronDown
-          className={`h-5 w-5 shrink-0 text-[#525D6A] transition-transform duration-150 ${
+          className={`h-4 w-4 shrink-0 text-[#525D6A] transition-transform duration-150 ${
             menuOpen ? 'rotate-180 text-[#1D63ED]' : ''
           }`}
           aria-hidden="true"
@@ -248,18 +248,18 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
       {menuOpen && (
         <div
           id="security-settings-panel"
-          className="mt-3 divide-y divide-[#E6EAF0] rounded-xl border border-[#DCE0E7] bg-white px-4"
+          className="mt-2 divide-y divide-[#E6EAF0] rounded-lg border border-[#DCE0E7] bg-white px-3"
         >
         {/* Row 1: Change / Set Password */}
-        <div className="py-3.5">
+        <div className="py-2.5">
           <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex min-w-0 items-start gap-3">
-              <Lock className="mt-0.5 h-5 w-5 shrink-0 text-[#525D6A]" aria-hidden="true" />
+            <div className="flex min-w-0 items-start gap-2.5">
+              <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#525D6A]" aria-hidden="true" />
               <div className="min-w-0">
-                <h3 className="text-[15px] font-semibold text-[#0D1117]">
+                <h3 className="text-[13px] font-semibold text-[#0D1117]">
                   {user.hasPassword ? 'تغيير كلمة المرور' : 'تعيين كلمة مرور'}
                 </h3>
-                <p className="mt-0.5 text-[13px] text-[#687382]">
+                <p className="mt-0.5 text-[11.5px] text-[#687382]">
                   {user.hasPassword
                     ? 'مفعّلة — يُنصح باستخدام كلمة مرور قوية وفريدة لحسابك.'
                     : 'غير معيّنة — عيّن كلمة مرور الآن لتأمين الدخول إلى حسابك.'}
@@ -271,7 +271,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
               type="button"
               onClick={() => toggleItem('password')}
               aria-expanded={isPasswordOpen}
-              className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-4 text-[13px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+              className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-[#DCE2EA] bg-white px-3 text-[12px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
             >
               {isPasswordOpen ? 'إغلاق' : user.hasPassword ? 'تغيير' : 'تعيين'}
             </button>
@@ -355,20 +355,20 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
         </div>
 
         {/* Row 3: Two-Factor Authentication (TOTP) */}
-        <div className="py-3.5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex min-w-0 items-start gap-3">
+        <div className="py-2.5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-2.5">
               <ShieldCheck
-                className={`mt-0.5 h-5 w-5 shrink-0 ${
+                className={`mt-0.5 h-4 w-4 shrink-0 ${
                   user.totpEnabled ? 'text-[#1D63ED]' : 'text-[#525D6A]'
                 }`}
                 aria-hidden="true"
               />
               <div className="min-w-0">
-                <h3 className="text-[15px] font-semibold text-[#0D1117]">
+                <h3 className="text-[13px] font-semibold text-[#0D1117]">
                   المصادقة الثنائية (2FA)
                 </h3>
-                <p className="mt-0.5 text-[13px] text-[#687382]">
+                <p className="mt-0.5 text-[11.5px] text-[#687382]">
                   {user.totpEnabled ? (
                     <span className="font-medium text-[#1D63ED]">مفعّلة</span>
                   ) : (
@@ -383,7 +383,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
               type="button"
               onClick={() => toggleItem('2fa')}
               aria-expanded={isTwoFactorOpen}
-              className={`inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border px-4 text-[13px] font-medium transition-colors ${
+              className={`inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border px-3 text-[12px] font-medium transition-colors ${
                 user.totpEnabled
                   ? 'border-[#F0D4D1] bg-white text-[#C0362C] hover:bg-[#FFF6F5]'
                   : 'border-[#DCE2EA] bg-white text-[#0D1117] hover:bg-[#F5F7FA]'

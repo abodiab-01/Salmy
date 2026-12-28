@@ -335,18 +335,18 @@ export function ContactsView({
     return (
       <div
         key={contact.id}
-        className="group relative flex items-center justify-between gap-2.5 border-b border-[#EEF1F5] py-3 transition-colors hover:bg-[#F8FAFC] sm:px-2"
+        className="group relative flex items-center justify-between gap-2 border-b border-[#EEF1F5] py-2 transition-colors hover:bg-[#F8FAFC] sm:px-2"
       >
         {/* Identity */}
         <button
           type="button"
           onClick={() => onMessageContact(contact.id)}
           disabled={openingChatId === contact.id}
-          className="flex min-w-0 flex-1 items-center gap-3 text-right focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D63ED]/30 rounded-lg disabled:opacity-60"
+          className="flex min-w-0 flex-1 items-center gap-2.5 text-right focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D63ED]/30 rounded-lg disabled:opacity-60"
         >
-          <span className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full">
+          <span className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full">
             <span
-              className={`inline-flex h-11 w-11 items-center justify-center rounded-full text-[15px] font-semibold ${getAvatarTone(
+              className={`inline-flex h-9 w-9 items-center justify-center rounded-full text-[13px] font-semibold ${getAvatarTone(
                 contact.numioNumber
               )}`}
             >
@@ -354,7 +354,7 @@ export function ContactsView({
             </span>
             {isOnline && (
               <span
-                className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-[#10B981]"
+                className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]"
                 aria-label="متصل الآن"
               />
             )}
@@ -362,7 +362,7 @@ export function ContactsView({
 
           <div className="min-w-0 flex-1">
             <p
-              className={`flex min-w-0 items-center gap-1 text-[14px] font-semibold text-[#080B12] ${
+              className={`flex min-w-0 items-center gap-1 text-[13px] font-semibold text-[#080B12] ${
                 isNumberAsName ? 'font-id tracking-[0.03em]' : ''
               }`}
               dir={isNumberAsName ? 'ltr' : undefined}
@@ -374,10 +374,10 @@ export function ContactsView({
               </span>
               {contact.isVerified && <VerifiedBadge size="xs" />}
             </p>
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0 text-[12px] text-[#64748B]">
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0 text-[11.5px] text-[#64748B]">
               {contact.isNamedAccount ? (
                 <>
-                  <span className="rounded bg-[#F5F3FF] px-1.5 py-0.5 text-[10.5px] font-medium text-[#6D28D9]">
+                  <span className="rounded bg-[#F5F3FF] px-1 py-px text-[10px] font-medium text-[#6D28D9]">
                     حساب بالاسم
                   </span>
                   {(isTyping || isOnline || lastSeenText) && <span aria-hidden="true">·</span>}
@@ -422,7 +422,7 @@ export function ContactsView({
         </button>
 
         {/* Quick Actions */}
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           {contact.registered && (
             <>
               <button
@@ -437,9 +437,9 @@ export function ContactsView({
                 }
                 aria-label={`اتصال صوتي مع ${contact.nickname}`}
                 title="مكالمة صوتية"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-[#1D63ED] transition-colors hover:bg-[#EFF4FF] active:bg-[#DCE9FF] sm:h-9 sm:w-9"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#1D63ED] transition-colors hover:bg-[#EFF4FF] active:bg-[#DCE9FF]"
               >
-                <Phone className="h-[17px] w-[17px]" aria-hidden="true" />
+                <Phone className="h-4 w-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -453,9 +453,9 @@ export function ContactsView({
                 }
                 aria-label={`مكالمة فيديو مع ${contact.nickname}`}
                 title="مكالمة فيديو"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-[#1D63ED] transition-colors hover:bg-[#EFF4FF] active:bg-[#DCE9FF] sm:h-9 sm:w-9"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#1D63ED] transition-colors hover:bg-[#EFF4FF] active:bg-[#DCE9FF]"
               >
-                <Video className="h-[18px] w-[18px]" aria-hidden="true" />
+                <Video className="h-4 w-4" aria-hidden="true" />
               </button>
             </>
           )}
@@ -466,9 +466,9 @@ export function ContactsView({
             disabled={openingChatId === contact.id}
             aria-label={`مراسلة ${contact.nickname}`}
             title="مراسلة"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-[#475569] transition-colors hover:bg-[#EFF4FF] hover:text-[#1D63ED] disabled:opacity-50 sm:h-9 sm:w-auto sm:gap-1.5 sm:px-2.5 sm:text-[12px] sm:font-medium"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#475569] transition-colors hover:bg-[#EFF4FF] hover:text-[#1D63ED] disabled:opacity-50 sm:w-auto sm:gap-1 sm:px-2 sm:text-[11.5px] sm:font-medium"
           >
-            <MessageSquare className="h-[17px] w-[17px]" aria-hidden="true" />
+            <MessageSquare className="h-4 w-4" aria-hidden="true" />
             <span className="hidden whitespace-nowrap sm:inline">مراسلة</span>
           </button>
 
@@ -480,9 +480,9 @@ export function ContactsView({
               aria-label={`خيارات ${contact.nickname}`}
               aria-expanded={isMenuOpen}
               aria-haspopup="menu"
-              className="inline-flex h-10 w-9 items-center justify-center rounded-xl text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] sm:h-9 sm:w-8"
+              className="inline-flex h-8 w-7 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117]"
             >
-              <MoreVertical className="h-[17px] w-[17px]" aria-hidden="true" />
+              <MoreVertical className="h-4 w-4" aria-hidden="true" />
             </button>
 
             {isMenuOpen && (
@@ -548,12 +548,12 @@ export function ContactsView({
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-white">
-      {/* Fixed Editorial Toolbar: Search + Underline Filter Tabs */}
+      {/* Fixed Compact Toolbar: Search + Underline Filter Tabs */}
       <div className="z-20 shrink-0 border-b border-[#DCE0E7] bg-white">
-        <div className="mx-auto w-full max-w-[1040px] px-4 pt-3 sm:px-6 lg:px-8">
+        <div className="mx-auto w-full max-w-[1040px] px-3 pt-2.5 sm:px-5 lg:px-6">
           <div className="relative min-w-0 flex-1">
             <Search
-              className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+              className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
               aria-hidden="true"
             />
             <input
@@ -566,14 +566,14 @@ export function ContactsView({
                   : 'ابحث بالاسم أو رقم Salmy...'
               }
               aria-label="ابحث في جهات إتصالك"
-              className="h-10 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pl-9 pr-10 text-[13.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
+              className="h-9 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pl-8 pr-8 text-[12.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch('')}
                 aria-label="مسح البحث"
-                className="absolute left-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] hover:bg-[#E2E6EC] hover:text-[#080B12]"
+                className="absolute left-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] hover:bg-[#E2E6EC] hover:text-[#080B12]"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -582,7 +582,7 @@ export function ContactsView({
 
           {/* Crisp Underline Filter Bar */}
           <div
-            className="mt-2 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="mt-1 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             role="tablist"
             aria-label="تصفية جهات الاتصال"
           >
@@ -598,7 +598,7 @@ export function ContactsView({
                     setFilter(tab.id);
                     setOpenMenuId(null);
                   }}
-                  className={`relative -mb-px inline-flex min-h-[40px] flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-[12.5px] transition-colors duration-150 ${
+                  className={`relative -mb-px inline-flex min-h-[36px] flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border-b-2 px-2 text-[12px] transition-colors duration-150 ${
                     active
                       ? tab.danger
                         ? 'border-[#DC2626] font-semibold text-[#DC2626]'
@@ -609,11 +609,11 @@ export function ContactsView({
                   }`}
                 >
                   {tab.danger && (
-                    <Ban className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <Ban className="h-3 w-3 shrink-0" aria-hidden="true" />
                   )}
                   <span>{tab.label}</span>
                   <span
-                    className={`font-id text-[11px] ${
+                    className={`font-id text-[10px] ${
                       active
                         ? tab.danger
                           ? 'text-[#DC2626]'
@@ -631,10 +631,10 @@ export function ContactsView({
       </div>
 
       {/* Dedicated Scrollable Directory Pane */}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-24 [-webkit-overflow-scrolling:touch]">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-20 [-webkit-overflow-scrolling:touch]">
       {contactsError && filter !== 'blocked' && (
         <div
-          className="border-b border-[#F3D3CF] bg-[#FFF6F5] px-4 py-2.5 text-[12.5px] font-medium text-[#DC2626]"
+          className="border-b border-[#F3D3CF] bg-[#FFF6F5] px-3 py-2 text-[12px] font-medium text-[#DC2626]"
           role="alert"
         >
           <div className="mx-auto max-w-[1040px] sm:px-2 lg:px-4">{contactsError}</div>
@@ -642,19 +642,19 @@ export function ContactsView({
       )}
 
       {/* Main Content Area */}
-      <div className="mx-auto w-full max-w-[1040px] px-4 py-4 sm:px-6 lg:px-8">
+      <div className="mx-auto w-full max-w-[1040px] px-3 py-3 sm:px-5 lg:px-6">
         {filter === 'blocked' ? (
           /* SEPARATE BLOCKED CONTACTS LIST */
           <section aria-labelledby="blocked-contacts-heading">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EEF1F5] pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EEF1F5] pb-3">
               <div>
                 <h2
                   id="blocked-contacts-heading"
-                  className="text-[16px] font-semibold text-[#0D1117]"
+                  className="text-[14px] font-semibold text-[#0D1117]"
                 >
                   جهات الاتصال المحظورة
                 </h2>
-                <p className="mt-0.5 text-[12.5px] text-[#64748B]">
+                <p className="mt-0.5 text-[11.5px] text-[#64748B]">
                   لن يتمكن الأشخاص في هذه القائمة من مراسلتك أو الاتصال بك حتى تلغي حظرهم.
                 </p>
               </div>
@@ -665,7 +665,7 @@ export function ContactsView({
                   setBlockFormOpen((prev) => !prev);
                   setBlockError('');
                 }}
-                className="inline-flex h-9.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#F3D3CF] bg-white px-3.5 text-[12.5px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF5F4]"
+                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#F3D3CF] bg-white px-2.5 text-[12px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF5F4]"
               >
                 <Ban className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{blockFormOpen ? 'إغلاق' : 'حظر رقم'}</span>
@@ -743,15 +743,15 @@ export function ContactsView({
                   return (
                     <div
                       key={item.id}
-                      className="flex items-center justify-between gap-3 border-b border-[#EEF1F5] py-3.5"
+                      className="flex items-center justify-between gap-2.5 border-b border-[#EEF1F5] py-2"
                     >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#FFF1F2] text-[#DC2626]">
-                          <Ban className="h-[18px] w-[18px]" aria-hidden="true" />
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#FFF1F2] text-[#DC2626]">
+                          <Ban className="h-4 w-4" aria-hidden="true" />
                         </span>
                         <div className="min-w-0">
                           <p
-                            className={`truncate text-[14px] font-semibold text-[#0D1117] ${
+                            className={`truncate text-[13px] font-semibold text-[#0D1117] ${
                               !showSubtitleNumber ? 'tabular-nums' : ''
                             }`}
                             dir={!showSubtitleNumber ? 'ltr' : undefined}
@@ -760,7 +760,7 @@ export function ContactsView({
                               ? displayName
                               : formatNumioNumber(item.numioNumber)}
                           </p>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[12px] text-[#64748B]">
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11.5px] text-[#64748B]">
                             {showSubtitleNumber && (
                               <span className="tabular-nums" dir="ltr">
                                 {formatNumioNumber(item.numioNumber)}
@@ -778,7 +778,7 @@ export function ContactsView({
                         type="button"
                         onClick={() => void handleUnblock(item.numioNumber)}
                         disabled={unblockingNum === item.numioNumber}
-                        className="inline-flex h-9.5 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-[12.5px] font-medium text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EFF4FF] hover:text-[#1D63ED] disabled:opacity-60"
+                        className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-[#DCE2EA] bg-white px-3 text-[11.5px] font-medium text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EFF4FF] hover:text-[#1D63ED] disabled:opacity-60"
                       >
                         {unblockingNum === item.numioNumber
                           ? 'جاري...'
@@ -795,16 +795,16 @@ export function ContactsView({
           <>
             {/* Quick-Reach Online Strip */}
             {filter === 'all' && !normalizedQuery && onlineContacts.length > 0 && (
-              <section className="mb-5 border-b border-[#EEF1F5] pb-4" aria-label="متصلون الآن">
-                <div className="mb-2.5 flex items-center justify-between gap-2">
-                  <h2 className="text-[12.5px] font-semibold text-[#525D6A]">
+              <section className="mb-3 border-b border-[#EEF1F5] pb-2.5" aria-label="متصلون الآن">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h2 className="text-[11.5px] font-semibold text-[#525D6A]">
                     وصول سريع <span aria-hidden="true">·</span>{' '}
                     <span className="text-[#059669] tabular-nums">
                       {onlineContacts.length} متصل
                     </span>
                   </h2>
                 </div>
-                <div className="flex items-start gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div className="flex items-start gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {onlineContacts.slice(0, 12).map((contact) => {
                     const initials = getContactInitials(contact);
                     const firstName =
@@ -817,19 +817,19 @@ export function ContactsView({
                         type="button"
                         onClick={() => onMessageContact(contact.id)}
                         disabled={openingChatId === contact.id}
-                        className="group flex w-16 shrink-0 flex-col items-center gap-1.5 rounded-xl py-1 transition-colors hover:bg-[#F8FAFC] disabled:opacity-60"
+                        className="group flex w-14 shrink-0 flex-col items-center gap-1 rounded-lg py-0.5 transition-colors hover:bg-[#F8FAFC] disabled:opacity-60"
                       >
-                        <span className="relative inline-flex h-12 w-12 items-center justify-center rounded-full ring-2 ring-[#10B981]/25 transition-transform duration-150 group-hover:scale-[1.04]">
+                        <span className="relative inline-flex h-10 w-10 items-center justify-center rounded-full ring-2 ring-[#10B981]/25 transition-transform duration-150 group-hover:scale-[1.04]">
                           <span
-                            className={`inline-flex h-12 w-12 items-center justify-center rounded-full text-[16px] font-semibold ${getAvatarTone(
+                            className={`inline-flex h-10 w-10 items-center justify-center rounded-full text-[13.5px] font-semibold ${getAvatarTone(
                               contact.numioNumber
                             )}`}
                           >
                             {initials}
                           </span>
-                          <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-[#10B981]" />
+                          <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]" />
                         </span>
-                        <span className="w-full truncate text-center text-[11.5px] font-medium text-[#0D1117]">
+                        <span className="w-full truncate text-center text-[10.5px] font-medium text-[#0D1117]">
                           {firstName}
                         </span>
                       </button>
@@ -844,18 +844,18 @@ export function ContactsView({
                 جاري تحميل جهات الاتصال...
               </div>
             ) : visibleContacts.length === 0 ? (
-              <div className="px-4 py-16 text-center">
-                <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F3F5F8] text-[#64748B]">
-                  <Users className="h-6 w-6" aria-hidden="true" />
+              <div className="px-4 py-12 text-center">
+                <span className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#F3F5F8] text-[#64748B]">
+                  <Users className="h-5 w-5" aria-hidden="true" />
                 </span>
-                <p className="mt-3 text-[15px] font-semibold text-[#0D1117]">
+                <p className="mt-2.5 text-[13px] font-semibold text-[#0D1117]">
                   {contacts.length === 0
                     ? 'لا توجد جهات اتصال بعد'
                     : filter === 'online' && !normalizedQuery
                       ? 'لا توجد جهات متصلة حالياً'
                       : 'لا توجد نتائج مطابقة'}
                 </p>
-                <p className="mx-auto mt-1 max-w-[38ch] text-[13px] text-[#64748B]">
+                <p className="mx-auto mt-1 max-w-[36ch] text-[12px] text-[#64748B]">
                   {contacts.length === 0
                     ? 'اضغط زر + بالأسفل لإدخال رقم Salmy أو مسح رمز QR للتواصل السريع والمكالمات.'
                     : filter === 'online' && !normalizedQuery
@@ -864,20 +864,20 @@ export function ContactsView({
                 </p>
               </div>
             ) : (
-              <div className="space-y-6">
+              <div className="space-y-4">
                 {contactGroups.map((group) => (
                   <section key={group.id}>
                     {group.title && (
-                      <div className="mb-1 flex items-center justify-between border-b border-[#E5E9F0] pb-2">
-                        <h2 className="text-[12.5px] font-semibold text-[#525D6A]">
+                      <div className="mb-0.5 flex items-center justify-between border-b border-[#E5E9F0] pb-1.5">
+                        <h2 className="text-[11.5px] font-semibold text-[#525D6A]">
                           {group.title}
                         </h2>
-                        <span className="text-[12px] text-[#94A3B8] tabular-nums">
+                        <span className="text-[11px] text-[#94A3B8] tabular-nums">
                           {group.items.length}
                         </span>
                       </div>
                     )}
-                    <div className="grid grid-cols-1 lg:grid-cols-2 lg:gap-x-8">
+                    <div className="grid grid-cols-1 lg:grid-cols-2 lg:gap-x-6">
                       {group.items.map(renderContactRow)}
                     </div>
                   </section>
@@ -896,9 +896,9 @@ export function ContactsView({
           onClick={onOpenAddContact}
           aria-label="إضافة جهة اتصال"
           title="لوحة الأرقام وإضافة جهة اتصال"
-          className="absolute bottom-4 left-4 z-30 inline-flex h-14 w-14 items-center justify-center rounded-xl bg-[#080B12] text-white shadow-[0_14px_30px_-8px_rgba(8,11,18,0.48)] transition-all duration-150 hover:scale-[1.04] hover:bg-[#1D63ED] active:scale-95 sm:bottom-6 sm:left-8"
+          className="absolute bottom-3 left-3 z-30 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#080B12] text-white shadow-[0_12px_24px_-8px_rgba(8,11,18,0.45)] transition-all duration-150 hover:scale-[1.04] hover:bg-[#1D63ED] active:scale-95 sm:bottom-5 sm:left-6"
         >
-          <Plus className="h-6 w-6" strokeWidth={2.25} aria-hidden="true" />
+          <Plus className="h-5 w-5" strokeWidth={2.25} aria-hidden="true" />
         </button>
       )}
     </div>

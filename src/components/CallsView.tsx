@@ -210,12 +210,12 @@ export function CallsView({
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#F4F5F7]">
-      {/* Fixed Header, Clear Action & Underline Tabs */}
+      {/* Fixed Compact Header, Clear Action & Underline Tabs */}
       <div className="z-20 shrink-0 border-b border-[#DCE0E7] bg-white">
-        <div className="mx-auto w-full max-w-[820px] px-4 sm:px-6">
+        <div className="mx-auto w-full max-w-[820px] px-3 sm:px-5">
           {calls.length > 0 && (
-            <div className="flex items-center justify-between gap-2 pt-3 pb-1">
-              <span className="text-[13px] font-semibold text-[#080B12]">سجل المكالمات</span>
+            <div className="flex items-center justify-between gap-2 pt-2 pb-0.5">
+              <span className="text-[12px] font-semibold text-[#080B12]">سجل المكالمات</span>
               <button
                 type="button"
                 onClick={() => {
@@ -224,16 +224,16 @@ export function CallsView({
                 }}
                 aria-label="مسح سجل المكالمات بالكامل"
                 title="مسح سجل المكالمات بالكامل"
-                className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#DCE0E7] bg-white px-2.5 text-[12px] font-medium text-[#525D6A] transition-colors hover:border-[#F3D3CF] hover:bg-[#FFF5F4] hover:text-[#DC2626] active:bg-[#FEE2E2]"
+                className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE0E7] bg-white px-2 text-[11px] font-medium text-[#525D6A] transition-colors hover:border-[#F3D3CF] hover:bg-[#FFF5F4] hover:text-[#DC2626] active:bg-[#FEE2E2]"
               >
-                <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <Trash2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                 <span>مسح الكل</span>
               </button>
             </div>
           )}
 
           <div
-            className="grid grid-cols-4 gap-1 pt-1"
+            className="grid grid-cols-4 gap-1"
             role="tablist"
             aria-label="تصفية سجل المكالمات"
           >
@@ -247,7 +247,7 @@ export function CallsView({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setFilter(tab.id)}
-                  className={`relative -mb-px flex h-10 items-center justify-center gap-1.5 border-b-2 px-2 text-[12.5px] transition-colors ${
+                  className={`relative -mb-px flex h-9 items-center justify-center gap-1.5 border-b-2 px-1.5 text-[12px] transition-colors ${
                     active
                       ? isMissedTab
                         ? 'border-[#DC2626] font-semibold text-[#DC2626]'
@@ -257,7 +257,7 @@ export function CallsView({
                 >
                   <span className="truncate">{tab.label}</span>
                   <span
-                    className={`font-id text-[11px] ${
+                    className={`font-id text-[10px] ${
                       active
                         ? isMissedTab
                           ? 'text-[#DC2626]'
@@ -276,14 +276,14 @@ export function CallsView({
 
       {/* Dedicated Scrollable Call Log Pane */}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch]">
-        <div className="mx-auto flex min-h-full w-full max-w-[820px] flex-col px-4 pb-10 pt-4 sm:px-6">
+        <div className="mx-auto flex min-h-full w-full max-w-[820px] flex-col px-3 pb-8 pt-2.5 sm:px-5">
         {error && (
-          <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[12.5px] text-[#B91C1C]">
+          <div className="mb-2.5 flex items-center justify-between gap-2.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[12px] text-[#B91C1C]">
             <span>{error}</span>
             <button
               type="button"
               onClick={onRetry}
-              className="shrink-0 rounded-lg bg-white px-2.5 py-1 text-[12px] font-semibold text-[#B91C1C] ring-1 ring-[#FECACA] transition hover:bg-[#FEE2E2]"
+              className="shrink-0 rounded-md bg-white px-2 py-0.5 text-[11.5px] font-semibold text-[#B91C1C] ring-1 ring-[#FECACA] transition hover:bg-[#FEE2E2]"
             >
               إعادة المحاولة
             </button>
@@ -291,30 +291,30 @@ export function CallsView({
         )}
 
         {loading && calls.length === 0 ? (
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {[0, 1, 2, 3].map((i) => (
               <div
                 key={i}
-                className="flex h-[68px] animate-pulse items-center gap-3 rounded-2xl border border-[#E5E9F0] bg-white px-3.5"
+                className="flex h-[54px] animate-pulse items-center gap-2.5 rounded-xl border border-[#E5E9F0] bg-white px-3"
               >
-                <div className="h-11 w-11 shrink-0 rounded-full bg-[#E5E9F0]" />
-                <div className="flex-1 space-y-2">
-                  <div className="h-3.5 w-32 rounded bg-[#E5E9F0]" />
-                  <div className="h-2.5 w-44 rounded bg-[#F1F5F9]" />
+                <div className="h-9 w-9 shrink-0 rounded-full bg-[#E5E9F0]" />
+                <div className="flex-1 space-y-1.5">
+                  <div className="h-3 w-28 rounded bg-[#E5E9F0]" />
+                  <div className="h-2.5 w-36 rounded bg-[#F1F5F9]" />
                 </div>
               </div>
             ))}
           </div>
         ) : groupedCalls.length === 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center py-16 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#EFF4FF] text-[#1D63ED]">
+          <div className="flex flex-1 flex-col items-center justify-center py-12 text-center">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#EFF4FF] text-[#1D63ED]">
               {filter === 'missed' ? (
-                <PhoneMissed className="h-6 w-6" aria-hidden="true" />
+                <PhoneMissed className="h-5 w-5" aria-hidden="true" />
               ) : (
-                <Phone className="h-6 w-6" aria-hidden="true" />
+                <Phone className="h-5 w-5" aria-hidden="true" />
               )}
             </div>
-            <p className="mt-4 text-[14.5px] font-semibold text-[#0D1117]">
+            <p className="mt-3 text-[13px] font-semibold text-[#0D1117]">
               {filter === 'missed'
                 ? 'لا توجد مكالمات فائتة'
                 : filter === 'outgoing'
@@ -323,15 +323,15 @@ export function CallsView({
                     ? 'لا توجد مكالمات واردة بعد'
                     : 'سجل المكالمات فارغ'}
             </p>
-            <p className="mt-1 max-w-[260px] text-[12.5px] leading-relaxed text-[#64748B]">
+            <p className="mt-1 max-w-[240px] text-[12px] leading-relaxed text-[#64748B]">
               ستظهر هنا جميع المكالمات الصوتية ومكالمات الفيديو فور انتهائها.
             </p>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-3">
             {groupedCalls.map((group) => (
               <section key={group.label}>
-                <h2 className="mb-1.5 px-1.5 text-[11.5px] font-semibold text-[#64748B]">
+                <h2 className="mb-1 px-1 text-[11px] font-semibold text-[#64748B]">
                   {group.label}
                 </h2>
                 <div className="overflow-hidden rounded-xl border border-[#DCE0E7] bg-white divide-y divide-[#EEF1F5]">
@@ -355,16 +355,16 @@ export function CallsView({
                     return (
                       <div
                         key={entry.id}
-                        className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-[#F8FAFC] sm:px-3.5"
+                        className="flex items-center gap-2.5 px-2.5 py-2 transition-colors hover:bg-[#F8FAFC] sm:px-3"
                       >
                         <button
                           type="button"
                           onClick={() => onOpenChat(entry)}
-                          className="flex min-w-0 flex-1 items-center gap-3 text-right"
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-right"
                         >
                           <span className="relative shrink-0">
                             <span
-                              className={`flex h-11 w-11 items-center justify-center rounded-full text-[15px] font-semibold ${getAvatarTone(
+                              className={`flex h-9 w-9 items-center justify-center rounded-full text-[13px] font-semibold ${getAvatarTone(
                                 entry.peerNumioNumber || entry.peerName
                               )}`}
                             >
@@ -372,7 +372,7 @@ export function CallsView({
                             </span>
                             {isOnline && !isBlocked && (
                               <span
-                                className="absolute bottom-0 left-0 h-3 w-3 rounded-full border-2 border-white bg-[#10B981]"
+                                className="absolute bottom-0 left-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]"
                                 aria-label="متصل الآن"
                               />
                             )}
@@ -381,7 +381,7 @@ export function CallsView({
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
                               <span
-                                className={`flex min-w-0 items-center gap-1 text-[14px] font-semibold ${
+                                className={`flex min-w-0 items-center gap-1 text-[13px] font-semibold ${
                                   isUnnamedNumber ? 'font-id tracking-[0.03em]' : ''
                                 } ${missed ? 'text-[#DC2626]' : 'text-[#080B12]'}`}
                                 dir={isUnnamedNumber ? 'ltr' : 'auto'}
@@ -393,14 +393,14 @@ export function CallsView({
                                 </span>
                                 {entry.isVerified && <VerifiedBadge size="xs" />}
                               </span>
-                              <span className="font-id shrink-0 text-[11px] text-[#7A8699]">
+                              <span className="font-id shrink-0 text-[10.5px] text-[#7A8699]">
                                 {formatCallTime(entry.createdAt)}
                               </span>
                             </div>
 
-                            <div className="mt-0.5 flex items-center gap-1.5 text-[12px]">
+                            <div className="mt-0.5 flex items-center gap-1 text-[11.5px]">
                               <StatusIcon
-                                className={`h-3.5 w-3.5 shrink-0 ${
+                                className={`h-3 w-3 shrink-0 ${
                                   missed || declined
                                     ? 'text-[#DC2626]'
                                     : entry.status === 'completed'
@@ -419,7 +419,7 @@ export function CallsView({
                               {!isUnnamedNumber && !entry.isNamedAccount && entry.peerNumioNumber && (
                                 <span
                                   dir="ltr"
-                                  className="font-id hidden shrink-0 text-[11px] text-[#94A3B8] sm:inline"
+                                  className="font-id hidden shrink-0 text-[10.5px] text-[#94A3B8] sm:inline"
                                 >
                                   · {formatNumioNumber(entry.peerNumioNumber)}
                                 </span>
@@ -434,9 +434,9 @@ export function CallsView({
                             onClick={() => onOpenChat(entry)}
                             aria-label={`فتح المحادثة مع ${entry.peerName}`}
                             title="فتح المحادثة"
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[#64748B] transition hover:bg-[#EFF4FF] hover:text-[#1D63ED]"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] transition hover:bg-[#EFF4FF] hover:text-[#1D63ED]"
                           >
-                            <MessageSquare className="h-[17px] w-[17px]" aria-hidden="true" />
+                            <MessageSquare className="h-4 w-4" aria-hidden="true" />
                           </button>
                           <button
                             type="button"
@@ -460,7 +460,7 @@ export function CallsView({
                                   ? 'مكالمة فيديو'
                                   : 'مكالمة صوتية'
                             }
-                            className={`inline-flex h-9 w-9 items-center justify-center rounded-xl transition ${
+                            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition ${
                               isBlocked || !entry.peerUserId
                                 ? 'cursor-not-allowed text-[#CBD5E1]'
                                 : missed
@@ -469,9 +469,9 @@ export function CallsView({
                             }`}
                           >
                             {entry.callType === 'video' ? (
-                              <Video className="h-[17px] w-[17px]" aria-hidden="true" />
+                              <Video className="h-4 w-4" aria-hidden="true" />
                             ) : (
-                              <Phone className="h-[17px] w-[17px]" aria-hidden="true" />
+                              <Phone className="h-4 w-4" aria-hidden="true" />
                             )}
                           </button>
                         </div>

@@ -844,14 +844,14 @@ export function AdminDashboard({
 
   const renderSidebarContent = () => (
     <div className="flex h-full flex-col bg-[#0F172A] text-[#CBD5E1]">
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-4">
-        <div className="flex items-center gap-2.5">
+      <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/10 px-3">
+        <div className="flex items-center gap-2">
           <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#1D63ED] text-white">
-            <Shield className="h-4 w-4" aria-hidden="true" />
+            <Shield className="h-3.5 w-3.5" aria-hidden="true" />
           </span>
           <div className="leading-tight">
-            <p className="text-[13.5px] font-bold text-white">إدارة Salmy</p>
-            <p className="text-[10.5px] text-[#94A3B8]">لوحة التحكم التنفيذية</p>
+            <p className="text-[12.5px] font-bold text-white">إدارة Salmy</p>
+            <p className="text-[10px] text-[#94A3B8]">لوحة التحكم التنفيذية</p>
           </div>
         </div>
         <button
@@ -864,7 +864,7 @@ export function AdminDashboard({
         </button>
       </div>
 
-      <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="أقسام لوحة التحكم">
+      <nav className="flex-1 space-y-0.5 overflow-y-auto p-2" aria-label="أقسام لوحة التحكم">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -876,21 +876,21 @@ export function AdminDashboard({
                 setActiveTab(item.id);
                 setMobileSidebarOpen(false);
               }}
-              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-colors ${
+              className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
                 active
                   ? 'bg-[#1D63ED] text-white'
                   : 'text-[#CBD5E1] hover:bg-white/8 hover:text-white'
               }`}
             >
-              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">{item.label}</span>
               {item.id === 'users' && stats && stats.bannedUsers > 0 && (
-                <span className="mr-auto rounded-md bg-[#EF4444]/20 px-1.5 py-0.5 text-[10.5px] font-semibold text-[#FCA5A5] tabular-nums">
+                <span className="mr-auto rounded-md bg-[#EF4444]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#FCA5A5] tabular-nums">
                   {stats.bannedUsers}
                 </span>
               )}
               {item.id === 'sessions' && stats && stats.onlineNow > 0 && (
-                <span className="mr-auto inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#6EE7B7] tabular-nums">
+                <span className="mr-auto inline-flex items-center gap-1 text-[10px] font-semibold text-[#6EE7B7] tabular-nums">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
                   {stats.onlineNow}
                 </span>
@@ -900,9 +900,9 @@ export function AdminDashboard({
         })}
       </nav>
 
-      <div className="shrink-0 space-y-2 border-t border-white/10 p-3">
+      <div className="shrink-0 space-y-1.5 border-t border-white/10 p-2">
         {configDraft.maintenanceMode && (
-          <div className="flex items-center gap-2 rounded-lg bg-[#F59E0B]/15 px-3 py-1.5 text-[11.5px] font-medium text-[#FCD34D]">
+          <div className="flex items-center gap-2 rounded-lg bg-[#F59E0B]/15 px-2.5 py-1 text-[11px] font-medium text-[#FCD34D]">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span>وضع الصيانة مفعّل</span>
           </div>
@@ -910,7 +910,7 @@ export function AdminDashboard({
         <button
           type="button"
           onClick={onBackToApp}
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-[12.5px] font-medium text-white transition-colors hover:bg-white/12"
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-white/12"
         >
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           <span>العودة إلى التطبيق</span>
@@ -922,7 +922,7 @@ export function AdminDashboard({
   return (
     <div className="flex min-h-[100dvh] w-full bg-[#F5F7FA] text-[#0D1117]" dir="rtl">
       {/* Desktop Sidebar */}
-      <aside className="hidden w-[236px] shrink-0 lg:sticky lg:top-0 lg:block lg:h-[100dvh]">
+      <aside className="hidden w-[212px] shrink-0 lg:sticky lg:top-0 lg:block lg:h-[100dvh]">
         {renderSidebarContent()}
       </aside>
 
@@ -934,7 +934,7 @@ export function AdminDashboard({
             if (e.target === e.currentTarget) setMobileSidebarOpen(false);
           }}
         >
-          <div className="h-full w-[256px] max-w-[82vw] shadow-2xl">
+          <div className="h-full w-[236px] max-w-[82vw] shadow-2xl">
             {renderSidebarContent()}
           </div>
         </div>
@@ -943,8 +943,8 @@ export function AdminDashboard({
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#E4E8EE] bg-white px-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#E4E8EE] bg-white px-3.5 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
@@ -953,11 +953,11 @@ export function AdminDashboard({
             >
               <Menu className="h-4 w-4" />
             </button>
-            <h1 className="truncate text-[15px] font-bold text-[#0D1117]">
+            <h1 className="truncate text-[13.5px] font-bold text-[#0D1117]">
               {currentTabMeta.label}
             </h1>
             {stats && (
-              <span className="hidden items-center gap-1.5 rounded-lg bg-[#EEF6F0] px-2 py-0.5 text-[11.5px] font-medium text-[#17693E] tabular-nums sm:inline-flex">
+              <span className="hidden items-center gap-1 rounded-md bg-[#EEF6F0] px-1.5 py-0.5 text-[11px] font-medium text-[#17693E] tabular-nums sm:inline-flex">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#22C55E]" />
                 {stats.onlineNow} متصل الآن
               </span>
@@ -1004,7 +1004,7 @@ export function AdminDashboard({
           </div>
         )}
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6">
+        <main className="mx-auto w-full max-w-[1440px] flex-1 p-3 sm:p-4">
           {globalError && (
             <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-[#F0D4D1] bg-[#FFF5F4] px-4 py-3 text-[13px] text-[#B42318]">
               <div className="flex items-center gap-2">

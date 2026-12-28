@@ -66,24 +66,24 @@ export function SoundSettingsSection({ onPrefsChanged }: SoundSettingsSectionPro
         onClick={toggleMainMenu}
         aria-expanded={menuOpen}
         aria-controls="sound-settings-panel"
-        className="flex w-full items-center justify-between gap-4 rounded-xl border border-[#DCE0E7] bg-white px-4 py-3.5 text-right transition-colors hover:border-[#080B12]/40 hover:bg-[#FAFBFD]"
+        className="flex w-full items-center justify-between gap-3 rounded-lg border border-[#DCE0E7] bg-white px-3 py-2.5 text-right transition-colors hover:border-[#080B12]/40 hover:bg-[#FAFBFD]"
       >
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#080B12] text-white">
-            <Bell className="h-5 w-5" aria-hidden="true" />
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#080B12] text-white">
+            <Bell className="h-4 w-4" aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <h2 id="sound-settings-heading" className="text-[15.5px] font-bold text-[#080B12]">
+            <h2 id="sound-settings-heading" className="text-[13px] font-bold text-[#080B12]">
               الإشعارات والأصوات
             </h2>
-            <p className="mt-0.5 truncate text-[12.5px] text-[#525D6A]">
+            <p className="mt-0.5 truncate text-[11.5px] text-[#525D6A]">
               إشعارات الرسائل: {activeNotificationTone.label} · نغمة المكالمة: {activeRingtone.label}
             </p>
           </div>
         </div>
 
         <ChevronDown
-          className={`h-5 w-5 shrink-0 text-[#525D6A] transition-transform duration-150 ${
+          className={`h-4 w-4 shrink-0 text-[#525D6A] transition-transform duration-150 ${
             menuOpen ? 'rotate-180 text-[#1D63ED]' : ''
           }`}
           aria-hidden="true"
@@ -93,31 +93,31 @@ export function SoundSettingsSection({ onPrefsChanged }: SoundSettingsSectionPro
       {menuOpen && (
         <div
           id="sound-settings-panel"
-          className="mt-3 divide-y divide-[#E6EAF0] rounded-xl border border-[#DCE0E7] bg-white"
+          className="mt-2 divide-y divide-[#E6EAF0] rounded-lg border border-[#DCE0E7] bg-white"
         >
           {/* Category 1: Message Notifications */}
           <div>
-            <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+            <div className="flex items-center justify-between gap-2.5 px-3 py-2.5">
               <button
                 type="button"
                 onClick={() => toggleCategory('messages')}
                 aria-expanded={messagesExpanded}
                 aria-controls="notification-tones-list"
-                className="flex min-w-0 flex-1 items-center gap-3 text-right"
+                className="flex min-w-0 flex-1 items-center gap-2.5 text-right"
               >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] text-[#080B12]">
-                  <Bell className="h-4 w-4" aria-hidden="true" />
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] text-[#080B12]">
+                  <Bell className="h-3.5 w-3.5" aria-hidden="true" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-[14px] font-semibold text-[#080B12]">إشعارات الرسائل</p>
-                  <p className="text-[12px] text-[#687382]">
+                  <p className="text-[12.5px] font-semibold text-[#080B12]">إشعارات الرسائل</p>
+                  <p className="text-[11px] text-[#687382]">
                     {prefs.notificationsEnabled
                       ? activeNotificationTone.label
                       : 'مكتومة حالياً'}
                   </p>
                 </div>
                 <ChevronDown
-                  className={`h-4 w-4 shrink-0 text-[#687382] transition-transform duration-150 ${
+                  className={`h-3.5 w-3.5 shrink-0 text-[#687382] transition-transform duration-150 ${
                     messagesExpanded ? 'rotate-180 text-[#1D63ED]' : ''
                   }`}
                   aria-hidden="true"
@@ -194,25 +194,25 @@ export function SoundSettingsSection({ onPrefsChanged }: SoundSettingsSectionPro
 
           {/* Category 2: Call Ringtone */}
           <div>
-            <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+            <div className="flex items-center justify-between gap-2.5 px-3 py-2.5">
               <button
                 type="button"
                 onClick={() => toggleCategory('ringtone')}
                 aria-expanded={ringtoneExpanded}
                 aria-controls="ringtone-options-list"
-                className="flex min-w-0 flex-1 items-center gap-3 text-right"
+                className="flex min-w-0 flex-1 items-center gap-2.5 text-right"
               >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] text-[#080B12]">
-                  <PhoneCall className="h-4 w-4" aria-hidden="true" />
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] text-[#080B12]">
+                  <PhoneCall className="h-3.5 w-3.5" aria-hidden="true" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-[14px] font-semibold text-[#080B12]">نغمة المكالمة</p>
-                  <p className="text-[12px] text-[#687382]">
+                  <p className="text-[12.5px] font-semibold text-[#080B12]">نغمة المكالمة</p>
+                  <p className="text-[11px] text-[#687382]">
                     {prefs.ringtoneEnabled ? activeRingtone.label : 'مكتومة حالياً'}
                   </p>
                 </div>
                 <ChevronDown
-                  className={`h-4 w-4 shrink-0 text-[#687382] transition-transform duration-150 ${
+                  className={`h-3.5 w-3.5 shrink-0 text-[#687382] transition-transform duration-150 ${
                     ringtoneExpanded ? 'rotate-180 text-[#1D63ED]' : ''
                   }`}
                   aria-hidden="true"
