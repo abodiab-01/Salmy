@@ -606,16 +606,18 @@ export function AvatarEditorModal({
           {stage === 'choose' && (
             <div className="space-y-4">
               <div className="flex flex-col items-center py-2 text-center">
-                <UserAvatar
-                  token={token}
-                  src={user.avatarUrl}
-                  alt={user.displayName || user.numioNumber}
-                  initials={initials}
-                  sizeClass="h-24 w-24"
-                  roundedClass="rounded-2xl"
-                  textClass="text-[32px]"
-                  toneClass="bg-[#0D1117] text-white dark:bg-[#1D63ED]"
-                />
+                <div className="inline-flex rounded-full p-1 ring-1 ring-[#E2E8F0] dark:ring-white/[0.12]">
+                  <UserAvatar
+                    token={token}
+                    src={user.avatarUrl}
+                    alt={user.displayName || user.numioNumber}
+                    initials={initials}
+                    sizeClass="h-24 w-24"
+                    roundedClass="rounded-full"
+                    textClass="text-[34px]"
+                    toneClass="bg-[#0D1117] text-white dark:bg-[#1D63ED]"
+                  />
+                </div>
                 <p className="mt-3 text-[12px] text-[#64748B] dark:text-[#94A3B8]">
                   {tx(
                     'الحد الأقصى 3 ميجابايت · يتم القص بنسبة 1:1 والضغط تلقائياً',
