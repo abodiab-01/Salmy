@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowUpLeft, Check, Copy, RefreshCw } from 'lucide-react';
+import { ArrowUpLeft, ArrowUpRight, Check, Copy, RefreshCw } from 'lucide-react';
 import { generateNumioNumber } from '../lib/api';
+import { useLanguage } from '../lib/i18n';
 
 interface ChatPreviewProps {
   onReserveNumber: (numioNumber: string) => void;
@@ -13,6 +14,7 @@ function splitNumioGroups(raw: string): [string, string, string] {
 }
 
 export function ChatPreview({ onReserveNumber, onStartLogin }: ChatPreviewProps) {
+  const { isEn, tx } = useLanguage();
   const [candidateNumber, setCandidateNumber] = useState('');
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -50,7 +52,7 @@ export function ChatPreview({ onReserveNumber, onStartLogin }: ChatPreviewProps)
   return (
     <div
       className="numio-ticket-surface relative w-full overflow-hidden rounded-2xl border border-white/14 p-6 text-white shadow-[0_32px_80px_-28px_rgba(0,0,0,0.8)] backdrop-blur-md sm:p-7"
-      aria-label="حجز رقم Salmy فريد"
+      aria-label={tx('حجز رقم Salmy فريد', 'Reserve a unique Salmy number')}
     >
       {/* Subtle architectural corner hairlines */}
       <div
@@ -60,8 +62,12 @@ export function ChatPreview({ onReserveNumber, onStartLogin }: ChatPreviewProps)
 
       <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-4">
         <div className="min-w-0">
-          <p className="text-[12px] font-medium text-white/60">هوية رقمية متاحة الآن</p>
-          <p className="mt-0.5 text-[14px] font-semibold text-white">بطاقة رقم Salmy</p>
+          <p className="text-[12px] font-medium text-white/60">
+            {tx('هوية رقمية متاحة الآن', 'Available digital identity')}
+          </p>
+          <p className="mt-0.5 text-[14px] font-semibold text-white">
+            {tx('بطاقة رقم Salmy', 'Salmy Number Card')}
+          </p>
         </div>
 
         <button
@@ -74,7 +80,7 @@ export function ChatPreview({ onReserveNumber, onStartLogin }: ChatPreviewProps)
             className={`h-3.5 w-3.5 text-[#60A5FA] ${loading ? 'animate-spin' : ''}`}
             aria-hidden="true"
           />
-          <span>توليد رقم آخر</span>
+          <span>{tx('توليد رقم آخر', 'Generate another')}</span>
         </button>
       </div>
 
@@ -95,9 +101,9 @@ export function ChatPreview({ onReserveNumber, onStartLogin }: ChatPreviewProps)
         </div>
 
         <div className="mt-5 flex items-center justify-center gap-3 text-[12px] text-white/55">
-          <span>بدون شريحة SIM</span>
+          <span>{tx('بدون شريحة SIM', 'No SIM card')}</span>
           <span aria-hidden="true">·</span>
-          <span>11 رقماً</span>
+          <span>{tx('11 رقماً', '11 digits')}</span>
           <span aria-hidden="true">·</span>
           <button
             type="button"
@@ -108,12 +114,12 @@ export function ChatPreview({ onReserveNumber, onStartLogin }: ChatPreviewProps)
             {copied ? (
               <>
                 <Check className="h-3.5 w-3.5 text-[#60A5FA]" aria-hidden="true" />
-                <span>تم النسخ</span>
+                <span>{tx('تم النسخ', 'Copied')}</span>
               </>
             ) : (
               <>
                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>نسخ</span>
+                <span>{tx('نسخ', 'Copy')}</span>
               </>
             )}
           </button>
@@ -128,15 +134,19 @@ export function ChatPreview({ onReserveNumber, onStartLogin }: ChatPreviewProps)
           disabled={loading || !/^\d{11}$/.test(candidateNumber)}
           className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#1D63ED] px-5 text-[13.5px] font-semibold text-white transition-colors duration-150 hover:bg-[#1652C9] disabled:opacity-50"
         >
-          <span>احجز هذا الرقم</span>
-          <ArrowUpLeft className="h-4 w-4" aria-hidden="true" />
+          <span>{tx('احجز هذا الرقم', 'Reserve this number')}</span>
+          {isEn ? (
+            <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <ArrowUpLeft className="h-4 w-4" aria-hidden="true" />
+          )}
         </button>
         <button
           type="button"
           onClick={onStartLogin}
           className="inline-flex h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-white/14 px-5 text-[13.5px] font-medium text-white/85 transition-colors duration-150 hover:border-white/30 hover:bg-white/[0.06] hover:text-white"
         >
-          لدي رقم بالفعل
+          {tx('لدي رقم بالفعل', 'I already have a number')}
         </button>
       </div>
     </div>

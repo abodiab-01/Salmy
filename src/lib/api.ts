@@ -1,3 +1,5 @@
+import { tx } from './i18n';
+
 export type AttachmentKind = 'image' | 'file' | 'audio';
 
 export interface ApiAttachment {
@@ -415,7 +417,10 @@ async function requestJson<T>(url: string, options: RequestInit = {}): Promise<T
 
   const payload = (await response.json().catch(() => ({}))) as { error?: string } & T;
   if (!response.ok) {
-    throw new ApiError(payload.error || 'حدث خطأ أثناء الاتصال بالخادم.', response.status);
+    throw new ApiError(
+      payload.error || tx('حدث خطأ أثناء الاتصال بالخادم.', 'A server connection error occurred.'),
+      response.status
+    );
   }
   return payload;
 }
@@ -597,7 +602,7 @@ export async function fetchAttachmentBlob(token: string, url: string): Promise<B
     },
   });
   if (!response.ok) {
-    throw new ApiError('تعذر تحميل المرفق.', response.status);
+    throw new ApiError(tx('تعذر تحميل المرفق.', 'Could not download the attachment.'), response.status);
   }
   return response.blob();
 }

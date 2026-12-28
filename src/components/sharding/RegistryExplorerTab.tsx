@@ -15,6 +15,7 @@ import {
   ShardingRegistryEntry,
   fetchAdminShardRegistry,
 } from '../../lib/api';
+import { useLanguage } from '../../lib/i18n';
 import {
   POOL_GROUP_META,
   REGISTRY_STATUS_META,
@@ -34,6 +35,7 @@ export function RegistryExplorerTab({
   availableNodeIds,
   onToast,
 }: RegistryExplorerTabProps) {
+  const { isEn, tx } = useLanguage();
   const [poolFilter, setPoolFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [shardFilter, setShardFilter] = useState('all');
@@ -73,22 +75,27 @@ export function RegistryExplorerTab({
       setItems(data.items);
       setTotal(data.total);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'تعذر جلب سجل مواقع البيانات.');
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر جلب سجل مواقع البيانات.', 'Could not load shard registry entries.')
+      );
     } finally {
       setLoading(false);
     }
-  }, [authToken, poolFilter, statusFilter, shardFilter, debouncedSearch, pageSize, page]);
+  }, [authToken, poolFilter, statusFilter, shardFilter, debouncedSearch, pageSize, page, tx]);
 
   useEffect(() => {
     void loadEntries();
   }, [loadEntries]);
 
-  const handleCopy = async (text: string, label = 'المعرّف') => {
+  const handleCopy = async (text: string, label?: string) => {
     const ok = await copyToClipboard(text);
     if (ok) {
       setCopiedId(text);
       window.setTimeout(() => setCopiedId((prev) => (prev === text ? null : prev)), 1600);
-      onToast(`تم نسخ ${label}.`);
+      const fallback = tx('المعرّف', 'ID');
+      onToast(tx(`تم نسخ ${label ?? fallback}.`, `${label ?? fallback} copied.`));
     }
   };
 
@@ -122,14 +129,17 @@ export function RegistryExplorerTab({
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-[14px] font-bold text-[#0D1117]">
-                مستكشف سجل مواقع البيانات (Shard Registry)
+                {tx('مستكشف سجل مواقع البيانات (Shard Registry)', 'Shard Registry Explorer')}
               </h3>
               <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 text-[11px] font-semibold text-[#525D6A] tabular-nums">
-                {total.toLocaleString('en-US')} سجل
+                {total.toLocaleString('en-US')} {tx('سجل', 'entries')}
               </span>
             </div>
             <p className="text-[11.5px] text-[#687382]">
-              استعلام مباشر مع تصفية حسب المجموعة والحالة والعقدة المالكة ومراجعة النسخ الاحتياطية لكل سجل.
+              {tx(
+                'استعلام مباشر مع تصفية حسب المجموعة والحالة والعقدة المالكة ومراجعة النسخ الاحتياطية لكل سجل.',
+                'Live query with filtering by pool group, status, and owner shard, plus replica inspection for each record.'
+              )}
             </p>
           </div>
         </div>
@@ -141,20 +151,20 @@ export function RegistryExplorerTab({
           className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E8EE] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0D1117] transition hover:bg-[#F5F7FA] disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          تحديث
+          {tx('تحديث', 'Refresh')}
         </button>
       </div>
 
       {/* Filters */}
       <div className="mt-3.5 flex flex-wrap items-center gap-2">
-        <div className="relative flex-1 min-w-[200px] max-w-[300px]">
-          <Search className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-[#687382]" />
+        <div className="relative min-w-[200px] max-w-[300px] flex-1">
+          <Search className="pointer-events-none absolute start-2.5 top-2.5 h-3.5 w-3.5 text-[#687382]" />
           <input
             type="text"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="بحث بالـ UUID أو النوع أو العقدة..."
-            className="w-full rounded-lg border border-[#E4E8EE] bg-white py-1.5 pr-8 pl-2.5 text-[12px] text-[#0D1117]"
+            placeholder={tx('بحث بالـ UUID أو النوع أو العقدة...', 'Search by UUID, entity type, or shard...')}
+            className="w-full rounded-lg border border-[#E4E8EE] bg-white py-1.5 pe-2.5 ps-8 text-[12px] text-[#0D1117]"
           />
         </div>
 
@@ -166,11 +176,11 @@ export function RegistryExplorerTab({
           }}
           className="rounded-lg border border-[#E4E8EE] bg-white px-2.5 py-1.5 text-[12px] text-[#0D1117]"
         >
-          <option value="all">جميع النطاقات</option>
-          <option value="site_data">بيانات الموقع (site_data)</option>
-          <option value="site_media">وسائط الموقع (site_media)</option>
-          <option value="panel_data">لوحة التحكم (panel_data)</option>
-          <option value="panel_media">مرفقات اللوحة (panel_media)</option>
+          <option value="all">{tx('جميع النطاقات', 'All scopes')}</option>
+          <option value="site_data">{tx('بيانات الموقع (site_data)', 'Site data (site_data)')}</option>
+          <option value="site_media">{tx('وسائط الموقع (site_media)', 'Site media (site_media)')}</option>
+          <option value="panel_data">{tx('لوحة التحكم (panel_data)', 'Panel data (panel_data)')}</option>
+          <option value="panel_media">{tx('مرفقات اللوحة (panel_media)', 'Panel media (panel_media)')}</option>
         </select>
 
         <select
@@ -181,11 +191,11 @@ export function RegistryExplorerTab({
           }}
           className="rounded-lg border border-[#E4E8EE] bg-white px-2.5 py-1.5 text-[12px] text-[#0D1117]"
         >
-          <option value="all">جميع الحالات</option>
-          <option value="active">نشط</option>
-          <option value="migrating">قيد النقل</option>
-          <option value="deleted">محذوف</option>
-          <option value="tombstoned">موسوم للإزالة</option>
+          <option value="all">{tx('جميع الحالات', 'All statuses')}</option>
+          <option value="active">{tx('نشط', 'Active')}</option>
+          <option value="migrating">{tx('قيد النقل', 'Migrating')}</option>
+          <option value="deleted">{tx('محذوف', 'Deleted')}</option>
+          <option value="tombstoned">{tx('موسوم للإزالة', 'Tombstoned')}</option>
         </select>
 
         {availableNodeIds.length > 0 && (
@@ -197,7 +207,7 @@ export function RegistryExplorerTab({
             }}
             className="rounded-lg border border-[#E4E8EE] bg-white px-2.5 py-1.5 font-mono text-[11.5px] text-[#0D1117]"
           >
-            <option value="all">جميع العقد</option>
+            <option value="all">{tx('جميع العقد', 'All nodes')}</option>
             {availableNodeIds.map((id) => (
               <option key={id} value={id}>
                 {id}
@@ -214,9 +224,9 @@ export function RegistryExplorerTab({
           }}
           className="rounded-lg border border-[#E4E8EE] bg-white px-2.5 py-1.5 text-[12px] text-[#0D1117]"
         >
-          <option value={25}>25 / صفحة</option>
-          <option value={50}>50 / صفحة</option>
-          <option value={100}>100 / صفحة</option>
+          <option value={25}>{tx('25 / صفحة', '25 / page')}</option>
+          <option value={50}>{tx('50 / صفحة', '50 / page')}</option>
+          <option value={100}>{tx('100 / صفحة', '100 / page')}</option>
         </select>
 
         {hasActiveFilters && (
@@ -225,7 +235,7 @@ export function RegistryExplorerTab({
             onClick={resetFilters}
             className="rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-[#1D63ED] hover:bg-[#EEF4FF]"
           >
-            مسح التصفية
+            {tx('مسح التصفية', 'Clear filters')}
           </button>
         )}
       </div>
@@ -238,36 +248,38 @@ export function RegistryExplorerTab({
 
       {/* Table */}
       <div className="mt-3 overflow-x-auto">
-        <table className="w-full min-w-[760px] text-right text-[12px]">
+        <table className="w-full min-w-[760px] text-start text-[12px]">
           <thead>
             <tr className="border-b border-[#EEF1F5] text-[#687382]">
-              <th className="py-2 pr-2 font-medium">المعرّف (UUID)</th>
-              <th className="py-2 font-medium">النوع</th>
-              <th className="py-2 font-medium">المجموعة</th>
-              <th className="py-2 font-medium">العقدة المالكة</th>
-              <th className="py-2 font-medium">الحجم</th>
-              <th className="py-2 font-medium">الإصدار</th>
-              <th className="py-2 font-medium">الحالة</th>
-              <th className="py-2 pl-2 font-medium">تفاصيل</th>
+              <th className="py-2 ps-2 text-start font-medium">{tx('المعرّف (UUID)', 'ID (UUID)')}</th>
+              <th className="py-2 text-start font-medium">{tx('النوع', 'Type')}</th>
+              <th className="py-2 text-start font-medium">{tx('المجموعة', 'Pool')}</th>
+              <th className="py-2 text-start font-medium">{tx('العقدة المالكة', 'Owner shard')}</th>
+              <th className="py-2 text-start font-medium">{tx('الحجم', 'Size')}</th>
+              <th className="py-2 text-start font-medium">{tx('الإصدار', 'Version')}</th>
+              <th className="py-2 text-start font-medium">{tx('الحالة', 'Status')}</th>
+              <th className="py-2 pe-2 text-start font-medium">{tx('تفاصيل', 'Details')}</th>
             </tr>
           </thead>
           <tbody>
             {items.map((entry) => {
               const st = REGISTRY_STATUS_META[entry.status] ?? {
                 label: entry.status,
+                labelEn: entry.status,
                 className: 'bg-[#F5F7FA] text-[#525D6A] border-[#E4E8EE]',
               };
+              const poolMeta = POOL_GROUP_META[entry.poolGroup];
               return (
                 <tr
                   key={`${entry.poolGroup}-${entry.entityType}-${entry.recordId}`}
                   className="border-b border-[#F5F7FA] transition hover:bg-[#F8FAFC]"
                 >
-                  <td className="py-2.5 pr-2">
+                  <td className="py-2.5 ps-2">
                     <button
                       type="button"
                       onClick={() => void handleCopy(entry.recordId)}
                       className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#0D1117] hover:text-[#1D63ED]"
-                      title="نسخ المعرّف بالكامل"
+                      title={tx('نسخ المعرّف بالكامل', 'Copy full ID')}
                     >
                       <span>{entry.recordId.length > 18 ? `${entry.recordId.slice(0, 18)}…` : entry.recordId}</span>
                       {copiedId === entry.recordId ? (
@@ -279,7 +291,7 @@ export function RegistryExplorerTab({
                   </td>
                   <td className="py-2.5 text-[#525D6A]">{entry.entityType}</td>
                   <td className="py-2.5 text-[#525D6A]">
-                    {POOL_GROUP_META[entry.poolGroup]?.shortLabel ?? entry.poolGroup}
+                    {poolMeta ? (isEn ? poolMeta.shortLabelEn : poolMeta.shortLabel) : entry.poolGroup}
                   </td>
                   <td className="py-2.5 font-mono text-[11px] font-semibold text-[#1D63ED]">
                     {entry.shardId}
@@ -290,17 +302,17 @@ export function RegistryExplorerTab({
                   </td>
                   <td className="py-2.5">
                     <span className={`rounded border px-1.5 py-0.5 text-[10.5px] font-semibold ${st.className}`}>
-                      {st.label}
+                      {isEn ? st.labelEn : st.label}
                     </span>
                   </td>
-                  <td className="py-2.5 pl-2">
+                  <td className="py-2.5 pe-2">
                     <button
                       type="button"
                       onClick={() => setSelectedEntry(entry)}
                       className="inline-flex items-center gap-1 rounded-md border border-[#E4E8EE] bg-white px-2 py-1 text-[11px] font-semibold text-[#0D1117] hover:bg-[#F5F7FA]"
                     >
                       <Eye className="h-3 w-3" />
-                      عرض
+                      {tx('عرض', 'View')}
                     </button>
                   </td>
                 </tr>
@@ -310,7 +322,7 @@ export function RegistryExplorerTab({
             {loading && items.length === 0 && (
               <tr>
                 <td colSpan={8} className="py-8 text-center text-[#687382]">
-                  جاري تحميل سجلات المواقع...
+                  {tx('جاري تحميل سجلات المواقع...', 'Loading registry entries...')}
                 </td>
               </tr>
             )}
@@ -319,8 +331,14 @@ export function RegistryExplorerTab({
               <tr>
                 <td colSpan={8} className="py-8 text-center text-[#687382]">
                   {hasActiveFilters
-                    ? 'لا توجد نتائج مطابقة لشروط التصفية الحالية.'
-                    : 'لا توجد سجلات موزعة مسجلة بعد — عند تفعيل روابط Shards ستظهر مواقع جميع السجلات هنا لحظياً.'}
+                    ? tx(
+                        'لا توجد نتائج مطابقة لشروط التصفية الحالية.',
+                        'No entries match the current filters.'
+                      )
+                    : tx(
+                        'لا توجد سجلات موزعة مسجلة بعد — عند تفعيل روابط Shards ستظهر مواقع جميع السجلات هنا لحظياً.',
+                        'No distributed entries recorded yet — once shards are active, all record locations will appear here live.'
+                      )}
                 </td>
               </tr>
             )}
@@ -332,8 +350,10 @@ export function RegistryExplorerTab({
       {total > 0 && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EEF1F5] pt-3 text-[12px] text-[#525D6A]">
           <span className="tabular-nums">
-            عرض {rangeStart.toLocaleString('en-US')}–{rangeEnd.toLocaleString('en-US')} من أصل{' '}
-            {total.toLocaleString('en-US')} سجل
+            {tx(
+              `عرض ${rangeStart.toLocaleString('en-US')}–${rangeEnd.toLocaleString('en-US')} من أصل ${total.toLocaleString('en-US')} سجل`,
+              `Showing ${rangeStart.toLocaleString('en-US')}–${rangeEnd.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} entries`
+            )}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -342,8 +362,8 @@ export function RegistryExplorerTab({
               onClick={() => setPage((p) => Math.max(0, p - 1))}
               className="inline-flex items-center gap-1 rounded-lg border border-[#E4E8EE] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#0D1117] hover:bg-[#F5F7FA] disabled:opacity-40"
             >
-              <ChevronRight className="h-3.5 w-3.5" />
-              السابق
+              {isEn ? <ChevronLeft className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+              {tx('السابق', 'Previous')}
             </button>
             <span className="font-mono text-[11.5px] tabular-nums">
               {page + 1} / {totalPages}
@@ -354,8 +374,8 @@ export function RegistryExplorerTab({
               onClick={() => setPage((p) => p + 1)}
               className="inline-flex items-center gap-1 rounded-lg border border-[#E4E8EE] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#0D1117] hover:bg-[#F5F7FA] disabled:opacity-40"
             >
-              التالي
-              <ChevronLeft className="h-3.5 w-3.5" />
+              {tx('التالي', 'Next')}
+              {isEn ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
             </button>
           </div>
         </div>
@@ -373,11 +393,13 @@ export function RegistryExplorerTab({
         >
           <div className="animate-modal-enter w-full max-w-[560px] overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#EEF1F5] px-5 py-3.5">
-              <h4 className="text-[14px] font-bold text-[#0D1117]">تفاصيل سجل الموقع</h4>
+              <h4 className="text-[14px] font-bold text-[#0D1117]">
+                {tx('تفاصيل سجل الموقع', 'Registry entry details')}
+              </h4>
               <button
                 type="button"
                 onClick={() => setSelectedEntry(null)}
-                aria-label="إغلاق"
+                aria-label={tx('إغلاق', 'Close')}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#687382] hover:bg-[#F5F7FA]"
               >
                 <X className="h-4 w-4" />
@@ -386,14 +408,14 @@ export function RegistryExplorerTab({
             <div className="space-y-3 p-5 text-[12px]">
               <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#687382]">المعرّف الكامل (recordId)</span>
+                  <span className="text-[#687382]">{tx('المعرّف الكامل (recordId)', 'Full ID (recordId)')}</span>
                   <button
                     type="button"
-                    onClick={() => void handleCopy(selectedEntry.recordId, 'المعرّف')}
+                    onClick={() => void handleCopy(selectedEntry.recordId, tx('المعرّف', 'ID'))}
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D63ED]"
                   >
                     <Copy className="h-3 w-3" />
-                    نسخ
+                    {tx('نسخ', 'Copy')}
                   </button>
                 </div>
                 <p className="mt-1 break-all font-mono text-[11.5px] font-semibold text-[#0D1117]" dir="ltr">
@@ -403,21 +425,25 @@ export function RegistryExplorerTab({
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5">
-                  <span className="block text-[10.5px] text-[#687382]">نوع الكيان</span>
+                  <span className="block text-[10.5px] text-[#687382]">{tx('نوع الكيان', 'Entity type')}</span>
                   <span className="font-mono font-semibold text-[#0D1117]">{selectedEntry.entityType}</span>
                 </div>
                 <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5">
-                  <span className="block text-[10.5px] text-[#687382]">المجموعة</span>
+                  <span className="block text-[10.5px] text-[#687382]">{tx('المجموعة', 'Pool group')}</span>
                   <span className="font-semibold text-[#0D1117]">
-                    {POOL_GROUP_META[selectedEntry.poolGroup]?.label ?? selectedEntry.poolGroup}
+                    {POOL_GROUP_META[selectedEntry.poolGroup]
+                      ? isEn
+                        ? POOL_GROUP_META[selectedEntry.poolGroup].labelEn
+                        : POOL_GROUP_META[selectedEntry.poolGroup].label
+                      : selectedEntry.poolGroup}
                   </span>
                 </div>
                 <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5">
-                  <span className="block text-[10.5px] text-[#687382]">العقدة المالكة</span>
+                  <span className="block text-[10.5px] text-[#687382]">{tx('العقدة المالكة', 'Owner shard')}</span>
                   <span className="font-mono font-semibold text-[#1D63ED]">{selectedEntry.shardId}</span>
                 </div>
                 <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5">
-                  <span className="block text-[10.5px] text-[#687382]">الحجم / الإصدار</span>
+                  <span className="block text-[10.5px] text-[#687382]">{tx('الحجم / الإصدار', 'Size / Version')}</span>
                   <span className="font-semibold text-[#0D1117] tabular-nums">
                     {formatBytes(selectedEntry.sizeBytes)} · v{selectedEntry.version} (schema v{selectedEntry.schemaVersion})
                   </span>
@@ -425,7 +451,7 @@ export function RegistryExplorerTab({
               </div>
 
               <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-3">
-                <span className="block text-[10.5px] text-[#687382]">مسار الموقع (locationUri)</span>
+                <span className="block text-[10.5px] text-[#687382]">{tx('مسار الموقع (locationUri)', 'Location URI')}</span>
                 <p className="mt-1 break-all font-mono text-[11px] text-[#0D1117]" dir="ltr">
                   {selectedEntry.locationUri}
                 </p>
@@ -433,7 +459,7 @@ export function RegistryExplorerTab({
 
               {selectedEntry.contentHash && (
                 <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-3">
-                  <span className="block text-[10.5px] text-[#687382]">بصمة المحتوى (SHA-256)</span>
+                  <span className="block text-[10.5px] text-[#687382]">{tx('بصمة المحتوى (SHA-256)', 'Content hash (SHA-256)')}</span>
                   <p className="mt-1 break-all font-mono text-[11px] text-[#0D1117]" dir="ltr">
                     {selectedEntry.contentHash}
                   </p>
@@ -441,7 +467,7 @@ export function RegistryExplorerTab({
               )}
 
               <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-3">
-                <span className="block text-[10.5px] text-[#687382]">النسخ الاحتياطية (replicaShards)</span>
+                <span className="block text-[10.5px] text-[#687382]">{tx('النسخ الاحتياطية (replicaShards)', 'Replica shards')}</span>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {selectedEntry.replicaShards.length > 0 ? (
                     selectedEntry.replicaShards.map((r) => (
@@ -453,14 +479,14 @@ export function RegistryExplorerTab({
                       </span>
                     ))
                   ) : (
-                    <span className="text-[#687382]">لا توجد نسخ مسجّلة</span>
+                    <span className="text-[#687382]">{tx('لا توجد نسخ مسجّلة', 'No replicas recorded')}</span>
                   )}
                 </div>
               </div>
 
               <div className="flex flex-wrap justify-between gap-2 pt-1 text-[11px] text-[#687382]">
-                <span>الإنشاء: {formatDateTime(selectedEntry.createdAt)}</span>
-                <span>آخر تحديث: {formatDateTime(selectedEntry.updatedAt)}</span>
+                <span>{tx('الإنشاء:', 'Created:')} {formatDateTime(selectedEntry.createdAt)}</span>
+                <span>{tx('آخر تحديث:', 'Updated:')} {formatDateTime(selectedEntry.updatedAt)}</span>
               </div>
             </div>
           </div>

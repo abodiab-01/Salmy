@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { ApiCallLogItem, ApiError } from '../lib/api';
+import { Language, useLanguage } from '../lib/i18n';
 import { CallType } from '../lib/useRealtime';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -72,29 +73,35 @@ function formatDuration(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
-function formatCallTime(iso: string): string {
+function formatCallTime(iso: string, lang: Language): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   try {
-    return d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleTimeString(lang === 'en' ? 'en-US' : 'ar-EG', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   } catch {
     return '';
   }
 }
 
-function getDayGroupLabel(iso: string): string {
+function getDayGroupLabel(iso: string, lang: Language): string {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return 'مكالمات سابقة';
+  if (Number.isNaN(d.getTime())) return lang === 'en' ? 'Earlier calls' : 'مكالمات سابقة';
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startOfEntry = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const diffDays = Math.round((startOfToday - startOfEntry) / 86_400_000);
-  if (diffDays <= 0) return 'اليوم';
-  if (diffDays === 1) return 'أمس';
+  if (diffDays <= 0) return lang === 'en' ? 'Today' : 'اليوم';
+  if (diffDays === 1) return lang === 'en' ? 'Yesterday' : 'أمس';
   try {
-    return d.toLocaleDateString('ar-EG', { day: 'numeric', month: 'long' });
+    return d.toLocaleDateString(lang === 'en' ? 'en-US' : 'ar-EG', {
+      day: 'numeric',
+      month: 'long',
+    });
   } catch {
-    return 'مكالمات سابقة';
+    return lang === 'en' ? 'Earlier calls' : 'مكالمات سابقة';
   }
 }
 
@@ -105,21 +112,47 @@ function isMissedLike(entry: ApiCallLogItem): boolean {
   );
 }
 
-function getStatusLabel(entry: ApiCallLogItem): string {
-  const typeLabel = entry.callType === 'video' ? 'مكالمة فيديو' : 'مكالمة صوتية';
+function getStatusLabel(entry: ApiCallLogItem, lang: Language): string {
+  const isEn = lang === 'en';
+  const typeLabel =
+    entry.callType === 'video'
+      ? isEn
+        ? 'Video call'
+        : 'مكالمة فيديو'
+      : isEn
+        ? 'Voice call'
+        : 'مكالمة صوتية';
   if (entry.status === 'completed') {
     return `${typeLabel} · ${formatDuration(entry.durationSec)}`;
   }
   if (entry.status === 'missed') {
-    return entry.direction === 'incoming' ? `${typeLabel} فائتة` : 'لم يتم الرد';
+    return entry.direction === 'incoming'
+      ? isEn
+        ? `Missed ${entry.callType === 'video' ? 'video' : 'voice'} call`
+        : `${typeLabel} فائتة`
+      : isEn
+        ? 'No answer'
+        : 'لم يتم الرد';
   }
   if (entry.status === 'declined') {
-    return entry.direction === 'incoming' ? 'مكالمة مرفوضة' : 'تم رفض المكالمة';
+    return entry.direction === 'incoming'
+      ? isEn
+        ? 'Declined call'
+        : 'مكالمة مرفوضة'
+      : isEn
+        ? 'Call declined'
+        : 'تم رفض المكالمة';
   }
   if (entry.status === 'busy') {
-    return 'الخط مشغول';
+    return isEn ? 'Line busy' : 'الخط مشغول';
   }
-  return entry.direction === 'outgoing' ? 'مكالمة ملغاة' : `${typeLabel} فائتة`;
+  return entry.direction === 'outgoing'
+    ? isEn
+      ? 'Cancelled call'
+      : 'مكالمة ملغاة'
+    : isEn
+      ? `Missed ${entry.callType === 'video' ? 'video' : 'voice'} call`
+      : `${typeLabel} فائتة`;
 }
 
 export function CallsView({
@@ -133,6 +166,7 @@ export function CallsView({
   onRetry,
   onClearAll,
 }: CallsViewProps) {
+  const { lang, tx } = useLanguage();
   const [filter, setFilter] = useState<CallFilter>('all');
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -159,7 +193,9 @@ export function CallsView({
       setConfirmClearOpen(false);
     } catch (err) {
       setClearError(
-        err instanceof ApiError ? err.message : 'تعذر مسح سجل المكالمات، حاول مجدداً.'
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر مسح سجل المكالمات، حاول مجدداً.', 'Could not clear call log. Please try again.')
       );
     } finally {
       setClearing(false);
@@ -190,7 +226,7 @@ export function CallsView({
   const groupedCalls = useMemo(() => {
     const groups: Array<{ label: string; items: ApiCallLogItem[] }> = [];
     for (const item of filteredCalls) {
-      const label = getDayGroupLabel(item.createdAt);
+      const label = getDayGroupLabel(item.createdAt, lang);
       const last = groups[groups.length - 1];
       if (last && last.label === label) {
         last.items.push(item);
@@ -199,13 +235,13 @@ export function CallsView({
       }
     }
     return groups;
-  }, [filteredCalls]);
+  }, [filteredCalls, lang]);
 
   const filterTabs: Array<{ id: CallFilter; label: string; count: number }> = [
-    { id: 'all', label: 'الكل', count: counts.all },
-    { id: 'missed', label: 'فائتة', count: counts.missed },
-    { id: 'outgoing', label: 'صادرة', count: counts.outgoing },
-    { id: 'incoming', label: 'واردة', count: counts.incoming },
+    { id: 'all', label: tx('الكل', 'All'), count: counts.all },
+    { id: 'missed', label: tx('فائتة', 'Missed'), count: counts.missed },
+    { id: 'outgoing', label: tx('صادرة', 'Outgoing'), count: counts.outgoing },
+    { id: 'incoming', label: tx('واردة', 'Incoming'), count: counts.incoming },
   ];
 
   return (
@@ -215,19 +251,21 @@ export function CallsView({
         <div className="mx-auto w-full max-w-[820px] px-3 sm:px-5">
           {calls.length > 0 && (
             <div className="flex items-center justify-between gap-2 pt-2 pb-0.5">
-              <span className="text-[12px] font-semibold text-[#080B12]">سجل المكالمات</span>
+              <span className="text-[12px] font-semibold text-[#080B12]">
+                {tx('سجل المكالمات', 'Call log')}
+              </span>
               <button
                 type="button"
                 onClick={() => {
                   setClearError('');
                   setConfirmClearOpen(true);
                 }}
-                aria-label="مسح سجل المكالمات بالكامل"
-                title="مسح سجل المكالمات بالكامل"
+                aria-label={tx('مسح سجل المكالمات بالكامل', 'Clear entire call log')}
+                title={tx('مسح سجل المكالمات بالكامل', 'Clear entire call log')}
                 className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE0E7] bg-white px-2 text-[11px] font-medium text-[#525D6A] transition-colors hover:border-[#F3D3CF] hover:bg-[#FFF5F4] hover:text-[#DC2626] active:bg-[#FEE2E2]"
               >
                 <Trash2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>مسح الكل</span>
+                <span>{tx('مسح الكل', 'Clear all')}</span>
               </button>
             </div>
           )}
@@ -235,7 +273,7 @@ export function CallsView({
           <div
             className="grid grid-cols-4 gap-1"
             role="tablist"
-            aria-label="تصفية سجل المكالمات"
+            aria-label={tx('تصفية سجل المكالمات', 'Filter call log')}
           >
             {filterTabs.map((tab) => {
               const active = filter === tab.id;
@@ -285,7 +323,7 @@ export function CallsView({
               onClick={onRetry}
               className="shrink-0 rounded-md bg-white px-2 py-0.5 text-[11.5px] font-semibold text-[#B91C1C] ring-1 ring-[#FECACA] transition hover:bg-[#FEE2E2]"
             >
-              إعادة المحاولة
+              {tx('إعادة المحاولة', 'Retry')}
             </button>
           </div>
         )}
@@ -316,15 +354,18 @@ export function CallsView({
             </div>
             <p className="mt-3 text-[13px] font-semibold text-[#0D1117]">
               {filter === 'missed'
-                ? 'لا توجد مكالمات فائتة'
+                ? tx('لا توجد مكالمات فائتة', 'No missed calls')
                 : filter === 'outgoing'
-                  ? 'لا توجد مكالمات صادرة بعد'
+                  ? tx('لا توجد مكالمات صادرة بعد', 'No outgoing calls yet')
                   : filter === 'incoming'
-                    ? 'لا توجد مكالمات واردة بعد'
-                    : 'سجل المكالمات فارغ'}
+                    ? tx('لا توجد مكالمات واردة بعد', 'No incoming calls yet')
+                    : tx('سجل المكالمات فارغ', 'Call log is empty')}
             </p>
             <p className="mt-1 max-w-[240px] text-[12px] leading-relaxed text-[#64748B]">
-              ستظهر هنا جميع المكالمات الصوتية ومكالمات الفيديو فور انتهائها.
+              {tx(
+                'ستظهر هنا جميع المكالمات الصوتية ومكالمات الفيديو فور انتهائها.',
+                'All voice and video calls will appear here once completed.'
+              )}
             </p>
           </div>
         ) : (
@@ -360,7 +401,7 @@ export function CallsView({
                         <button
                           type="button"
                           onClick={() => onOpenChat(entry)}
-                          className="flex min-w-0 flex-1 items-center gap-2.5 text-right"
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-start"
                         >
                           <span className="relative shrink-0">
                             <span
@@ -372,8 +413,8 @@ export function CallsView({
                             </span>
                             {isOnline && !isBlocked && (
                               <span
-                                className="absolute bottom-0 left-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]"
-                                aria-label="متصل الآن"
+                                className="absolute bottom-0 end-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]"
+                                aria-label={tx('متصل الآن', 'Online')}
                               />
                             )}
                           </span>
@@ -394,7 +435,7 @@ export function CallsView({
                                 {entry.isVerified && <VerifiedBadge size="xs" />}
                               </span>
                               <span className="font-id shrink-0 text-[10.5px] text-[#7A8699]">
-                                {formatCallTime(entry.createdAt)}
+                                {formatCallTime(entry.createdAt, lang)}
                               </span>
                             </div>
 
@@ -414,7 +455,7 @@ export function CallsView({
                                   missed ? 'font-medium text-[#DC2626]' : 'text-[#64748B]'
                                 }`}
                               >
-                                {getStatusLabel(entry)}
+                                {getStatusLabel(entry, lang)}
                               </span>
                               {!isUnnamedNumber && !entry.isNamedAccount && entry.peerNumioNumber && (
                                 <span
@@ -432,8 +473,8 @@ export function CallsView({
                           <button
                             type="button"
                             onClick={() => onOpenChat(entry)}
-                            aria-label={`فتح المحادثة مع ${entry.peerName}`}
-                            title="فتح المحادثة"
+                            aria-label={tx(`فتح المحادثة مع ${entry.peerName}`, `Open chat with ${entry.peerName}`)}
+                            title={tx('فتح المحادثة', 'Open chat')}
                             className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] transition hover:bg-[#EFF4FF] hover:text-[#1D63ED]"
                           >
                             <MessageSquare className="h-4 w-4" aria-hidden="true" />
@@ -451,14 +492,16 @@ export function CallsView({
                               })
                             }
                             aria-label={
-                              entry.callType === 'video' ? 'إعادة مكالمة فيديو' : 'إعادة مكالمة صوتية'
+                              entry.callType === 'video'
+                                ? tx('إعادة مكالمة فيديو', 'Call back (video)')
+                                : tx('إعادة مكالمة صوتية', 'Call back (voice)')
                             }
                             title={
                               isBlocked
-                                ? 'هذا الرقم محظور'
+                                ? tx('هذا الرقم محظور', 'This number is blocked')
                                 : entry.callType === 'video'
-                                  ? 'مكالمة فيديو'
-                                  : 'مكالمة صوتية'
+                                  ? tx('مكالمة فيديو', 'Video call')
+                                  : tx('مكالمة صوتية', 'Voice call')
                             }
                             className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition ${
                               isBlocked || !entry.peerUserId
@@ -517,10 +560,10 @@ export function CallsView({
                     id="clear-calls-dialog-title"
                     className="text-[15px] font-semibold text-white"
                   >
-                    مسح سجل المكالمات بالكامل
+                    {tx('مسح سجل المكالمات بالكامل', 'Clear entire call log')}
                   </h2>
                   <p className="font-id text-[11px] text-white/60">
-                    {calls.length} سجل
+                    {tx(`${calls.length} سجل`, `${calls.length} ${calls.length === 1 ? 'record' : 'records'}`)}
                   </p>
                 </div>
               </div>
@@ -531,7 +574,7 @@ export function CallsView({
                   setConfirmClearOpen(false);
                   setClearError('');
                 }}
-                aria-label="إغلاق"
+                aria-label={tx('إغلاق', 'Close')}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/65 transition hover:bg-white/10 hover:text-white disabled:opacity-50"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -544,8 +587,10 @@ export function CallsView({
                 id="clear-calls-dialog-desc"
                 className="text-[13.5px] leading-relaxed text-[#334155]"
               >
-                هل تريد حذف جميع المكالمات الصادرة والواردة والفائتة من سجلك؟ لن يؤثر ذلك على
-                سجل الطرف الآخر ولا يمكن التراجع عن هذا الإجراء.
+                {tx(
+                  'هل تريد حذف جميع المكالمات الصادرة والواردة والفائتة من سجلك؟ لن يؤثر ذلك على سجل الطرف الآخر ولا يمكن التراجع عن هذا الإجراء.',
+                  'Delete all outgoing, incoming, and missed calls from your log? This will not affect the other party and cannot be undone.'
+                )}
               </p>
 
               {clearError && (
@@ -569,7 +614,7 @@ export function CallsView({
                 }}
                 className="inline-flex h-9.5 items-center justify-center rounded-lg border border-[#CFD6E0] bg-white px-4 text-[13px] font-medium text-[#080B12] transition hover:bg-[#F8FAFC] disabled:opacity-50"
               >
-                إلغاء
+                {tx('إلغاء', 'Cancel')}
               </button>
               <button
                 type="button"
@@ -578,7 +623,7 @@ export function CallsView({
                 className="inline-flex h-9.5 items-center justify-center gap-1.5 rounded-lg bg-[#DC2626] px-4 text-[13px] font-semibold text-white transition hover:bg-[#B91C1C] disabled:opacity-60"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{clearing ? 'جاري المسح...' : 'مسح السجل بالكامل'}</span>
+                <span>{clearing ? tx('جاري المسح...', 'Clearing...') : tx('مسح السجل بالكامل', 'Clear call log')}</span>
               </button>
             </div>
           </div>

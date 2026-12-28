@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Check, Copy, Download, X } from 'lucide-react';
 import { NumioLogo } from './NumioLogo';
+import { tx as txGlobal, useLanguage } from '../lib/i18n';
 
 interface QrCodeModalProps {
   isOpen: boolean;
@@ -17,6 +18,7 @@ function splitNumio(raw: string): [string, string, string] | null {
 }
 
 export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCodeModalProps) {
+  const { tx } = useLanguage();
   const [dataUrl, setDataUrl] = useState<string>('');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
@@ -40,7 +42,7 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
         if (active) setDataUrl(url);
       })
       .catch(() => {
-        if (active) setError('تعذر إنشاء رمز QR حالياً.');
+        if (active) setError(txGlobal('تعذر إنشاء رمز QR حالياً.', 'Unable to generate QR code right now.'));
       });
 
     return () => {
@@ -104,7 +106,7 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
             <button
               type="button"
               onClick={onClose}
-              aria-label="إغلاق النافذة"
+              aria-label={tx('إغلاق النافذة', 'Close modal')}
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/14 text-white/80 transition-colors hover:bg-white/10 hover:text-white"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -113,10 +115,10 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
 
           <div className="mt-5 text-center">
             <h2 id="numio-qr-title" className="text-[19px] font-bold text-white">
-              رمز QR الشخصي
+              {tx('رمز QR الشخصي', 'Personal QR code')}
             </h2>
             <p className="mt-1 text-[13px] text-white/65">
-              امسح هذا الرمز لإضافتك إلى جهات الاتصال فوراً.
+              {tx('امسح هذا الرمز لإضافتك إلى جهات الاتصال فوراً.', 'Scan this code to add you to contacts instantly.')}
             </p>
           </div>
 
@@ -127,11 +129,11 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
               ) : dataUrl ? (
                 <img
                   src={dataUrl}
-                  alt={`رمز QR للرقم ${numioNumber}`}
+                  alt={tx(`رمز QR للرقم ${numioNumber}`, `QR code for ${numioNumber}`)}
                   className="h-full w-full object-contain"
                 />
               ) : (
-                <span className="text-[13px] text-[#687382]">جاري التجهيز...</span>
+                <span className="text-[13px] text-[#687382]">{tx('جاري التجهيز...', 'Generating...')}</span>
               )}
             </div>
 
@@ -167,12 +169,12 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
               {copied ? (
                 <>
                   <Check className="h-4 w-4 text-[#60A5FA]" aria-hidden="true" />
-                  <span>تم النسخ</span>
+                  <span>{tx('تم النسخ', 'Copied')}</span>
                 </>
               ) : (
                 <>
                   <Copy className="h-4 w-4" aria-hidden="true" />
-                  <span>نسخ الرقم</span>
+                  <span>{tx('نسخ الرقم', 'Copy number')}</span>
                 </>
               )}
             </button>
@@ -184,7 +186,7 @@ export function QrCodeModal({ isOpen, numioNumber, displayName, onClose }: QrCod
               className="inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#1D63ED] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#1652C9] disabled:opacity-50"
             >
               <Download className="h-4 w-4" aria-hidden="true" />
-              <span>حفظ الصورة</span>
+              <span>{tx('حفظ الصورة', 'Save image')}</span>
             </button>
           </div>
         </div>

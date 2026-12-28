@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { X } from 'lucide-react';
-import { INFO_MODAL_CONTENT, InfoModalType } from '../data/numioData';
+import { INFO_MODAL_CONTENT, INFO_MODAL_CONTENT_EN, InfoModalType } from '../data/numioData';
+import { useLanguage } from '../lib/i18n';
 
 interface InfoModalProps {
   type: InfoModalType | null;
@@ -8,6 +9,8 @@ interface InfoModalProps {
 }
 
 export function InfoModal({ type, onClose }: InfoModalProps) {
+  const { isEn, tx } = useLanguage();
+
   useEffect(() => {
     if (!type) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -19,7 +22,7 @@ export function InfoModal({ type, onClose }: InfoModalProps) {
 
   if (!type) return null;
 
-  const content = INFO_MODAL_CONTENT[type];
+  const content = (isEn ? INFO_MODAL_CONTENT_EN : INFO_MODAL_CONTENT)[type];
 
   return (
     <div
@@ -45,7 +48,7 @@ export function InfoModal({ type, onClose }: InfoModalProps) {
             <button
               type="button"
               onClick={onClose}
-              aria-label="إغلاق"
+              aria-label={tx('إغلاق', 'Close')}
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/14 text-white/80 transition-colors hover:bg-white/10 hover:text-white"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -73,10 +76,11 @@ export function InfoModal({ type, onClose }: InfoModalProps) {
             onClick={onClose}
             className="mt-3 h-11 w-full rounded-lg bg-[#080B12] text-[13.5px] font-semibold text-white transition-colors hover:bg-[#1D63ED]"
           >
-            إغلاق
+            {tx('إغلاق', 'Close')}
           </button>
         </div>
       </div>
     </div>
   );
 }
+

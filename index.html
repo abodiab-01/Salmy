@@ -19,6 +19,12 @@
           document.documentElement.style.colorScheme = d ? 'dark' : 'light';
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', d ? '#0F141F' : '#FFFFFF');
+          var lang = localStorage.getItem('salmy_lang_v1');
+          if (lang === 'en' || lang === 'ar') {
+            document.documentElement.lang = lang;
+            document.documentElement.dir = lang === 'en' ? 'ltr' : 'rtl';
+            document.documentElement.dataset.lang = lang;
+          }
         } catch (e) {}
       })();
     </script>

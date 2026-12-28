@@ -1,19 +1,29 @@
+import { Language, getLanguage } from './i18n';
+
 /**
- * Formats an ISO timestamp into a concise, natural Arabic "آخر ظهور" string.
+ * Formats an ISO timestamp into a concise, natural Arabic or English "last seen" string.
  */
-export function formatLastSeen(iso?: string | null, nowMs: number = Date.now()): string | null {
+export function formatLastSeen(
+  iso?: string | null,
+  nowMs: number = Date.now(),
+  lang: Language = getLanguage()
+): string | null {
   if (!iso) return null;
   const date = new Date(iso);
   const ts = date.getTime();
   if (Number.isNaN(ts)) return null;
 
+  const isEn = lang === 'en';
   const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
   if (diffSec < 60) {
-    return 'آخر ظهور منذ لحظات';
+    return isEn ? 'Last seen just now' : 'آخر ظهور منذ لحظات';
   }
 
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin < 60) {
+    if (isEn) {
+      return diffMin === 1 ? 'Last seen 1m ago' : `Last seen ${diffMin}m ago`;
+    }
     if (diffMin === 1) return 'آخر ظهور منذ دقيقة';
     if (diffMin === 2) return 'آخر ظهور منذ دقيقتين';
     if (diffMin <= 10) return `آخر ظهور منذ ${diffMin} دقائق`;
@@ -28,7 +38,7 @@ export function formatLastSeen(iso?: string | null, nowMs: number = Date.now()):
 
   let timeStr = '';
   try {
-    timeStr = date.toLocaleTimeString('ar-EG', {
+    timeStr = date.toLocaleTimeString(isEn ? 'en-US' : 'ar-EG', {
       hour: '2-digit',
       minute: '2-digit',
       hour12: true,
@@ -39,7 +49,7 @@ export function formatLastSeen(iso?: string | null, nowMs: number = Date.now()):
   }
 
   if (isSameDay) {
-    return `آخر ظهور اليوم ${timeStr}`;
+    return isEn ? `Last seen today at ${timeStr}` : `آخر ظهور اليوم ${timeStr}`;
   }
 
   const yesterday = new Date(nowMs);
@@ -50,12 +60,12 @@ export function formatLastSeen(iso?: string | null, nowMs: number = Date.now()):
     date.getDate() === yesterday.getDate();
 
   if (isYesterday) {
-    return `آخر ظهور أمس ${timeStr}`;
+    return isEn ? `Last seen yesterday at ${timeStr}` : `آخر ظهور أمس ${timeStr}`;
   }
 
   let dateStr = '';
   try {
-    dateStr = date.toLocaleDateString('ar-EG', {
+    dateStr = date.toLocaleDateString(isEn ? 'en-US' : 'ar-EG', {
       day: 'numeric',
       month: 'short',
       numberingSystem: 'latn',
@@ -64,5 +74,5 @@ export function formatLastSeen(iso?: string | null, nowMs: number = Date.now()):
     dateStr = `${date.getDate()}/${date.getMonth() + 1}`;
   }
 
-  return `آخر ظهور ${dateStr}`;
+  return isEn ? `Last seen ${dateStr}` : `آخر ظهور ${dateStr}`;
 }

@@ -9,10 +9,12 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { ApiUser } from '../lib/api';
+import { useLanguage } from '../lib/i18n';
 import { SoundSettingsSection } from './SoundSettingsSection';
 import { SecuritySection } from './SecuritySection';
 import { PrivacySection } from './PrivacySection';
 import { AppearanceSection } from './AppearanceSection';
+import { LanguageSection } from './LanguageSection';
 import { VerifiedBadge } from './VerifiedBadge';
 import { NumioLogo } from './NumioLogo';
 
@@ -45,25 +47,29 @@ export function AccountView({
   onLogout,
   onNotify,
 }: AccountViewProps) {
+  const { tx } = useLanguage();
   const [copiedNum, setCopiedNum] = useState(false);
 
   const handleCopyNumber = async () => {
     try {
       await navigator.clipboard.writeText(user.numioNumber);
       setCopiedNum(true);
-      onNotify('تم نسخ رقم Salmy');
+      onNotify(tx('تم نسخ رقم Salmy', 'Salmy number copied'));
       window.setTimeout(() => setCopiedNum(false), 1600);
     } catch {
-      onNotify('تعذر نسخ الرقم');
+      onNotify(tx('تعذر نسخ الرقم', 'Could not copy number'));
     }
   };
 
   const handleShareNumber = async () => {
-    const shareText = `تواصل معي على Salmy عبر رقمي: ${user.numioNumber}`;
+    const shareText = tx(
+      `تواصل معي على Salmy عبر رقمي: ${user.numioNumber}`,
+      `Reach me on Salmy using my number: ${user.numioNumber}`
+    );
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: 'رقمي على Salmy',
+          title: tx('رقمي على Salmy', 'My Salmy number'),
           text: shareText,
         });
         return;
@@ -73,9 +79,9 @@ export function AccountView({
     }
     try {
       await navigator.clipboard.writeText(shareText);
-      onNotify('تم نسخ رسالة مشاركة رقمك');
+      onNotify(tx('تم نسخ رسالة مشاركة رقمك', 'Share message copied'));
     } catch {
-      onNotify('تعذر مشاركة الرقم');
+      onNotify(tx('تعذر مشاركة الرقم', 'Could not share number'));
     }
   };
 
@@ -86,208 +92,283 @@ export function AccountView({
   );
   const avatarLabel = showNamedIdentity ? trimmedName.slice(0, 1).toUpperCase() : 'S';
 
+  const accountKindLabel = showNamedIdentity
+    ? tx('حساب رسمي بالاسم', 'Named account')
+    : tx('رقم Salmy', 'Salmy number');
+
+  const securityMetaLabel = user.totpEnabled
+    ? tx('مصادقة ثنائية مفعّلة', '2FA enabled')
+    : user.hasPassword
+      ? tx('محمي بكلمة مرور', 'Password protected')
+      : tx('بدون كلمة مرور', 'No password');
+
   return (
-    <div className="h-full w-full overflow-y-auto bg-[#F4F5F7] pb-20">
-      {/* Unified Compact Identity Banner */}
-      <header className="numio-unified-bar relative w-full overflow-hidden border-b">
-        <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-l from-transparent via-[#1D63ED]/40 to-transparent"
-          aria-hidden="true"
-        />
+    <div className="h-full w-full overflow-y-auto bg-[#F4F5F7] pb-24 dark:bg-[#0A0E17]">
+      <div className="mx-auto w-full max-w-[1040px] px-4 py-5 sm:px-6 sm:py-7 lg:px-8">
+        {/* Clean Editorial Page Heading */}
+        <header className="mb-5 flex flex-col gap-0.5 sm:mb-6">
+          <h1 className="text-[20px] font-bold tracking-[-0.02em] text-[#0D1117] dark:text-[#F1F5F9] sm:text-[22px]">
+            {tx('حسابي', 'My Account')}
+          </h1>
+          <p className="text-[12.5px] text-[#525D6A] dark:text-[#94A3B8]">
+            {tx(
+              'هويتك الرقمية وإعدادات التفضيلات والأمان والخصوصية',
+              'Your digital identity, preferences, security, and privacy'
+            )}
+          </p>
+        </header>
 
-        <div className="relative flex w-full flex-col gap-3.5 px-3.5 py-4 sm:px-6 sm:py-5 md:flex-row md:items-center md:justify-between lg:px-8">
-          {/* Monogram, Name/Number Identity & Live Connection */}
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#1D63ED] text-[18px] font-bold text-white shadow-[0_6px_16px_-6px_rgba(29,99,237,0.5)] sm:h-12 sm:w-12 sm:text-[20px]">
-              {avatarLabel}
-              <span
-                className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white dark:border-[#0F141F] ${
-                  connected ? 'bg-[#10B981]' : 'bg-[#64748B]'
-                }`}
-                aria-hidden="true"
-              />
-            </div>
-
-            <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                {showNamedIdentity ? 'حسابك المسجل بالاسم في Salmy' : 'رقم هويتك في Salmy'}
-              </p>
-
-              {showNamedIdentity ? (
-                <>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                    <h2 className="truncate text-[17px] font-bold leading-snug text-[#0D1117] dark:text-white sm:text-[19px]">
-                      {trimmedName}
-                    </h2>
-                    {user.isVerified && <VerifiedBadge size="sm" />}
+        {/* Two-Column Architectural Layout */}
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[310px_minmax(0,1fr)] lg:gap-6">
+          {/* START RAIL: Sticky Identity Card */}
+          <aside className="lg:sticky lg:top-6">
+            <section
+              aria-label={tx('بطاقة الهوية', 'Identity card')}
+              className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white dark:border-white/[0.09] dark:bg-[#0F141F]"
+            >
+              {/* Identity Header */}
+              <div className="p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#0D1117] text-[20px] font-bold text-white dark:bg-[#1D63ED]">
+                    {avatarLabel}
                   </div>
-                  <p
-                    dir="ltr"
-                    className="font-id mt-0.5 inline-flex flex-wrap items-center gap-1.5 text-[12.5px] font-medium tracking-[0.04em] sm:text-[13px]"
-                  >
-                    {groups ? (
-                      <>
-                        <span className="text-[#1D63ED] dark:text-[#60A5FA]">{groups[0]}</span>
-                        <span className="h-3 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
-                        <span className="text-[#475569] dark:text-[#CBD5E1]">{groups[1]}</span>
-                        <span className="h-3 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
-                        <span className="text-[#475569] dark:text-[#CBD5E1]">{groups[2]}</span>
-                      </>
-                    ) : (
-                      <span className="text-[#1D63ED] dark:text-[#60A5FA]">{user.numioNumber}</span>
-                    )}
-                  </p>
-                </>
-              ) : (
-                <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                  <h2
-                    dir="ltr"
-                    className="font-id flex flex-wrap items-center justify-end gap-1.5 text-[18px] font-semibold tracking-[0.04em] sm:text-[21px] md:justify-end"
-                  >
-                    {groups ? (
-                      <>
-                        <span className="text-[#1D63ED] dark:text-[#60A5FA]">{groups[0]}</span>
-                        <span className="h-3.5 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
-                        <span className="text-[#0D1117] dark:text-white">{groups[1]}</span>
-                        <span className="h-3.5 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
-                        <span className="text-[#0D1117] dark:text-white">{groups[2]}</span>
-                      </>
-                    ) : (
-                      <span className="text-[#1D63ED] dark:text-[#60A5FA]">{user.numioNumber}</span>
-                    )}
-                  </h2>
-                  {user.isVerified && <VerifiedBadge size="sm" />}
-                </div>
-              )}
 
-              <div>
-                <p
-                  className={`mt-1 inline-flex items-center gap-1 text-[11px] font-medium ${
-                    connected
-                      ? 'text-[#059669] dark:text-[#6EE7B7]'
-                      : 'text-[#64748B] dark:text-white/60'
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      connected ? 'bg-[#10B981]' : 'animate-pulse bg-[#94A3B8]'
+                  {/* Live connection state (real WebSocket telemetry) */}
+                  <div
+                    className={`mt-1 inline-flex items-center gap-1.5 text-[11.5px] font-medium ${
+                      connected
+                        ? 'text-[#059669] dark:text-[#6EE7B7]'
+                        : 'text-[#64748B] dark:text-[#94A3B8]'
                     }`}
-                    aria-hidden="true"
-                  />
-                  <span>{connected ? 'متصل الآن' : 'جاري الاتصال...'}</span>
-                </p>
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        connected ? 'bg-[#10B981]' : 'bg-[#94A3B8]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>{connected ? tx('متصل الآن', 'Online') : tx('جاري الاتصال', 'Connecting')}</span>
+                  </div>
+                </div>
+
+                {/* Primary Name / Number Hierarchy */}
+                <div className="mt-4 min-w-0">
+                  {showNamedIdentity ? (
+                    <>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h2 className="truncate text-[19px] font-bold leading-snug text-[#0D1117] dark:text-white">
+                          {trimmedName}
+                        </h2>
+                        {user.isVerified && <VerifiedBadge size="sm" />}
+                      </div>
+                      <p
+                        dir="ltr"
+                        className="font-id mt-1 inline-flex flex-wrap items-center gap-1.5 text-[13.5px] font-medium tracking-[0.04em] tabular-nums"
+                      >
+                        {groups ? (
+                          <>
+                            <span className="text-[#1D63ED] dark:text-[#60A5FA]">{groups[0]}</span>
+                            <span className="h-3 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
+                            <span className="text-[#475569] dark:text-[#CBD5E1]">{groups[1]}</span>
+                            <span className="h-3 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
+                            <span className="text-[#475569] dark:text-[#CBD5E1]">{groups[2]}</span>
+                          </>
+                        ) : (
+                          <span className="text-[#1D63ED] dark:text-[#60A5FA]">{user.numioNumber}</span>
+                        )}
+                      </p>
+                    </>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h2
+                        dir="ltr"
+                        className="font-id inline-flex flex-wrap items-center gap-1.5 text-[21px] font-semibold tracking-[0.03em] tabular-nums"
+                      >
+                        {groups ? (
+                          <>
+                            <span className="text-[#1D63ED] dark:text-[#60A5FA]">{groups[0]}</span>
+                            <span className="h-3.5 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
+                            <span className="text-[#0D1117] dark:text-white">{groups[1]}</span>
+                            <span className="h-3.5 w-px bg-[#CBD5E1] dark:bg-white/20" aria-hidden="true" />
+                            <span className="text-[#0D1117] dark:text-white">{groups[2]}</span>
+                          </>
+                        ) : (
+                          <span className="text-[#1D63ED] dark:text-[#60A5FA]">{user.numioNumber}</span>
+                        )}
+                      </h2>
+                      {user.isVerified && <VerifiedBadge size="sm" />}
+                    </div>
+                  )}
+
+                  {/* Unboxed subtle metadata line */}
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-[#64748B] dark:text-[#94A3B8]">
+                    <span>{accountKindLabel}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{securityMetaLabel}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Direct Quick Actions */}
+              <div className="space-y-2 border-t border-[#EEF1F5] p-4 dark:border-white/[0.07]">
+                <button
+                  type="button"
+                  onClick={onOpenQrModal}
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#1D63ED] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#1652C9]"
+                >
+                  <QrCode className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{tx('عرض رمز QR', 'Show QR code')}</span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyNumber()}
+                    className={`inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-[12px] font-medium transition-colors ${
+                      copiedNum
+                        ? 'border-[#10B981]/40 bg-[#ECFDF5] text-[#059669] dark:border-[#10B981]/35 dark:bg-[#10B981]/15 dark:text-[#6EE7B7]'
+                        : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#0D1117] hover:border-[#CBD5E1] hover:bg-[#F1F5F9] dark:border-white/[0.1] dark:bg-white/[0.04] dark:text-[#F1F5F9] dark:hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    {copiedNum ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{tx('نُسخ', 'Copied')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{tx('نسخ الرقم', 'Copy')}</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleShareNumber()}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-[12px] font-medium text-[#0D1117] transition-colors hover:border-[#CBD5E1] hover:bg-[#F1F5F9] dark:border-white/[0.1] dark:bg-white/[0.04] dark:text-[#F1F5F9] dark:hover:bg-white/[0.08]"
+                  >
+                    <Share2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{tx('مشاركة', 'Share')}</span>
+                  </button>
+                </div>
+
+                {onOpenGroupQrScanner && (
+                  <button
+                    type="button"
+                    onClick={onOpenGroupQrScanner}
+                    className="inline-flex h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#EEF4FF] px-3 text-[12px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#DCE9FF] dark:bg-[#1D63ED]/15 dark:text-[#60A5FA] dark:hover:bg-[#1D63ED]/25"
+                  >
+                    <ScanLine className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{tx('مسح QR لمجموعة', 'Scan group QR')}</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Desktop Account Actions inside Sticky Rail */}
+              <div className="hidden flex-col gap-1 border-t border-[#EEF1F5] p-3 dark:border-white/[0.07] lg:flex">
+                {user.isAdmin && onOpenAdmin && (
+                  <button
+                    type="button"
+                    onClick={onOpenAdmin}
+                    className="inline-flex h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#0D1117] px-3 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1D63ED] dark:bg-white/[0.08] dark:text-white dark:hover:bg-[#1D63ED]"
+                  >
+                    <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{tx('لوحة التحكم', 'Admin dashboard')}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="inline-flex h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl px-3 text-[12.5px] font-medium text-[#C0362C] transition-colors hover:bg-[#FFF5F4] dark:text-[#FCA5A5] dark:hover:bg-[#C0362C]/15"
+                >
+                  <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{tx('تسجيل الخروج', 'Log out')}</span>
+                </button>
+              </div>
+            </section>
+          </aside>
+
+          {/* MAIN COLUMN: Cleanly Grouped Settings Planes */}
+          <div className="min-w-0 space-y-5">
+            {/* Group 1: Preferences (Language + Appearance) */}
+            <div>
+              <h2 className="mb-2 px-1 text-[12px] font-semibold text-[#525D6A] dark:text-[#94A3B8]">
+                {tx('التفضيلات', 'Preferences')}
+              </h2>
+              <div className="divide-y divide-[#EEF1F5] overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white dark:divide-white/[0.07] dark:border-white/[0.09] dark:bg-[#0F141F]">
+                <LanguageSection onNotify={onNotify} />
+                <AppearanceSection onNotify={onNotify} />
               </div>
             </div>
-          </div>
 
-          {/* Direct Compact Action Controls */}
-          <div className="flex flex-wrap items-center gap-1.5 md:shrink-0">
-            <button
-              type="button"
-              onClick={() => void handleCopyNumber()}
-              className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-3 text-[12px] font-medium transition-colors ${
-                copiedNum
-                  ? 'border-[#10B981]/40 bg-[#10B981]/10 text-[#059669] dark:text-[#6EE7B7]'
-                  : 'border-[#DCE0E7] bg-[#F4F6FA] text-[#0D1117] hover:border-[#1D63ED]/40 hover:bg-[#EEF4FF] dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/[0.12]'
-              }`}
-            >
-              {copiedNum ? (
-                <>
-                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>نُسخ</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>نسخ الرقم</span>
-                </>
+            {/* Group 2: Security */}
+            <div>
+              <h2 className="mb-2 px-1 text-[12px] font-semibold text-[#525D6A] dark:text-[#94A3B8]">
+                {tx('الأمان والحماية', 'Security')}
+              </h2>
+              <div className="divide-y divide-[#EEF1F5] overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white dark:divide-white/[0.07] dark:border-white/[0.09] dark:bg-[#0F141F]">
+                <SecuritySection
+                  token={token}
+                  user={user}
+                  onUserUpdated={onUserUpdated}
+                />
+              </div>
+            </div>
+
+            {/* Group 3: Privacy */}
+            <div>
+              <h2 className="mb-2 px-1 text-[12px] font-semibold text-[#525D6A] dark:text-[#94A3B8]">
+                {tx('الخصوصية', 'Privacy')}
+              </h2>
+              <div className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white dark:border-white/[0.09] dark:bg-[#0F141F]">
+                <PrivacySection
+                  token={token}
+                  user={user}
+                  onUserUpdated={onUserUpdated}
+                  onNotify={onNotify}
+                />
+              </div>
+            </div>
+
+            {/* Group 4: Notifications & Sounds */}
+            <div>
+              <h2 className="mb-2 px-1 text-[12px] font-semibold text-[#525D6A] dark:text-[#94A3B8]">
+                {tx('الإشعارات والأصوات', 'Notifications & sounds')}
+              </h2>
+              <div className="divide-y divide-[#EEF1F5] overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white dark:divide-white/[0.07] dark:border-white/[0.09] dark:bg-[#0F141F]">
+                <SoundSettingsSection />
+              </div>
+            </div>
+
+            {/* Mobile Session Controls */}
+            <div className="space-y-2 lg:hidden">
+              {user.isAdmin && onOpenAdmin && (
+                <button
+                  type="button"
+                  onClick={onOpenAdmin}
+                  className="inline-flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-2xl bg-[#0D1117] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#1D63ED] dark:bg-white/[0.08] dark:hover:bg-[#1D63ED]"
+                >
+                  <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{tx('لوحة التحكم', 'Admin dashboard')}</span>
+                </button>
               )}
-            </button>
 
-            <button
-              type="button"
-              onClick={onOpenQrModal}
-              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-[#1D63ED] px-3 text-[12px] font-semibold text-white transition-colors hover:bg-[#1652C9]"
-            >
-              <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>رمز QR</span>
-            </button>
-
-            {onOpenGroupQrScanner && (
               <button
                 type="button"
-                onClick={onOpenGroupQrScanner}
-                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE6FA] bg-[#EFF4FF] px-3 text-[12px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#DCE9FF] dark:border-[#1D63ED]/35 dark:bg-[#1D63ED]/15 dark:text-[#60A5FA]"
+                onClick={onLogout}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-2xl border border-[#EBC7C3] bg-white px-4 text-[13px] font-semibold text-[#C0362C] transition-colors hover:bg-[#FFF5F4] dark:border-[#C0362C]/35 dark:bg-[#0F141F] dark:text-[#FCA5A5] dark:hover:bg-[#C0362C]/15"
               >
-                <ScanLine className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>مسح QR لمجموعة</span>
+                <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{tx('تسجيل الخروج', 'Log out')}</span>
               </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => void handleShareNumber()}
-              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE0E7] bg-[#F4F6FA] px-3 text-[12px] font-medium text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EEF4FF] dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/[0.12]"
-            >
-              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>مشاركة</span>
-            </button>
+            </div>
           </div>
-        </div>
-      </header>
-
-      {/* Architectural Compact Hairline Settings Planes */}
-      <div className="w-full divide-y divide-[#DCE0E7] bg-white">
-        <div className="w-full px-3.5 py-2.5 sm:px-6 lg:px-8">
-          <SecuritySection
-            token={token}
-            user={user}
-            onUserUpdated={onUserUpdated}
-          />
-        </div>
-
-        <div className="w-full px-3.5 py-2.5 sm:px-6 lg:px-8">
-          <PrivacySection
-            token={token}
-            user={user}
-            onUserUpdated={onUserUpdated}
-            onNotify={onNotify}
-          />
-        </div>
-
-        <div className="w-full px-3.5 py-2.5 sm:px-6 lg:px-8 [&>section]:mt-0">
-          <AppearanceSection onNotify={onNotify} />
-        </div>
-
-        <div className="w-full px-3.5 py-2.5 sm:px-6 lg:px-8 [&>section]:mt-0">
-          <SoundSettingsSection />
-        </div>
-
-        {/* Footer Session Controls */}
-        <div className="flex w-full flex-wrap items-center justify-between gap-2.5 bg-[#F4F5F7] px-3.5 py-3.5 sm:px-6 lg:px-8">
-          <button
-            type="button"
-            onClick={onLogout}
-            className="inline-flex h-8.5 items-center justify-center gap-1.5 rounded-lg border border-[#EBC7C3] bg-white px-3.5 text-[12px] font-semibold text-[#C0362C] transition-colors hover:bg-[#FFF5F4]"
-          >
-            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>تسجيل الخروج</span>
-          </button>
-
-          {user.isAdmin && onOpenAdmin && (
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="inline-flex h-8.5 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#080B12] px-3.5 text-[12px] font-semibold text-white transition-colors hover:bg-[#1D63ED]"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>لوحة التحكم</span>
-            </button>
-          )}
         </div>
 
         {/* Minimal Brand Footer */}
-        <footer className="flex w-full flex-col items-center justify-center gap-1.5 bg-[#F4F5F7] px-4 py-5 text-center sm:px-6 lg:px-8">
+        <footer className="mt-8 flex flex-col items-center justify-center gap-1.5 border-t border-[#E4E8EE] pt-6 text-center dark:border-white/[0.07]">
           <div className="inline-flex items-center gap-2">
             <NumioLogo size="sm" showWordmark={false} />
             <div className="flex items-center gap-1.5 text-[13.5px] leading-none">
@@ -306,7 +387,7 @@ export function AccountView({
             </div>
           </div>
           <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-            رسائلك، بسرعة وببساطة
+            {tx('رسائلك، بسرعة وببساطة', 'Your messages, fast and simple')}
           </p>
         </footer>
       </div>

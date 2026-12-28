@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { AttachmentKind } from '../lib/api';
 import { formatDuration, formatFileSize } from './MessageAttachment';
+import { tx as txGlobal, useLanguage } from '../lib/i18n';
 
 const MAX_CLIENT_FILE_BYTES = 4 * 1024 * 1024; // 4 MB
 const HOLD_THRESHOLD_MS = 320;
@@ -53,7 +54,7 @@ function readBlobAsBase64(blob: Blob): Promise<string> {
       const idx = result.indexOf(',');
       resolve(idx >= 0 ? result.slice(idx + 1) : result);
     };
-    reader.onerror = () => reject(new Error('تعذر قراءة الملف.'));
+    reader.onerror = () => reject(new Error(txGlobal('تعذر قراءة الملف.', 'Could not read file.')));
     reader.readAsDataURL(blob);
   });
 }
@@ -83,11 +84,18 @@ function extForAudioMime(mime: string): string {
   return 'webm';
 }
 
-function slideTranslateClass(dragLeftPx: number): string {
-  if (dragLeftPx >= 76) return '-translate-x-10';
-  if (dragLeftPx >= 56) return '-translate-x-7';
-  if (dragLeftPx >= 36) return '-translate-x-4';
-  if (dragLeftPx >= 16) return '-translate-x-2';
+function slideTranslateClass(dragPx: number, isEn: boolean): string {
+  if (isEn) {
+    if (dragPx >= 76) return 'translate-x-10';
+    if (dragPx >= 56) return 'translate-x-7';
+    if (dragPx >= 36) return 'translate-x-4';
+    if (dragPx >= 16) return 'translate-x-2';
+    return 'translate-x-0';
+  }
+  if (dragPx >= 76) return '-translate-x-10';
+  if (dragPx >= 56) return '-translate-x-7';
+  if (dragPx >= 36) return '-translate-x-4';
+  if (dragPx >= 16) return '-translate-x-2';
   return 'translate-x-0';
 }
 
@@ -101,6 +109,7 @@ export function ChatComposer({
   onInputFocus,
   compact = false,
 }: ChatComposerProps) {
+  const { isEn, tx } = useLanguage();
   const [menuOpen, setMenuOpen] = useState(false);
   const [pending, setPending] = useState<PendingAttachment | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -210,11 +219,11 @@ export function ChatComposer({
     if (!file) return;
 
     if (file.size === 0) {
-      onError('الملف المختار فارغ.');
+      onError(tx('الملف المختار فارغ.', 'The selected file is empty.'));
       return;
     }
     if (file.size > MAX_CLIENT_FILE_BYTES) {
-      onError('الحد الأقصى لحجم المرفق هو 4 MB.');
+      onError(tx('الحد الأقصى لحجم المرفق هو 4 MB.', 'Maximum attachment size is 4 MB.'));
       return;
     }
 
@@ -243,7 +252,7 @@ export function ChatComposer({
       typeof MediaRecorder === 'undefined'
     ) {
       resetGestureState();
-      onError('التسجيل الصوتي غير مدعوم في هذا المتصفح.');
+      onError(tx('التسجيل الصوتي غير مدعوم في هذا المتصفح.', 'Voice recording is not supported in this browser.'));
       return;
     }
 
@@ -306,7 +315,7 @@ export function ChatComposer({
         const blob = new Blob(chunks, { type: recordedType });
         if (blob.size < 100) return;
         if (blob.size > MAX_CLIENT_FILE_BYTES) {
-          onError('التسجيل الصوتي أكبر من الحد المسموح (4 MB).');
+          onError(txGlobal('التسجيل الصوتي أكبر من الحد المسموح (4 MB).', 'Voice recording exceeds the 4 MB limit.'));
           return;
         }
 
@@ -325,7 +334,7 @@ export function ChatComposer({
             })
           )
           .catch((err) => {
-            onError(err instanceof Error ? err.message : 'تعذر إرسال التسجيل الصوتي.');
+            onError(err instanceof Error ? err.message : txGlobal('تعذر إرسال التسجيل الصوتي.', 'Could not send voice note.'));
           })
           .finally(() => {
             setUploading(false);
@@ -340,7 +349,7 @@ export function ChatComposer({
       stopStream();
       resetGestureState();
       setRecordMode('idle');
-      onError('يرجى السماح بالوصول إلى الميكروفون لتسجيل رسالة صوتية.');
+      onError(txGlobal('يرجى السماح بالوصول إلى الميكروفون لتسجيل رسالة صوتية.', 'Please allow microphone access to record a voice note.'));
     }
   };
 
@@ -391,9 +400,9 @@ export function ChatComposer({
     if (!pointerDownRef.current) return;
     if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
 
-    const deltaLeft = Math.max(0, startXRef.current - e.clientX);
-    setDragLeftPx(deltaLeft);
-    const armed = deltaLeft >= CANCEL_SLIDE_THRESHOLD_PX;
+    const deltaCancel = Math.max(0, isEn ? e.clientX - startXRef.current : startXRef.current - e.clientX);
+    setDragLeftPx(deltaCancel);
+    const armed = deltaCancel >= CANCEL_SLIDE_THRESHOLD_PX;
     if (armed !== cancelArmedRef.current) {
       cancelArmedRef.current = armed;
       setCancelArmed(armed);
@@ -488,7 +497,7 @@ export function ChatComposer({
         });
         clearPending();
       } catch (err) {
-        onError(err instanceof Error ? err.message : 'تعذر إرسال المرفق.');
+        onError(err instanceof Error ? err.message : tx('تعذر إرسال المرفق.', 'Could not send attachment.'));
       } finally {
         setUploading(false);
       }
@@ -563,7 +572,7 @@ export function ChatComposer({
             type="button"
             onClick={clearPending}
             disabled={uploading}
-            aria-label="إزالة المرفق"
+            aria-label={tx('إزالة المرفق', 'Remove attachment')}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#687382] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117] disabled:opacity-50"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -577,17 +586,17 @@ export function ChatComposer({
           <button
             type="button"
             onClick={handleCancelRecording}
-            aria-label="إلغاء التسجيل"
+            aria-label={tx('إلغاء التسجيل', 'Cancel recording')}
             className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#F0D4D1] bg-white px-3 text-[12.5px] font-medium text-[#C0362C] transition-colors hover:bg-[#FFF6F5]"
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
-            <span className="hidden sm:inline">إلغاء</span>
+            <span className="hidden sm:inline">{tx('إلغاء', 'Cancel')}</span>
           </button>
 
           <div className="flex h-10 min-w-0 flex-1 items-center justify-between gap-3 rounded-xl bg-[#FFF6F5] px-3.5 ring-1 ring-[#F0D4D1]">
             <div className="flex items-center gap-2 text-[12.5px] font-medium text-[#C0362C]">
               <span className="h-2 w-2 animate-pulse rounded-full bg-[#C0362C]" aria-hidden="true" />
-              <span>جاري التسجيل...</span>
+              <span>{tx('جاري التسجيل...', 'Recording...')}</span>
             </div>
             <span className="text-[13px] font-semibold text-[#0D1117] tabular-nums" dir="ltr">
               {formatDuration(recordSeconds)}
@@ -597,11 +606,11 @@ export function ChatComposer({
           <button
             type="button"
             onClick={handleSendRecording}
-            aria-label="إرسال التسجيل الصوتي"
+            aria-label={tx('إرسال التسجيل الصوتي', 'Send voice note')}
             className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-3.5 text-[13px] font-medium text-white shadow-[0_2px_8px_-3px_rgba(29,99,237,0.45)] transition-colors hover:bg-[#1652C9] active:scale-95"
           >
-            <SendHorizontal className="h-4 w-4 scale-x-[-1]" aria-hidden="true" />
-            <span className="hidden sm:inline">إرسال</span>
+            <SendHorizontal className={`h-4 w-4 ${isEn ? '' : 'scale-x-[-1]'}`} aria-hidden="true" />
+            <span className="hidden sm:inline">{tx('إرسال', 'Send')}</span>
           </button>
         </div>
       ) : (
@@ -622,7 +631,7 @@ export function ChatComposer({
                 type="button"
                 onClick={() => setMenuOpen((prev) => !prev)}
                 disabled={busy}
-                aria-label="إرفاق صورة أو ملف أو صوت"
+                aria-label={tx('إرفاق صورة أو ملف أو صوت', 'Attach image, file, or audio')}
                 aria-expanded={menuOpen}
                 aria-haspopup="menu"
                 className={`inline-flex h-9.5 w-9.5 items-center justify-center rounded-xl transition-all duration-150 active:scale-95 disabled:opacity-50 ${
@@ -640,45 +649,45 @@ export function ChatComposer({
               {menuOpen && (
                 <div
                   role="menu"
-                  aria-label="خيارات الإرفاق"
-                  className="animate-modal-enter absolute bottom-13 right-0 z-30 w-52 overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white py-1.5 shadow-[0_18px_40px_-16px_rgba(13,17,23,0.22)]"
+                  aria-label={tx('خيارات الإرفاق', 'Attachment options')}
+                  className="animate-modal-enter absolute bottom-13 start-0 z-30 w-52 overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white py-1.5 shadow-[0_18px_40px_-16px_rgba(13,17,23,0.22)]"
                 >
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => imageInputRef.current?.click()}
-                    className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
                   >
                     <ImageIcon className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                    <span>صورة</span>
+                    <span>{tx('صورة', 'Image')}</span>
                   </button>
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => fileInputRef.current?.click()}
-                    className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
                   >
                     <FileText className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                    <span>ملف</span>
+                    <span>{tx('ملف', 'File')}</span>
                   </button>
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => audioInputRef.current?.click()}
-                    className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
                   >
                     <FileAudio className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                    <span>مستند صوتي</span>
+                    <span>{tx('مستند صوتي', 'Audio file')}</span>
                   </button>
                   <div className="my-1 border-t border-[#EEF1F5]" />
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => void handleStartRecording('locked')}
-                    className="flex w-full items-center gap-3 px-4 py-2.5 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
                   >
                     <Mic className="h-4 w-4 text-[#C0362C]" aria-hidden="true" />
-                    <span>تسجيل صوت</span>
+                    <span>{tx('تسجيل صوت', 'Record voice')}</span>
                   </button>
                 </div>
               )}
@@ -696,13 +705,13 @@ export function ChatComposer({
             onPointerCancel={handleMicPointerCancel}
             onKeyDown={handleMicKeyDown}
             onContextMenu={(e) => e.preventDefault()}
-            title="اضغط للتسجيل أو اضغط مطولاً واسحب لليسار للإلغاء"
+            title={tx('اضغط للتسجيل أو اضغط مطولاً واسحب لليسار للإلغاء', 'Tap to record or hold and slide to cancel')}
             aria-label={
               recordMode === 'holding'
                 ? cancelArmed
-                  ? 'أفلت لإلغاء التسجيل'
-                  : 'أفلت لإرسال التسجيل أو اسحب لليسار للإلغاء'
-                : 'تسجيل رسالة صوتية'
+                  ? tx('أفلت لإلغاء التسجيل', 'Release to cancel recording')
+                  : tx('أفلت لإرسال التسجيل أو اسحب لليسار للإلغاء', 'Release to send or slide to cancel')
+                : tx('تسجيل رسالة صوتية', 'Record voice message')
             }
             className={`inline-flex h-9.5 w-9.5 shrink-0 touch-none select-none items-center justify-center rounded-xl transition-all duration-150 disabled:opacity-50 ${
               recordMode === 'holding'
@@ -736,13 +745,15 @@ export function ChatComposer({
               <div
                 className={`flex min-w-0 items-center gap-1 text-[12px] font-medium transition-all duration-100 ${
                   cancelArmed ? 'font-semibold text-[#B42318]' : 'text-[#687382]'
-                } ${slideTranslateClass(dragLeftPx)}`}
+                } ${slideTranslateClass(dragLeftPx, isEn)}`}
               >
                 <span className="truncate">
-                  {cancelArmed ? 'أفلت للإلغاء' : 'اسحب لليسار للإلغاء'}
+                  {cancelArmed
+                    ? tx('أفلت للإلغاء', 'Release to cancel')
+                    : tx('اسحب لليسار للإلغاء', 'Slide to cancel')}
                 </span>
                 <ChevronLeft
-                  className={`h-4 w-4 shrink-0 ${cancelArmed ? 'text-[#B42318]' : 'animate-pulse text-[#94A3B8]'}`}
+                  className={`h-4 w-4 shrink-0 ${isEn ? 'rotate-180' : ''} ${cancelArmed ? 'text-[#B42318]' : 'animate-pulse text-[#94A3B8]'}`}
                   aria-hidden="true"
                 />
               </div>
@@ -755,20 +766,20 @@ export function ChatComposer({
                 onChange={(e) => onDraftChange(e.target.value)}
                 onFocus={() => onInputFocus?.()}
                 enterKeyHint="send"
-                placeholder={pending ? 'اكتب تعليقاً اختيارياً...' : 'اكتب رسالة...'}
-                aria-label={pending ? 'اكتب تعليقاً اختيارياً' : 'اكتب رسالة'}
+                placeholder={pending ? tx('اكتب تعليقاً اختيارياً...', 'Add an optional caption...') : tx('اكتب رسالة...', 'Type a message...')}
+                aria-label={pending ? tx('اكتب تعليقاً اختيارياً', 'Add an optional caption') : tx('اكتب رسالة', 'Type a message')}
                 maxLength={pending ? 500 : 1000}
                 className="h-9.5 min-w-0 flex-1 bg-transparent px-2 text-[16px] text-[#0D1117] placeholder:text-[#7A8699] focus:outline-none sm:text-[13.5px]"
               />
 
               <button
                 type="submit"
-                aria-label="إرسال"
+                aria-label={tx('إرسال', 'Send')}
                 disabled={(!draft.trim() && !pending) || busy}
                 className="inline-flex h-9.5 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-3.5 text-[13px] font-medium text-white shadow-[0_2px_8px_-3px_rgba(29,99,237,0.45)] transition-all duration-150 hover:bg-[#1652C9] active:scale-95 disabled:bg-[#DCE3ED] disabled:text-[#7D8896] disabled:shadow-none"
               >
-                <SendHorizontal className="h-4 w-4 scale-x-[-1]" aria-hidden="true" />
-                <span className="hidden sm:inline">{uploading ? 'جاري الرفع...' : 'إرسال'}</span>
+                <SendHorizontal className={`h-4 w-4 ${isEn ? '' : 'scale-x-[-1]'}`} aria-hidden="true" />
+                <span className="hidden sm:inline">{uploading ? tx('جاري الرفع...', 'Uploading...') : tx('إرسال', 'Send')}</span>
               </button>
             </>
           )}

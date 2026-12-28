@@ -30,6 +30,7 @@ import {
   AdminTrashThreadMessage,
   AdminTrashUserSummary,
 } from '../lib/api';
+import { getLanguage, tx as txGlobal, useLanguage } from '../lib/i18n';
 
 interface ConfirmRequest {
   title: string;
@@ -99,7 +100,10 @@ function useAdminAttachmentUrl(attachmentId: string | undefined, authToken: stri
     attachmentId ? attachmentFailedSet.has(attachmentId) : false
   );
   const [loading, setLoading] = useState<boolean>(
-    () => Boolean(attachmentId) && !attachmentBlobCache.has(attachmentId ?? '') && !attachmentFailedSet.has(attachmentId ?? '')
+    () =>
+      Boolean(attachmentId) &&
+      !attachmentBlobCache.has(attachmentId ?? '') &&
+      !attachmentFailedSet.has(attachmentId ?? '')
   );
 
   useEffect(() => {
@@ -187,7 +191,7 @@ function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString('ar-EG', {
+  return d.toLocaleString(getLanguage() === 'en' ? 'en-US' : 'ar-EG', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -200,7 +204,7 @@ function formatShortTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString('ar-EG', {
+  return d.toLocaleString(getLanguage() === 'en' ? 'en-US' : 'ar-EG', {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
@@ -210,7 +214,7 @@ function formatShortTime(iso: string | null | undefined): string {
 
 function getInitials(name: string): string {
   const trimmed = name.trim();
-  if (!trimmed) return 'N';
+  if (!trimmed) return 'S';
   if (/^\d+$/.test(trimmed)) return trimmed.slice(-2);
   const parts = trimmed.split(/\s+/);
   if (parts.length >= 2) return `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`;
@@ -218,26 +222,26 @@ function getInitials(name: string): string {
 }
 
 function itemTypeLabel(type: AdminTrashItemType): string {
-  if (type === 'thread') return 'محادثة';
-  if (type === 'call') return 'مكالمة';
-  return 'رسالة';
+  if (type === 'thread') return txGlobal('محادثة', 'thread');
+  if (type === 'call') return txGlobal('مكالمة', 'call');
+  return txGlobal('رسالة', 'message');
 }
 
 function callStatusText(status: string | undefined): { text: string; tone: string } {
   switch (status) {
     case 'completed':
-      return { text: 'مكتملة', tone: 'bg-[#EEF6F0] text-[#17693E] border-[#CBE5D3]' };
+      return { text: txGlobal('مكتملة', 'Completed'), tone: 'bg-[#EEF6F0] text-[#17693E] border-[#CBE5D3]' };
     case 'missed':
-      return { text: 'فائتة', tone: 'bg-[#FFF5E8] text-[#9A5800] border-[#F3D9B3]' };
+      return { text: txGlobal('فائتة', 'Missed'), tone: 'bg-[#FFF5E8] text-[#9A5800] border-[#F3D9B3]' };
     case 'declined':
     case 'rejected':
-      return { text: 'مرفوضة', tone: 'bg-[#FFF2F0] text-[#B42318] border-[#F0C7C3]' };
+      return { text: txGlobal('مرفوضة', 'Declined'), tone: 'bg-[#FFF2F0] text-[#B42318] border-[#F0C7C3]' };
     case 'cancelled':
-      return { text: 'ملغاة', tone: 'bg-[#F3F5F8] text-[#525D6A] border-[#E4E8EE]' };
+      return { text: txGlobal('ملغاة', 'Cancelled'), tone: 'bg-[#F3F5F8] text-[#525D6A] border-[#E4E8EE]' };
     case 'busy':
-      return { text: 'مشغول', tone: 'bg-[#F3F5F8] text-[#525D6A] border-[#E4E8EE]' };
+      return { text: txGlobal('مشغول', 'Busy'), tone: 'bg-[#F3F5F8] text-[#525D6A] border-[#E4E8EE]' };
     default:
-      return { text: status || 'غير معروفة', tone: 'bg-[#F3F5F8] text-[#525D6A] border-[#E4E8EE]' };
+      return { text: status || txGlobal('غير معروفة', 'Unknown'), tone: 'bg-[#F3F5F8] text-[#525D6A] border-[#E4E8EE]' };
   }
 }
 
@@ -246,12 +250,12 @@ function attachmentLabel(
 ): string {
   if (!att) return '';
   if (att.kind === 'image') {
-    return `صورة: ${att.name || 'image'}${att.sizeBytes ? ` (${formatBytes(att.sizeBytes)})` : ''}`;
+    return `${txGlobal('صورة', 'Image')}: ${att.name || 'image'}${att.sizeBytes ? ` (${formatBytes(att.sizeBytes)})` : ''}`;
   }
   if (att.kind === 'audio') {
-    return `رسالة صوتية${att.durationSec ? ` (${formatDuration(att.durationSec)})` : ''}`;
+    return `${txGlobal('رسالة صوتية', 'Voice message')}${att.durationSec ? ` (${formatDuration(att.durationSec)})` : ''}`;
   }
-  return `ملف: ${att.name || 'file'}${att.sizeBytes ? ` (${formatBytes(att.sizeBytes)})` : ''}`;
+  return `${txGlobal('ملف', 'File')}: ${att.name || 'file'}${att.sizeBytes ? ` (${formatBytes(att.sizeBytes)})` : ''}`;
 }
 
 function csvCell(value: unknown): string {
@@ -286,6 +290,7 @@ function TrashAttachmentView({
   compact?: boolean;
   onOpenLightbox: (media: LightboxMedia) => void;
 }) {
+  const { tx } = useLanguage();
   const { url, failed, loading } = useAdminAttachmentUrl(attachment.id, authToken);
 
   if (attachment.kind === 'image') {
@@ -299,13 +304,15 @@ function TrashAttachmentView({
           >
             <div className="flex flex-col items-center gap-1.5 text-[11px]">
               <ImageIcon className="h-5 w-5 animate-pulse" aria-hidden="true" />
-              <span>جاري عرض الصورة...</span>
+              <span>{tx('جاري عرض الصورة...', 'Loading image...')}</span>
             </div>
           </div>
         ) : failed || !url ? (
           <div className="inline-flex items-center gap-2 rounded-xl border border-dashed border-[#DCE2EA] bg-[#F8FAFC] px-3 py-2 text-[11.5px] text-[#687382]">
             <ImageIcon className="h-4 w-4 shrink-0 text-[#94A3B8]" aria-hidden="true" />
-            <span>{attachment.name || 'صورة'} — غير متاحة في التخزين</span>
+            <span>
+              {attachment.name || tx('صورة', 'Image')} — {tx('غير متاحة في التخزين', 'Unavailable in storage')}
+            </span>
           </div>
         ) : (
           <div className="group relative inline-block overflow-hidden rounded-xl border border-[#DCE2EA] bg-[#0D1117]/5 shadow-xs">
@@ -323,11 +330,11 @@ function TrashAttachmentView({
                 })
               }
               className="block cursor-zoom-in overflow-hidden focus:outline-none focus:ring-2 focus:ring-[#1D63ED]"
-              aria-label={`تكبير الصورة ${attachment.name}`}
+              aria-label={tx(`تكبير الصورة ${attachment.name}`, `Expand image ${attachment.name}`)}
             >
               <img
                 src={url}
-                alt={attachment.name || 'صورة محذوفة'}
+                alt={attachment.name || tx('صورة محذوفة', 'Deleted image')}
                 className={`block object-cover transition-transform duration-200 group-hover:scale-[1.03] ${
                   compact ? 'max-h-44 max-w-[230px]' : 'max-h-60 max-w-[320px]'
                 }`}
@@ -335,11 +342,11 @@ function TrashAttachmentView({
             </button>
             <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-[#0D1117]/75 via-[#0D1117]/35 to-transparent px-2.5 py-2 text-[10.5px] text-white opacity-95">
               <span className="truncate" dir="auto">
-                {attachment.name || 'صورة'}
+                {attachment.name || tx('صورة', 'Image')}
               </span>
               <span className="inline-flex shrink-0 items-center gap-1 rounded bg-white/20 px-1.5 py-0.5 backdrop-blur-xs">
                 <Maximize2 className="h-2.5 w-2.5" aria-hidden="true" />
-                {attachment.sizeBytes ? formatBytes(attachment.sizeBytes) : 'عرض'}
+                {attachment.sizeBytes ? formatBytes(attachment.sizeBytes) : tx('عرض', 'View')}
               </span>
             </div>
           </div>
@@ -354,7 +361,7 @@ function TrashAttachmentView({
         <div className="mb-1.5 flex items-center justify-between gap-2 text-[11.5px] text-[#475569]">
           <span className="inline-flex items-center gap-1.5 font-medium text-[#0D1117]">
             <FileAudio className="h-3.5 w-3.5 text-[#1D63ED]" aria-hidden="true" />
-            <span>رسالة صوتية</span>
+            <span>{tx('رسالة صوتية', 'Voice message')}</span>
           </span>
           <span className="tabular-nums text-[#687382]" dir="ltr">
             {attachment.durationSec ? formatDuration(attachment.durationSec) : formatBytes(attachment.sizeBytes)}
@@ -363,7 +370,9 @@ function TrashAttachmentView({
         {loading ? (
           <div className="h-8 rounded-lg bg-[#F1F5F9]" />
         ) : failed || !url ? (
-          <p className="text-[11px] text-[#94A3B8]">الملف الصوتي غير متاح في التخزين</p>
+          <p className="text-[11px] text-[#94A3B8]">
+            {tx('الملف الصوتي غير متاح في التخزين', 'Audio file unavailable in storage')}
+          </p>
         ) : (
           <audio controls preload="metadata" src={url} className="h-9 w-full" />
         )}
@@ -378,7 +387,7 @@ function TrashAttachmentView({
       </span>
       <div className="min-w-0">
         <p className="truncate text-[12px] font-semibold text-[#0D1117]" dir="auto">
-          {attachment.name || 'ملف'}
+          {attachment.name || tx('ملف', 'File')}
         </p>
         <p className="text-[10.5px] text-[#687382] tabular-nums" dir="ltr">
           {formatBytes(attachment.sizeBytes)}
@@ -391,12 +400,12 @@ function TrashAttachmentView({
           className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-[#EFF4FF] px-2 text-[11px] font-semibold text-[#1D63ED] hover:bg-[#DFEAFE]"
         >
           <Download className="h-3 w-3" aria-hidden="true" />
-          <span>تحميل</span>
+          <span>{tx('تحميل', 'Download')}</span>
         </button>
       ) : loading ? (
         <span className="text-[10.5px] text-[#94A3B8]">...</span>
       ) : (
-        <span className="text-[10.5px] text-[#94A3B8]">محذوف</span>
+        <span className="text-[10.5px] text-[#94A3B8]">{tx('محذوف', 'Deleted')}</span>
       )}
     </div>
   );
@@ -411,6 +420,7 @@ function DeletedGalleryThumb({
   authToken: string;
   onOpenLightbox: (media: LightboxMedia) => void;
 }) {
+  const { tx } = useLanguage();
   const { url, failed, loading } = useAdminAttachmentUrl(entry.attachment.id, authToken);
 
   if (failed) return null;
@@ -431,7 +441,7 @@ function DeletedGalleryThumb({
           attachmentId: entry.attachment.id,
         });
       }}
-      className="group relative aspect-square w-20 shrink-0 overflow-hidden rounded-xl border border-[#DCE2EA] bg-[#F1F5F9] text-right transition-all hover:border-[#1D63ED] hover:shadow-md sm:w-24"
+      className="group relative aspect-square w-20 shrink-0 overflow-hidden rounded-xl border border-[#DCE2EA] bg-[#F1F5F9] text-start transition-all hover:border-[#1D63ED] hover:shadow-md sm:w-24"
     >
       {loading || !url ? (
         <div className="flex h-full w-full items-center justify-center text-[#94A3B8]">
@@ -441,7 +451,7 @@ function DeletedGalleryThumb({
         <>
           <img
             src={url}
-            alt={entry.attachment.name || 'صورة محذوفة'}
+            alt={entry.attachment.name || tx('صورة محذوفة', 'Deleted image')}
             className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
           />
           <div className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-[#0D1117]/80 to-transparent px-1.5 py-1 text-[9.5px] font-medium text-white">
@@ -574,22 +584,40 @@ function buildTrashJson(groups: UserTrashGroup[], scopeLabel: string): string {
 }
 
 function buildTrashCsv(groups: UserTrashGroup[]): string {
-  const headers = [
-    'اسم المستخدم',
-    'رقم المستخدم',
-    'نوع العنصر',
-    'نطاق الحذف',
-    'الطرف الآخر',
-    'رقم الطرف الآخر',
-    'المرسل / الاتجاه',
-    'العنوان / المحتوى',
-    'المرفق',
-    'نوع المكالمة',
-    'حالة المكالمة',
-    'مدة المكالمة (ثانية)',
-    'تاريخ العنصر',
-    'تاريخ الحذف',
-  ];
+  const headers =
+    getLanguage() === 'en'
+      ? [
+          'User Name',
+          'User Number',
+          'Item Type',
+          'Delete Scope',
+          'Peer Name',
+          'Peer Number',
+          'Sender / Direction',
+          'Title / Content',
+          'Attachment',
+          'Call Type',
+          'Call Status',
+          'Call Duration (sec)',
+          'Item Date',
+          'Deleted At',
+        ]
+      : [
+          'اسم المستخدم',
+          'رقم المستخدم',
+          'نوع العنصر',
+          'نطاق الحذف',
+          'الطرف الآخر',
+          'رقم الطرف الآخر',
+          'المرسل / الاتجاه',
+          'العنوان / المحتوى',
+          'المرفق',
+          'نوع المكالمة',
+          'حالة المكالمة',
+          'مدة المكالمة (ثانية)',
+          'تاريخ العنصر',
+          'تاريخ الحذف',
+        ];
 
   const rows: string[] = [headers.map(csvCell).join(',')];
 
@@ -601,8 +629,8 @@ function buildTrashCsv(groups: UserTrashGroup[]): string {
           [
             g.ownerDisplayName,
             g.ownerNumioNumber,
-            'محادثة (فارغة)',
-            'محادثة كاملة',
+            txGlobal('محادثة (فارغة)', 'Thread (empty)'),
+            txGlobal('محادثة كاملة', 'Full thread'),
             t.peerName ?? '',
             t.peerNumioNumber ?? '',
             '',
@@ -623,14 +651,18 @@ function buildTrashCsv(groups: UserTrashGroup[]): string {
             [
               g.ownerDisplayName,
               g.ownerNumioNumber,
-              'محادثة (رسالة)',
-              'محادثة كاملة',
+              txGlobal('محادثة (رسالة)', 'Thread (message)'),
+              txGlobal('محادثة كاملة', 'Full thread'),
               t.peerName ?? '',
               t.peerNumioNumber ?? '',
-              m.sender === 'me' ? 'صادرة' : 'واردة',
-              m.deletedForAll ? '[تم حذفها لدى الجميع]' : m.body,
+              m.sender === 'me' ? txGlobal('صادرة', 'Outgoing') : txGlobal('واردة', 'Incoming'),
+              m.deletedForAll ? txGlobal('[تم حذفها لدى الجميع]', '[Deleted for everyone]') : m.body,
               attachmentLabel(m.attachment),
-              m.callMeta ? (m.callMeta.callType === 'video' ? 'فيديو' : 'صوتية') : '',
+              m.callMeta
+                ? m.callMeta.callType === 'video'
+                  ? txGlobal('فيديو', 'Video')
+                  : txGlobal('صوتية', 'Audio')
+                : '',
               m.callMeta ? callStatusText(m.callMeta.status).text : '',
               m.callMeta ? m.callMeta.durationSec : '',
               formatDateTime(m.createdAt),
@@ -648,14 +680,20 @@ function buildTrashCsv(groups: UserTrashGroup[]): string {
         [
           g.ownerDisplayName,
           g.ownerNumioNumber,
-          'رسالة',
-          m.payload.scope === 'everyone' ? 'لدى الجميع' : 'لدي فقط',
+          txGlobal('رسالة', 'Message'),
+          m.payload.scope === 'everyone'
+            ? txGlobal('لدى الجميع', 'Everyone')
+            : txGlobal('لدي فقط', 'Only me'),
           m.peerName ?? '',
           m.peerNumioNumber ?? '',
-          m.payload.sender === 'them' ? 'واردة' : 'صادرة',
+          m.payload.sender === 'them' ? txGlobal('واردة', 'Incoming') : txGlobal('صادرة', 'Outgoing'),
           m.payload.body ?? m.title,
           attachmentLabel(m.payload.attachment),
-          m.payload.callMeta ? (m.payload.callMeta.callType === 'video' ? 'فيديو' : 'صوتية') : '',
+          m.payload.callMeta
+            ? m.payload.callMeta.callType === 'video'
+              ? txGlobal('فيديو', 'Video')
+              : txGlobal('صوتية', 'Audio')
+            : '',
           m.payload.callMeta ? callStatusText(m.payload.callMeta.status).text : '',
           m.payload.callMeta ? m.payload.callMeta.durationSec : '',
           formatDateTime(m.payload.createdAt),
@@ -671,14 +709,14 @@ function buildTrashCsv(groups: UserTrashGroup[]): string {
         [
           g.ownerDisplayName,
           g.ownerNumioNumber,
-          'مكالمة',
-          'سجل المكالمات',
+          txGlobal('مكالمة', 'Call'),
+          txGlobal('سجل المكالمات', 'Call log'),
           c.peerName ?? '',
           c.peerNumioNumber ?? '',
-          c.payload.direction === 'incoming' ? 'واردة' : 'صادرة',
+          c.payload.direction === 'incoming' ? txGlobal('واردة', 'Incoming') : txGlobal('صادرة', 'Outgoing'),
           c.title,
           '',
-          c.payload.callType === 'video' ? 'فيديو' : 'صوتية',
+          c.payload.callType === 'video' ? txGlobal('فيديو', 'Video') : txGlobal('صوتية', 'Audio'),
           callStatusText(c.payload.status).text,
           Number(c.payload.durationSec ?? 0),
           formatDateTime(c.payload.createdAt),
@@ -703,33 +741,45 @@ function buildTrashTextReport(groups: UserTrashGroup[], scopeLabel: string): str
   const totalCalls = groups.reduce((acc, g) => acc + g.calls.length, 0);
 
   lines.push(divider);
-  lines.push('تقرير أرشيف المهملات — Salmy');
-  lines.push(`النطاق: ${scopeLabel}`);
-  lines.push(`تاريخ التصدير: ${formatDateTime(new Date().toISOString())}`);
+  lines.push(txGlobal('تقرير أرشيف المهملات — Salmy', 'Trash Archive Report — Salmy'));
+  lines.push(`${txGlobal('النطاق:', 'Scope:')} ${scopeLabel}`);
+  lines.push(`${txGlobal('تاريخ التصدير:', 'Exported at:')} ${formatDateTime(new Date().toISOString())}`);
   lines.push(
-    `الإحصاءات: ${groups.length} مستخدم | ${totalThreads} محادثة | ${totalMessages} رسالة | ${totalCalls} مكالمة`
+    txGlobal(
+      `الإحصاءات: ${groups.length} مستخدم | ${totalThreads} محادثة | ${totalMessages} رسالة | ${totalCalls} مكالمة`,
+      `Summary: ${groups.length} users | ${totalThreads} threads | ${totalMessages} messages | ${totalCalls} calls`
+    )
   );
   lines.push(divider);
   lines.push('');
 
   for (const g of groups) {
     lines.push(
-      `المستخدم: ${g.ownerDisplayName} (${g.ownerNumioNumber}) — إجمالي: ${g.allItems.length} عنصر`
+      txGlobal(
+        `المستخدم: ${g.ownerDisplayName} (${g.ownerNumioNumber}) — إجمالي: ${g.allItems.length} عنصر`,
+        `User: ${g.ownerDisplayName} (${g.ownerNumioNumber}) — Total: ${g.allItems.length} items`
+      )
     );
     lines.push(subDivider);
 
     if (g.threads.length > 0) {
-      lines.push(`[المحادثات المحذوفة: ${g.threads.length}]`);
+      lines.push(txGlobal(`[المحادثات المحذوفة: ${g.threads.length}]`, `[Deleted threads: ${g.threads.length}]`));
       g.threads.forEach((t, idx) => {
         const msgs = Array.isArray(t.payload.messages) ? t.payload.messages : [];
         lines.push(
-          `  ${idx + 1}. ${t.title} | عدد الرسائل: ${msgs.length} | حُذفت: ${formatDateTime(t.deletedAt)}`
+          txGlobal(
+            `  ${idx + 1}. ${t.title} | عدد الرسائل: ${msgs.length} | حُذفت: ${formatDateTime(t.deletedAt)}`,
+            `  ${idx + 1}. ${t.title} | Messages: ${msgs.length} | Deleted: ${formatDateTime(t.deletedAt)}`
+          )
         );
         msgs.forEach((m: AdminTrashThreadMessage) => {
-          const who = m.sender === 'me' ? g.ownerDisplayName : t.peerName || t.peerNumioNumber || 'الطرف الآخر';
+          const who =
+            m.sender === 'me'
+              ? g.ownerDisplayName
+              : t.peerName || t.peerNumioNumber || txGlobal('الطرف الآخر', 'Peer');
           const att = attachmentLabel(m.attachment);
           const content = m.deletedForAll
-            ? '[تم حذفها لدى الجميع]'
+            ? txGlobal('[تم حذفها لدى الجميع]', '[Deleted for everyone]')
             : [m.body, att ? `[${att}]` : ''].filter(Boolean).join(' ') || '—';
           lines.push(`     • [${formatDateTime(m.createdAt)}] ${who}: ${content}`);
         });
@@ -738,15 +788,22 @@ function buildTrashTextReport(groups: UserTrashGroup[], scopeLabel: string): str
     }
 
     if (g.messages.length > 0) {
-      lines.push(`[الرسائل المحذوفة: ${g.messages.length}]`);
+      lines.push(txGlobal(`[الرسائل المحذوفة: ${g.messages.length}]`, `[Deleted messages: ${g.messages.length}]`));
       g.messages.forEach((m, idx) => {
-        const scope = m.payload.scope === 'everyone' ? 'لدى الجميع' : 'لدي فقط';
-        const dir = m.payload.sender === 'them' ? 'واردة' : 'صادرة';
+        const scope =
+          m.payload.scope === 'everyone'
+            ? txGlobal('لدى الجميع', 'Everyone')
+            : txGlobal('لدي فقط', 'Only me');
+        const dir =
+          m.payload.sender === 'them' ? txGlobal('واردة', 'Incoming') : txGlobal('صادرة', 'Outgoing');
         const peer = m.peerName || m.peerNumioNumber || '—';
         const att = attachmentLabel(m.payload.attachment);
         const content = [m.payload.body, att ? `[${att}]` : ''].filter(Boolean).join(' ') || m.title;
         lines.push(
-          `  ${idx + 1}. (${dir} | ${scope}) مع: ${peer} | أُرسلت: ${formatDateTime(m.payload.createdAt)} | حُذفت: ${formatDateTime(m.deletedAt)}`
+          txGlobal(
+            `  ${idx + 1}. (${dir} | ${scope}) مع: ${peer} | أُرسلت: ${formatDateTime(m.payload.createdAt)} | حُذفت: ${formatDateTime(m.deletedAt)}`,
+            `  ${idx + 1}. (${dir} | ${scope}) With: ${peer} | Sent: ${formatDateTime(m.payload.createdAt)} | Deleted: ${formatDateTime(m.deletedAt)}`
+          )
         );
         lines.push(`     ${content}`);
       });
@@ -754,15 +811,22 @@ function buildTrashTextReport(groups: UserTrashGroup[], scopeLabel: string): str
     }
 
     if (g.calls.length > 0) {
-      lines.push(`[سجلات المكالمات المحذوفة: ${g.calls.length}]`);
+      lines.push(txGlobal(`[سجلات المكالمات المحذوفة: ${g.calls.length}]`, `[Deleted call logs: ${g.calls.length}]`));
       g.calls.forEach((c, idx) => {
-        const cType = c.payload.callType === 'video' ? 'فيديو' : 'صوتية';
-        const dir = c.payload.direction === 'incoming' ? 'واردة' : 'صادرة';
+        const cType =
+          c.payload.callType === 'video' ? txGlobal('فيديو', 'Video') : txGlobal('صوتية', 'Audio');
+        const dir =
+          c.payload.direction === 'incoming'
+            ? txGlobal('واردة', 'Incoming')
+            : txGlobal('صادرة', 'Outgoing');
         const status = callStatusText(c.payload.status).text;
         const dur = formatDuration(Number(c.payload.durationSec ?? 0));
         const peer = c.peerName || c.peerNumioNumber || '—';
         lines.push(
-          `  ${idx + 1}. مكالمة ${cType} (${dir}) — ${peer} | الحالة: ${status} | المدة: ${dur} | وقت المكالمة: ${formatDateTime(c.payload.createdAt)} | حُذفت: ${formatDateTime(c.deletedAt)}`
+          txGlobal(
+            `  ${idx + 1}. مكالمة ${cType} (${dir}) — ${peer} | الحالة: ${status} | المدة: ${dur} | وقت المكالمة: ${formatDateTime(c.payload.createdAt)} | حُذفت: ${formatDateTime(c.deletedAt)}`,
+            `  ${idx + 1}. ${cType} call (${dir}) — ${peer} | Status: ${status} | Duration: ${dur} | Time: ${formatDateTime(c.payload.createdAt)} | Deleted: ${formatDateTime(c.deletedAt)}`
+          )
         );
       });
       lines.push('');
@@ -806,6 +870,7 @@ export function AdminTrashSection({
   onRequestConfirm,
   onToast,
 }: AdminTrashSectionProps) {
+  const { tx } = useLanguage();
   // Threads are EXPANDED immediately by default; users can manually collapse any thread.
   const [collapsedThreads, setCollapsedThreads] = useState<Record<string, boolean>>({});
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -815,7 +880,6 @@ export function AdminTrashSection({
 
   const grouped = useMemo(() => groupAndSortTrashItems(items), [items]);
 
-  // Collect all deleted images across currently loaded items for instant gallery strip
   const deletedImages = useMemo<DeletedImageEntry[]>(() => {
     const out: DeletedImageEntry[] = [];
     const seen = new Set<string>();
@@ -872,7 +936,7 @@ export function AdminTrashSection({
   const handleCopyNumber = (num: string) => {
     void navigator.clipboard.writeText(num).catch(() => {});
     setCopiedNum(num);
-    onToast('تم نسخ رقم المستخدم.');
+    onToast(tx('تم نسخ رقم المستخدم.', 'User number copied.'));
     window.setTimeout(() => {
       setCopiedNum((prev) => (prev === num ? null : prev));
     }, 1600);
@@ -887,7 +951,7 @@ export function AdminTrashSection({
     setExportMenuOpen(false);
     setUserExportMenu(null);
     if (targetGroups.length === 0) {
-      onToast('لا توجد بيانات للتصدير في النطاق المحدد.', 'err');
+      onToast(tx('لا توجد بيانات للتصدير في النطاق المحدد.', 'No data to export in the selected scope.'), 'err');
       return;
     }
     const dateStamp = new Date().toISOString().slice(0, 10);
@@ -898,29 +962,32 @@ export function AdminTrashSection({
         `salmy-trash-${safeSlug}-${dateStamp}.json`,
         'application/json;charset=utf-8'
       );
-      onToast('تم تحميل ملف JSON بنجاح.');
+      onToast(tx('تم تحميل ملف JSON بنجاح.', 'JSON file downloaded.'));
     } else if (format === 'csv') {
       triggerDownload(
         buildTrashCsv(targetGroups),
         `salmy-trash-${safeSlug}-${dateStamp}.csv`,
         'text/csv;charset=utf-8'
       );
-      onToast('تم تحميل جدول CSV بنجاح.');
+      onToast(tx('تم تحميل جدول CSV بنجاح.', 'CSV file downloaded.'));
     } else {
       triggerDownload(
         buildTrashTextReport(targetGroups, scopeLabel),
         `salmy-trash-${safeSlug}-${dateStamp}.txt`,
         'text/plain;charset=utf-8'
       );
-      onToast('تم تحميل التقرير النصي بنجاح.');
+      onToast(tx('تم تحميل التقرير النصي بنجاح.', 'Text report downloaded.'));
     }
   };
 
   const confirmDeleteSingle = (item: AdminTrashItem) => {
     onRequestConfirm({
-      title: 'حذف العنصر نهائياً',
-      description: `سيتم حذف هذا ال${itemTypeLabel(item.itemType)} نهائياً من المهملات ولن يمكن استرجاعه.`,
-      confirmLabel: 'حذف نهائي',
+      title: tx('حذف العنصر نهائياً', 'Permanently delete item'),
+      description: tx(
+        `سيتم حذف هذا ال${itemTypeLabel(item.itemType)} نهائياً من المهملات ولن يمكن استرجاعه.`,
+        `This ${itemTypeLabel(item.itemType)} will be permanently deleted from trash and cannot be recovered.`
+      ),
+      confirmLabel: tx('حذف نهائي', 'Delete permanently'),
       danger: true,
       onConfirm: async () => {
         await onDeleteItem(item.id);
@@ -930,9 +997,12 @@ export function AdminTrashSection({
 
   const confirmClearUser = (ownerNum: string, displayName: string, totalCount: number) => {
     onRequestConfirm({
-      title: 'حذف جميع مهملات المستخدم نهائياً',
-      description: `سيتم حذف جميع العناصر (${totalCount}) الخاصة بالمستخدم ${displayName} (${ownerNum}) نهائياً دون إمكانية الاسترجاع.`,
-      confirmLabel: 'حذف نهائي',
+      title: tx('حذف جميع مهملات المستخدم نهائياً', 'Permanently clear user trash'),
+      description: tx(
+        `سيتم حذف جميع العناصر (${totalCount}) الخاصة بالمستخدم ${displayName} (${ownerNum}) نهائياً دون إمكانية الاسترجاع.`,
+        `All ${totalCount} items for ${displayName} (${ownerNum}) will be permanently deleted and cannot be recovered.`
+      ),
+      confirmLabel: tx('حذف نهائي', 'Delete permanently'),
       danger: true,
       onConfirm: async () => {
         await onClearUser(ownerNum);
@@ -942,9 +1012,12 @@ export function AdminTrashSection({
 
   const confirmClearAll = () => {
     onRequestConfirm({
-      title: 'إفراغ سلة المهملات بالكامل',
-      description: `سيتم حذف جميع العناصر المؤرشفة (${counts.total}) لجميع المستخدمين بشكل نهائي لا رجعة فيه.`,
-      confirmLabel: 'إفراغ بالكامل',
+      title: tx('إفراغ سلة المهملات بالكامل', 'Empty entire trash archive'),
+      description: tx(
+        `سيتم حذف جميع العناصر المؤرشفة (${counts.total}) لجميع المستخدمين بشكل نهائي لا رجعة فيه.`,
+        `All ${counts.total} archived items across all users will be permanently deleted.`
+      ),
+      confirmLabel: tx('إفراغ بالكامل', 'Empty all'),
       danger: true,
       onConfirm: async () => {
         await onClearAll();
@@ -956,7 +1029,7 @@ export function AdminTrashSection({
   const currentScopeLabel =
     ownerFilter !== 'all'
       ? users.find((u) => u.ownerNumioNumber === ownerFilter)?.ownerDisplayName || ownerFilter
-      : 'جميع المستخدمين';
+      : tx('جميع المستخدمين', 'All users');
 
   return (
     <div className="space-y-4">
@@ -968,9 +1041,14 @@ export function AdminTrashSection({
               <Trash2 className="h-5 w-5" aria-hidden="true" />
             </span>
             <div>
-              <h2 className="text-[16.5px] font-bold text-[#0D1117]">أرشيف المهملات والوسائط المحذوفة</h2>
+              <h2 className="text-[16.5px] font-bold text-[#0D1117]">
+                {tx('أرشيف المهملات والوسائط المحذوفة', 'Trash & Deleted Media Archive')}
+              </h2>
               <p className="text-[12.5px] text-[#687382]">
-                عرض فوري للرسائل والمحادثات والصور والمكالمات المحذوفة مفروزة حسب كل مستخدم
+                {tx(
+                  'عرض فوري للرسائل والمحادثات والصور والمكالمات المحذوفة مفروزة حسب كل مستخدم',
+                  'Live view of deleted messages, threads, images, and calls grouped by user'
+                )}
               </p>
             </div>
           </div>
@@ -983,7 +1061,7 @@ export function AdminTrashSection({
               className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3 text-[12.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-              <span>تحديث</span>
+              <span>{tx('تحديث', 'Refresh')}</span>
             </button>
 
             <div className="relative">
@@ -997,45 +1075,45 @@ export function AdminTrashSection({
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3 text-[12.5px] font-semibold text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EFF4FF] hover:text-[#1D63ED] disabled:opacity-50"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>تحميل البيانات</span>
+                <span>{tx('تحميل البيانات', 'Export data')}</span>
                 <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
 
               {exportMenuOpen && (
                 <>
                   <div className="fixed inset-0 z-20" onClick={() => setExportMenuOpen(false)} />
-                  <div className="absolute left-0 top-10 z-30 w-56 overflow-hidden rounded-xl border border-[#E4E8EE] bg-white p-1.5 shadow-xl">
+                  <div className="absolute end-0 top-10 z-30 w-56 overflow-hidden rounded-xl border border-[#E4E8EE] bg-white p-1.5 shadow-xl">
                     <button
                       type="button"
                       onClick={() => handleExport('txt', grouped, currentScopeSlug, currentScopeLabel)}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
                     >
                       <FileText className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
                       <div>
-                        <p className="font-semibold">تقرير نصي منسق (.txt)</p>
-                        <p className="text-[11px] text-[#687382]">مفروز حسب المستخدم</p>
+                        <p className="font-semibold">{tx('تقرير نصي منسق (.txt)', 'Formatted report (.txt)')}</p>
+                        <p className="text-[11px] text-[#687382]">{tx('مفروز حسب المستخدم', 'Grouped by user')}</p>
                       </div>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleExport('csv', grouped, currentScopeSlug, currentScopeLabel)}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
                     >
                       <FileSpreadsheet className="h-4 w-4 text-[#17693E]" aria-hidden="true" />
                       <div>
-                        <p className="font-semibold">جدول بيانات (.csv)</p>
-                        <p className="text-[11px] text-[#687382]">يدعم العربية في Excel</p>
+                        <p className="font-semibold">{tx('جدول بيانات (.csv)', 'Spreadsheet (.csv)')}</p>
+                        <p className="text-[11px] text-[#687382]">{tx('يدعم العربية في Excel', 'UTF-8 Excel compatible')}</p>
                       </div>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleExport('json', grouped, currentScopeSlug, currentScopeLabel)}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
                     >
                       <FileCode2 className="h-4 w-4 text-[#7C3AED]" aria-hidden="true" />
                       <div>
-                        <p className="font-semibold">ملف بيانات (.json)</p>
-                        <p className="text-[11px] text-[#687382]">بنية كاملة ومنظمة</p>
+                        <p className="font-semibold">{tx('ملف بيانات (.json)', 'Structured JSON (.json)')}</p>
+                        <p className="text-[11px] text-[#687382]">{tx('بنية كاملة ومنظمة', 'Complete structured export')}</p>
                       </div>
                     </button>
                   </div>
@@ -1050,7 +1128,7 @@ export function AdminTrashSection({
               className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#C0362C] px-3 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#A62D24] disabled:opacity-50"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>إفراغ المهملات</span>
+              <span>{tx('إفراغ المهملات', 'Empty trash')}</span>
             </button>
           </div>
         </div>
@@ -1059,49 +1137,51 @@ export function AdminTrashSection({
         <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
           <div className="rounded-xl border border-[#EEF1F5] bg-[#F8FAFC] p-3">
             <div className="flex items-center justify-between text-[#687382]">
-              <span className="text-[11.5px] font-medium">الإجمالي</span>
+              <span className="text-[11.5px] font-medium">{tx('الإجمالي', 'Total')}</span>
               <Trash2 className="h-3.5 w-3.5 text-[#C0362C]" aria-hidden="true" />
             </div>
             <p className="mt-1 text-[21px] font-bold text-[#0D1117] tabular-nums">{counts.total}</p>
-            <p className="text-[10.5px] text-[#687382] tabular-nums">{counts.usersCount} مستخدم</p>
+            <p className="text-[10.5px] text-[#687382] tabular-nums">
+              {tx(`${counts.usersCount} مستخدم`, `${counts.usersCount} users`)}
+            </p>
           </div>
 
           <div className="rounded-xl border border-[#E6EEFE] bg-[#F4F8FF] p-3">
             <div className="flex items-center justify-between text-[#1D4ED8]">
-              <span className="text-[11.5px] font-medium">الرسائل</span>
+              <span className="text-[11.5px] font-medium">{tx('الرسائل', 'Messages')}</span>
               <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
             </div>
             <p className="mt-1 text-[21px] font-bold text-[#0D1117] tabular-nums">{counts.messages}</p>
-            <p className="text-[10.5px] text-[#525D6A]">رسائل فردية</p>
+            <p className="text-[10.5px] text-[#525D6A]">{tx('رسائل فردية', 'Individual messages')}</p>
           </div>
 
           <div className="rounded-xl border border-[#D4EFF4] bg-[#F2FCFD] p-3">
             <div className="flex items-center justify-between text-[#0E7490]">
-              <span className="text-[11.5px] font-medium">المحادثات</span>
+              <span className="text-[11.5px] font-medium">{tx('المحادثات', 'Threads')}</span>
               <MessagesSquare className="h-3.5 w-3.5" aria-hidden="true" />
             </div>
             <p className="mt-1 text-[21px] font-bold text-[#0D1117] tabular-nums">{counts.threads}</p>
-            <p className="text-[10.5px] text-[#525D6A]">محادثات كاملة</p>
+            <p className="text-[10.5px] text-[#525D6A]">{tx('محادثات كاملة', 'Full conversations')}</p>
           </div>
 
           <div className="rounded-xl border border-[#F2E2CC] bg-[#FFFBF2] p-3">
             <div className="flex items-center justify-between text-[#B45309]">
-              <span className="text-[11.5px] font-medium">الصور المعروضة</span>
+              <span className="text-[11.5px] font-medium">{tx('الصور المعروضة', 'Preview images')}</span>
               <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
             </div>
             <p className="mt-1 text-[21px] font-bold text-[#0D1117] tabular-nums">
               {deletedImages.length}
             </p>
-            <p className="text-[10.5px] text-[#525D6A]">جاهزة للمعاينة الفورية</p>
+            <p className="text-[10.5px] text-[#525D6A]">{tx('جاهزة للمعاينة الفورية', 'Ready for instant preview')}</p>
           </div>
 
           <div className="rounded-xl border border-[#E6DCFB] bg-[#F8F5FF] p-3">
             <div className="flex items-center justify-between text-[#6D28D9]">
-              <span className="text-[11.5px] font-medium">المكالمات</span>
+              <span className="text-[11.5px] font-medium">{tx('المكالمات', 'Calls')}</span>
               <Phone className="h-3.5 w-3.5" aria-hidden="true" />
             </div>
             <p className="mt-1 text-[21px] font-bold text-[#0D1117] tabular-nums">{counts.calls}</p>
-            <p className="text-[10.5px] text-[#525D6A]">سجلات محذوفة</p>
+            <p className="text-[10.5px] text-[#525D6A]">{tx('سجلات محذوفة', 'Deleted logs')}</p>
           </div>
         </div>
       </div>
@@ -1112,12 +1192,14 @@ export function AdminTrashSection({
           <div className="mb-3 flex items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 text-[13.5px] font-bold text-[#0D1117]">
               <ImageIcon className="h-4 w-4 text-[#B45309]" aria-hidden="true" />
-              <span>أحدث الصور المحذوفة (معاينة فورية)</span>
+              <span>{tx('أحدث الصور المحذوفة (معاينة فورية)', 'Latest deleted images (instant preview)')}</span>
               <span className="rounded-md bg-[#FFF5E8] px-1.5 py-0.5 text-[11px] font-semibold text-[#9A5800] tabular-nums">
                 {deletedImages.length}
               </span>
             </h3>
-            <span className="text-[11px] text-[#687382]">اضغط على أي صورة للتكبير أو التحميل</span>
+            <span className="text-[11px] text-[#687382]">
+              {tx('اضغط على أي صورة للتكبير أو التحميل', 'Click any image to expand or download')}
+            </span>
           </div>
           <div className="flex gap-2.5 overflow-x-auto pb-1">
             {deletedImages.slice(0, 20).map((entry) => (
@@ -1134,24 +1216,27 @@ export function AdminTrashSection({
 
       {/* Search & Type Filter Bar */}
       <div className="flex flex-col gap-2.5 rounded-xl border border-[#E4E8EE] bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative min-w-[220px] flex-1 max-w-[420px]">
+        <div className="relative min-w-[220px] max-w-[420px] flex-1">
           <Search
-            className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
+            className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
             aria-hidden="true"
           />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
-            placeholder="ابحث بالاسم أو رقم Salmy أو نص الرسالة أو اسم الملف..."
-            className="h-9.5 w-full rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pl-8 pr-9 text-[12.5px] text-[#0D1117] placeholder:text-[#94A3B8] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
+            placeholder={tx(
+              'ابحث بالاسم أو رقم Salmy أو نص الرسالة أو اسم الملف...',
+              'Search by name, Salmy number, message text, or filename...'
+            )}
+            className="h-9.5 w-full rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pe-8 ps-9 text-[12.5px] text-[#0D1117] placeholder:text-[#94A3B8] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchQueryChange('')}
-              aria-label="مسح البحث"
-              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#475569]"
+              aria-label={tx('مسح البحث', 'Clear search')}
+              className="absolute end-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#475569]"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -1161,10 +1246,10 @@ export function AdminTrashSection({
         <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F1F5F9] p-1">
           {(
             [
-              { id: 'all', label: 'الكل', count: counts.total },
-              { id: 'message', label: 'الرسائل', count: counts.messages },
-              { id: 'thread', label: 'المحادثات', count: counts.threads },
-              { id: 'call', label: 'المكالمات', count: counts.calls },
+              { id: 'all', label: tx('الكل', 'All'), count: counts.total },
+              { id: 'message', label: tx('الرسائل', 'Messages'), count: counts.messages },
+              { id: 'thread', label: tx('المحادثات', 'Threads'), count: counts.threads },
+              { id: 'call', label: tx('المكالمات', 'Calls'), count: counts.calls },
             ] as const
           ).map((opt) => (
             <button
@@ -1194,24 +1279,24 @@ export function AdminTrashSection({
             <div className="mb-2.5 flex items-center justify-between px-1">
               <h3 className="flex items-center gap-1.5 text-[13px] font-bold text-[#0D1117]">
                 <Users className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                <span>المستخدمون</span>
+                <span>{tx('المستخدمون', 'Users')}</span>
               </h3>
               <span className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-semibold text-[#475569] tabular-nums">
                 {users.length}
               </span>
             </div>
 
-            <div className="max-h-[620px] space-y-1.5 overflow-y-auto pl-0.5">
+            <div className="max-h-[620px] space-y-1.5 overflow-y-auto pe-0.5">
               <button
                 type="button"
                 onClick={() => onOwnerFilterChange('all')}
-                className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-right transition-colors ${
+                className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-start transition-colors ${
                   ownerFilter === 'all'
                     ? 'border-[#1D63ED] bg-[#EFF4FF] text-[#1D4ED8]'
                     : 'border-transparent bg-[#F8FAFC] text-[#0D1117] hover:bg-[#F1F5F9]'
                 }`}
               >
-                <span className="text-[12.5px] font-semibold">جميع المستخدمين</span>
+                <span className="text-[12.5px] font-semibold">{tx('جميع المستخدمين', 'All users')}</span>
                 <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-bold text-[#0D1117] tabular-nums shadow-xs">
                   {counts.total}
                 </span>
@@ -1219,7 +1304,7 @@ export function AdminTrashSection({
 
               {users.length === 0 && (
                 <p className="px-2 py-8 text-center text-[12px] text-[#687382]">
-                  لا توجد بيانات محذوفة حالياً
+                  {tx('لا توجد بيانات محذوفة حالياً', 'No deleted data yet')}
                 </p>
               )}
 
@@ -1237,7 +1322,7 @@ export function AdminTrashSection({
                     <button
                       type="button"
                       onClick={() => onOwnerFilterChange(u.ownerNumioNumber)}
-                      className="w-full text-right"
+                      className="w-full text-start"
                     >
                       <div className="flex items-center gap-2.5">
                         <span
@@ -1255,7 +1340,7 @@ export function AdminTrashSection({
                           </p>
                           <p
                             dir="ltr"
-                            className="text-right text-[11px] text-[#687382] tabular-nums"
+                            className="text-start text-[11px] text-[#687382] tabular-nums"
                           >
                             {u.ownerNumioNumber}
                           </p>
@@ -1268,17 +1353,17 @@ export function AdminTrashSection({
                       <div className="mt-2 flex flex-wrap gap-1 text-[10.5px]">
                         {u.threads > 0 && (
                           <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 font-medium text-[#0E7490] tabular-nums">
-                            {u.threads} محادثة
+                            {tx(`${u.threads} محادثة`, `${u.threads} threads`)}
                           </span>
                         )}
                         {u.messages > 0 && (
                           <span className="rounded bg-[#EFF4FF] px-1.5 py-0.5 font-medium text-[#1D4ED8] tabular-nums">
-                            {u.messages} رسالة
+                            {tx(`${u.messages} رسالة`, `${u.messages} msgs`)}
                           </span>
                         )}
                         {u.calls > 0 && (
                           <span className="rounded bg-[#F5F3FF] px-1.5 py-0.5 font-medium text-[#6D28D9] tabular-nums">
-                            {u.calls} مكالمة
+                            {tx(`${u.calls} مكالمة`, `${u.calls} calls`)}
                           </span>
                         )}
                       </div>
@@ -1293,11 +1378,11 @@ export function AdminTrashSection({
                         onClick={() =>
                           confirmClearUser(u.ownerNumioNumber, u.ownerDisplayName, u.total)
                         }
-                        title="حذف جميع مهملات هذا المستخدم"
+                        title={tx('حذف جميع مهملات هذا المستخدم', 'Delete all trash for this user')}
                         className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[10.5px] font-medium text-[#B42318] hover:bg-[#FFF0EE]"
                       >
                         <Trash2 className="h-3 w-3" aria-hidden="true" />
-                        <span>مسح</span>
+                        <span>{tx('مسح', 'Clear')}</span>
                       </button>
                     </div>
                   </div>
@@ -1312,16 +1397,21 @@ export function AdminTrashSection({
           {loading ? (
             <div className="rounded-2xl border border-[#E4E8EE] bg-white p-12 text-center text-[13px] text-[#687382]">
               <RefreshCw className="mx-auto mb-2 h-5 w-5 animate-spin text-[#1D63ED]" aria-hidden="true" />
-              <span>جاري تحميل الرسائل والصور المحذوفة...</span>
+              <span>{tx('جاري تحميل الرسائل والصور المحذوفة...', 'Loading deleted messages and images...')}</span>
             </div>
           ) : grouped.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#DCE2EA] bg-white px-6 py-16 text-center">
               <span className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F1F5F9] text-[#687382]">
                 <Trash2 className="h-5 w-5" aria-hidden="true" />
               </span>
-              <h3 className="text-[15px] font-bold text-[#0D1117]">سلة المهملات فارغة</h3>
+              <h3 className="text-[15px] font-bold text-[#0D1117]">
+                {tx('سلة المهملات فارغة', 'Trash archive is empty')}
+              </h3>
               <p className="mt-1 max-w-[380px] text-[12.5px] leading-relaxed text-[#687382]">
-                عند قيام أي مستخدم بحذف رسالة أو صورة أو محادثة أو سجل مكالمات ستظهر هنا فوراً مفروزة باسمه ورقمه.
+                {tx(
+                  'عند قيام أي مستخدم بحذف رسالة أو صورة أو محادثة أو سجل مكالمات ستظهر هنا فوراً مفروزة باسمه ورقمه.',
+                  'Whenever a user deletes a message, image, conversation, or call log, it appears here grouped by their account.'
+                )}
               </p>
             </div>
           ) : (
@@ -1345,7 +1435,7 @@ export function AdminTrashSection({
                           type="button"
                           onClick={() => handleCopyNumber(group.ownerNumioNumber)}
                           className="inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-[#E9EEF5]"
-                          title="نسخ الرقم"
+                          title={tx('نسخ الرقم', 'Copy number')}
                         >
                           <span dir="ltr" className="font-medium tabular-nums">
                             {group.ownerNumioNumber}
@@ -1357,7 +1447,9 @@ export function AdminTrashSection({
                           )}
                         </button>
                         <span>•</span>
-                        <span className="tabular-nums font-medium">{group.allItems.length} عنصر</span>
+                        <span className="font-medium tabular-nums">
+                          {tx(`${group.allItems.length} عنصر`, `${group.allItems.length} items`)}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -1375,13 +1467,13 @@ export function AdminTrashSection({
                         className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-2.5 text-[12px] font-semibold text-[#0D1117] hover:border-[#1D63ED]/40 hover:text-[#1D63ED]"
                       >
                         <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>تحميل</span>
+                        <span>{tx('تحميل', 'Export')}</span>
                       </button>
 
                       {userExportMenu === group.ownerNumioNumber && (
                         <>
                           <div className="fixed inset-0 z-20" onClick={() => setUserExportMenu(null)} />
-                          <div className="absolute left-0 top-9.5 z-30 w-44 overflow-hidden rounded-xl border border-[#E4E8EE] bg-white p-1 shadow-xl">
+                          <div className="absolute end-0 top-9.5 z-30 w-44 overflow-hidden rounded-xl border border-[#E4E8EE] bg-white p-1 shadow-xl">
                             <button
                               type="button"
                               onClick={() =>
@@ -1392,10 +1484,10 @@ export function AdminTrashSection({
                                   `${group.ownerDisplayName} (${group.ownerNumioNumber})`
                                 )
                               }
-                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-right text-[12px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-start text-[12px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
                             >
                               <FileText className="h-3.5 w-3.5 text-[#1D63ED]" aria-hidden="true" />
-                              <span>تقرير TXT</span>
+                              <span>{tx('تقرير TXT', 'TXT Report')}</span>
                             </button>
                             <button
                               type="button"
@@ -1407,10 +1499,10 @@ export function AdminTrashSection({
                                   `${group.ownerDisplayName} (${group.ownerNumioNumber})`
                                 )
                               }
-                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-right text-[12px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-start text-[12px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
                             >
                               <FileSpreadsheet className="h-3.5 w-3.5 text-[#17693E]" aria-hidden="true" />
-                              <span>جدول CSV</span>
+                              <span>{tx('جدول CSV', 'CSV Table')}</span>
                             </button>
                             <button
                               type="button"
@@ -1422,10 +1514,10 @@ export function AdminTrashSection({
                                   `${group.ownerDisplayName} (${group.ownerNumioNumber})`
                                 )
                               }
-                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-right text-[12px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-start text-[12px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
                             >
                               <FileCode2 className="h-3.5 w-3.5 text-[#7C3AED]" aria-hidden="true" />
-                              <span>ملف JSON</span>
+                              <span>{tx('ملف JSON', 'JSON File')}</span>
                             </button>
                           </div>
                         </>
@@ -1445,7 +1537,7 @@ export function AdminTrashSection({
                       className="inline-flex h-8.5 items-center gap-1 rounded-lg border border-[#F0C7C3] bg-white px-2.5 text-[12px] font-semibold text-[#B42318] hover:bg-[#FFF5F4]"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>حذف الكل</span>
+                      <span>{tx('حذف الكل', 'Clear all')}</span>
                     </button>
                   </div>
                 </div>
@@ -1458,7 +1550,7 @@ export function AdminTrashSection({
                         ? item.payload.messages
                         : [];
                       const isExpanded = !collapsedThreads[item.id];
-                      const peerLabel = item.peerName || item.peerNumioNumber || 'الطرف الآخر';
+                      const peerLabel = item.peerName || item.peerNumioNumber || tx('الطرف الآخر', 'Peer');
                       return (
                         <div key={item.id} className="p-4">
                           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1469,17 +1561,17 @@ export function AdminTrashSection({
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="rounded-md bg-[#ECFEFF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#0E7490]">
-                                    محادثة محذوفة
+                                    {tx('محادثة محذوفة', 'Deleted thread')}
                                   </span>
                                   <span className="text-[13.5px] font-bold text-[#0D1117]">
                                     {item.title}
                                   </span>
                                   <span className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#525D6A] tabular-nums">
-                                    {msgs.length} رسالة
+                                    {tx(`${msgs.length} رسالة`, `${msgs.length} msgs`)}
                                   </span>
                                 </div>
                                 <p className="mt-1 text-[11px] text-[#687382]">
-                                  تاريخ الحذف: {formatDateTime(item.deletedAt)}
+                                  {tx('تاريخ الحذف:', 'Deleted at:')} {formatDateTime(item.deletedAt)}
                                 </p>
                               </div>
                             </div>
@@ -1494,12 +1586,12 @@ export function AdminTrashSection({
                                   {isExpanded ? (
                                     <>
                                       <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                                      <span>طي</span>
+                                      <span>{tx('طي', 'Collapse')}</span>
                                     </>
                                   ) : (
                                     <>
                                       <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                                      <span>إظهار ({msgs.length})</span>
+                                      <span>{tx(`إظهار (${msgs.length})`, `Expand (${msgs.length})`)}</span>
                                     </>
                                   )}
                                 </button>
@@ -1510,7 +1602,7 @@ export function AdminTrashSection({
                                 className="inline-flex h-7.5 items-center gap-1 rounded-lg border border-[#F0C7C3] bg-white px-2.5 text-[11.5px] font-medium text-[#B42318] hover:bg-[#FFF5F4]"
                               >
                                 <Trash2 className="h-3 w-3" aria-hidden="true" />
-                                <span>حذف نهائي</span>
+                                <span>{tx('حذف نهائي', 'Delete permanently')}</span>
                               </button>
                             </div>
                           </div>
@@ -1529,8 +1621,8 @@ export function AdminTrashSection({
                                     <div
                                       className={`max-w-[88%] rounded-2xl border px-3.5 py-2.5 sm:max-w-[78%] ${
                                         isOwnerMsg
-                                          ? 'rounded-tr-sm border-[#C7DCFD] bg-[#EFF4FF]'
-                                          : 'rounded-tl-sm border-[#E4E8EE] bg-white shadow-2xs'
+                                          ? 'rounded-ss-sm border-[#C7DCFD] bg-[#EFF4FF]'
+                                          : 'rounded-se-sm border-[#E4E8EE] bg-white shadow-2xs'
                                       }`}
                                     >
                                       <div className="mb-1 flex items-center justify-between gap-3 text-[10.5px]">
@@ -1548,7 +1640,7 @@ export function AdminTrashSection({
 
                                       {m.deletedForAll ? (
                                         <p className="text-[12px] italic text-[#94A3B8]">
-                                          تم حذف هذه الرسالة لدى الجميع
+                                          {tx('تم حذف هذه الرسالة لدى الجميع', 'This message was deleted for everyone')}
                                         </p>
                                       ) : (
                                         <>
@@ -1575,8 +1667,8 @@ export function AdminTrashSection({
                                               <Phone className="h-3 w-3" aria-hidden="true" />
                                               <span>
                                                 {m.callMeta.callType === 'video'
-                                                  ? 'مكالمة فيديو'
-                                                  : 'مكالمة صوتية'}{' '}
+                                                  ? tx('مكالمة فيديو', 'Video call')
+                                                  : tx('مكالمة صوتية', 'Voice call')}{' '}
                                                 • {callStatusText(m.callMeta.status).text} •{' '}
                                                 {formatDuration(m.callMeta.durationSec)}
                                               </span>
@@ -1616,11 +1708,11 @@ export function AdminTrashSection({
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="rounded-md bg-[#F5F3FF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#6D28D9]">
-                                  {isVideo ? 'مكالمة فيديو' : 'مكالمة صوتية'}
+                                  {isVideo ? tx('مكالمة فيديو', 'Video call') : tx('مكالمة صوتية', 'Voice call')}
                                 </span>
                                 <span className="text-[13px] font-semibold text-[#0D1117]">
-                                  {isIncoming ? 'واردة من' : 'صادرة إلى'}{' '}
-                                  {item.peerName || item.peerNumioNumber || 'مستخدم Salmy'}
+                                  {isIncoming ? tx('واردة من', 'Incoming from') : tx('صادرة إلى', 'Outgoing to')}{' '}
+                                  {item.peerName || item.peerNumioNumber || tx('مستخدم Salmy', 'Salmy user')}
                                 </span>
                                 {item.peerNumioNumber && item.peerName !== item.peerNumioNumber && (
                                   <span dir="ltr" className="text-[11px] text-[#687382] tabular-nums">
@@ -1637,8 +1729,8 @@ export function AdminTrashSection({
                                 </span>
                               </div>
                               <p className="mt-1 text-[11px] text-[#687382]">
-                                وقت المكالمة: {formatDateTime(item.payload.createdAt)} • حُذفت:{' '}
-                                {formatDateTime(item.deletedAt)}
+                                {tx('وقت المكالمة:', 'Call time:')} {formatDateTime(item.payload.createdAt)} •{' '}
+                                {tx('حُذفت:', 'Deleted:')} {formatDateTime(item.deletedAt)}
                               </p>
                             </div>
                           </div>
@@ -1649,15 +1741,16 @@ export function AdminTrashSection({
                             className="inline-flex h-7.5 items-center gap-1 rounded-lg border border-[#F0C7C3] bg-white px-2.5 text-[11.5px] font-medium text-[#B42318] hover:bg-[#FFF5F4]"
                           >
                             <Trash2 className="h-3 w-3" aria-hidden="true" />
-                            <span>حذف نهائي</span>
+                            <span>{tx('حذف نهائي', 'Delete permanently')}</span>
                           </button>
                         </div>
                       );
                     }
 
-                    // Individual Message Card with immediate text + media preview
                     const scopeLabel =
-                      item.payload.scope === 'everyone' ? 'حُذفت لدى الجميع' : 'حُذفت لدى المستخدم';
+                      item.payload.scope === 'everyone'
+                        ? tx('حُذفت لدى الجميع', 'Deleted for everyone')
+                        : tx('حُذفت لدى المستخدم', 'Deleted for user');
                     const isIncoming = item.payload.sender === 'them';
                     const peerLabel = item.peerName || item.peerNumioNumber || '—';
                     return (
@@ -1670,7 +1763,9 @@ export function AdminTrashSection({
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="rounded-md bg-[#EFF4FF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#1D4ED8]">
-                                  رسالة {isIncoming ? 'واردة' : 'صادرة'}
+                                  {isIncoming
+                                    ? tx('رسالة واردة', 'Incoming message')
+                                    : tx('رسالة صادرة', 'Outgoing message')}
                                 </span>
                                 <span
                                   className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold ${
@@ -1682,7 +1777,8 @@ export function AdminTrashSection({
                                   {scopeLabel}
                                 </span>
                                 <span className="text-[12px] text-[#525D6A]">
-                                  مع: <strong className="font-semibold text-[#0D1117]">{peerLabel}</strong>
+                                  {tx('مع:', 'With:')}{' '}
+                                  <strong className="font-semibold text-[#0D1117]">{peerLabel}</strong>
                                 </span>
                                 {item.peerNumioNumber && item.peerName !== item.peerNumioNumber && (
                                   <span dir="ltr" className="text-[11px] text-[#687382] tabular-nums">
@@ -1715,8 +1811,8 @@ export function AdminTrashSection({
                                   <Phone className="h-3.5 w-3.5" aria-hidden="true" />
                                   <span>
                                     {item.payload.callMeta.callType === 'video'
-                                      ? 'مكالمة فيديو'
-                                      : 'مكالمة صوتية'}{' '}
+                                      ? tx('مكالمة فيديو', 'Video call')
+                                      : tx('مكالمة صوتية', 'Voice call')}{' '}
                                     • {callStatusText(item.payload.callMeta.status).text} •{' '}
                                     {formatDuration(item.payload.callMeta.durationSec)}
                                   </span>
@@ -1724,8 +1820,8 @@ export function AdminTrashSection({
                               )}
 
                               <p className="mt-2 text-[11px] text-[#687382]">
-                                أُرسلت: {formatDateTime(item.payload.createdAt)} • حُذفت:{' '}
-                                {formatDateTime(item.deletedAt)}
+                                {tx('أُرسلت:', 'Sent:')} {formatDateTime(item.payload.createdAt)} •{' '}
+                                {tx('حُذفت:', 'Deleted:')} {formatDateTime(item.deletedAt)}
                               </p>
                             </div>
                           </div>
@@ -1736,7 +1832,7 @@ export function AdminTrashSection({
                             className="inline-flex h-7.5 items-center gap-1 rounded-lg border border-[#F0C7C3] bg-white px-2.5 text-[11.5px] font-medium text-[#B42318] hover:bg-[#FFF5F4]"
                           >
                             <Trash2 className="h-3 w-3" aria-hidden="true" />
-                            <span>حذف نهائي</span>
+                            <span>{tx('حذف نهائي', 'Delete permanently')}</span>
                           </button>
                         </div>
                       </div>
@@ -1754,7 +1850,7 @@ export function AdminTrashSection({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="معاينة الصورة المحذوفة"
+          aria-label={tx('معاينة الصورة المحذوفة', 'Deleted image preview')}
           onClick={(e) => {
             if (e.target === e.currentTarget) setLightbox(null);
           }}
@@ -1778,12 +1874,12 @@ export function AdminTrashSection({
                   className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-[#1D63ED] px-3 text-[12px] font-semibold text-white hover:bg-[#1652C9]"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>تحميل الصورة</span>
+                  <span>{tx('تحميل الصورة', 'Download image')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setLightbox(null)}
-                  aria-label="إغلاق"
+                  aria-label={tx('إغلاق', 'Close')}
                   className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />

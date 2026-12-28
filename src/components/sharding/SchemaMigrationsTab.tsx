@@ -16,6 +16,7 @@ import {
   ShardingSchemaReport,
   fetchAdminShardingMigrations,
 } from '../../lib/api';
+import { useLanguage } from '../../lib/i18n';
 import {
   POOL_GROUP_META,
   SCHEMA_ACTION_META,
@@ -39,6 +40,7 @@ export function SchemaMigrationsTab({
   onRunInspect,
   onToast,
 }: SchemaMigrationsTabProps) {
+  const { isEn, tx } = useLanguage();
   const [confirmApplyOpen, setConfirmApplyOpen] = useState(false);
   const [showOnlyIssues, setShowOnlyIssues] = useState(false);
   const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
@@ -56,13 +58,16 @@ export function SchemaMigrationsTab({
       setMigrations(res.nodes);
       setMigrationsLoaded(true);
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'تعذر جلب سجل الترحيلات البنيوية.';
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر جلب سجل الترحيلات البنيوية.', 'Could not load schema migration history.');
       setMigrationsError(msg);
       onToast(msg, 'err');
     } finally {
       setMigrationsLoading(false);
     }
-  }, [authToken, onToast]);
+  }, [authToken, onToast, tx]);
 
   useEffect(() => {
     if (!migrationsLoaded) {
@@ -92,11 +97,14 @@ export function SchemaMigrationsTab({
                 <ShieldCheck className="h-4 w-4" />
               </span>
               <h3 className="text-[14px] font-bold text-[#0D1117]">
-                فحص بنية قواعد البيانات (Schema Inspector)
+                {tx('فحص بنية قواعد البيانات (Schema Inspector)', 'Database Schema Inspector')}
               </h3>
             </div>
             <p className="mt-1 text-[12px] text-[#525D6A]">
-              يقارن جداول البيانات الافتراضية والفهارس المطلوبة عبر جميع عقد PostgreSQL بدون حذف أو تعديل أي أعمدة قائمة.
+              {tx(
+                'يقارن جداول البيانات الافتراضية والفهارس المطلوبة عبر جميع عقد PostgreSQL بدون حذف أو تعديل أي أعمدة قائمة.',
+                'Compares required tables and indexes across all PostgreSQL nodes without dropping or altering existing columns.'
+              )}
             </p>
           </div>
 
@@ -108,7 +116,7 @@ export function SchemaMigrationsTab({
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E8EE] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0D1117] transition hover:bg-[#F5F7FA] disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${inspecting ? 'animate-spin' : ''}`} />
-              فحص تجريبي (Dry-Run)
+              {tx('فحص تجريبي (Dry-Run)', 'Dry-run inspect')}
             </button>
             <button
               type="button"
@@ -117,7 +125,7 @@ export function SchemaMigrationsTab({
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D63ED] px-3 py-1.5 text-[12px] font-semibold text-white transition hover:bg-[#1652C9] disabled:opacity-50"
             >
               <Wrench className="h-3.5 w-3.5" />
-              إنشاء العناصر المفقودة فقط
+              {tx('إنشاء العناصر المفقودة فقط', 'Create missing items only')}
             </button>
           </div>
         </div>
@@ -128,9 +136,19 @@ export function SchemaMigrationsTab({
             <div className="flex items-start gap-2.5 text-[12px] text-[#0D1117]">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#1D63ED]" />
               <div>
-                <p className="font-bold">تأكيد إنشاء الجداول والفهارس المفقودة</p>
+                <p className="font-bold">
+                  {tx('تأكيد إنشاء الجداول والفهارس المفقودة', 'Confirm creating missing tables & indexes')}
+                </p>
                 <p className="mt-0.5 text-[#525D6A]">
-                  سيتم تنفيذ عمليات إضافية آمنة فقط (<span className="font-mono">CREATE IF NOT EXISTS</span>) على عقد PostgreSQL دون حذف أو تغيير أي بيانات حالية.
+                  {isEn ? (
+                    <>
+                      Only safe additive operations (<span className="font-mono">CREATE IF NOT EXISTS</span>) will run on PostgreSQL nodes without deleting or modifying existing data.
+                    </>
+                  ) : (
+                    <>
+                      سيتم تنفيذ عمليات إضافية آمنة فقط (<span className="font-mono">CREATE IF NOT EXISTS</span>) على عقد PostgreSQL دون حذف أو تغيير أي بيانات حالية.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -140,7 +158,7 @@ export function SchemaMigrationsTab({
                 onClick={() => setConfirmApplyOpen(false)}
                 className="rounded-lg border border-[#DCE2EA] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#525D6A] hover:bg-[#F5F7FA]"
               >
-                إلغاء
+                {tx('إلغاء', 'Cancel')}
               </button>
               <button
                 type="button"
@@ -151,7 +169,7 @@ export function SchemaMigrationsTab({
                 }}
                 className="rounded-lg bg-[#1D63ED] px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-[#1652C9] disabled:opacity-50"
               >
-                تنفيذ التحديث الآمن
+                {tx('تنفيذ التحديث الآمن', 'Run safe update')}
               </button>
             </div>
           </div>
@@ -162,13 +180,15 @@ export function SchemaMigrationsTab({
           <div className="mt-4 space-y-4">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
               <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5">
-                <span className="text-[10.5px] text-[#687382]">نوع الفحص</span>
+                <span className="text-[10.5px] text-[#687382]">{tx('نوع الفحص', 'Inspection mode')}</span>
                 <p className="mt-0.5 text-[12.5px] font-bold text-[#0D1117]">
-                  {schemaReport.mode === 'apply_missing' ? 'تحديث إضافي آمن' : 'فحص تجريبي'}
+                  {schemaReport.mode === 'apply_missing'
+                    ? tx('تحديث إضافي آمن', 'Safe additive apply')
+                    : tx('فحص تجريبي', 'Dry-run')}
                 </p>
               </div>
               <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5">
-                <span className="text-[10.5px] text-[#687382]">عناصر مفقودة</span>
+                <span className="text-[10.5px] text-[#687382]">{tx('عناصر مفقودة', 'Missing items')}</span>
                 <p
                   className={`mt-0.5 text-[16px] font-bold tabular-nums ${
                     schemaReport.totalMissing > 0 ? 'text-[#9A5800]' : 'text-[#17693E]'
@@ -178,13 +198,13 @@ export function SchemaMigrationsTab({
                 </p>
               </div>
               <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5">
-                <span className="text-[10.5px] text-[#687382]">عناصر مُنشأة</span>
+                <span className="text-[10.5px] text-[#687382]">{tx('عناصر مُنشأة', 'Created items')}</span>
                 <p className="mt-0.5 text-[16px] font-bold text-[#1D63ED] tabular-nums">
                   {schemaReport.totalCreated}
                 </p>
               </div>
               <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5">
-                <span className="text-[10.5px] text-[#687382]">تحذيرات</span>
+                <span className="text-[10.5px] text-[#687382]">{tx('تحذيرات', 'Warnings')}</span>
                 <p
                   className={`mt-0.5 text-[16px] font-bold tabular-nums ${
                     schemaReport.totalWarnings > 0 ? 'text-[#9A5800]' : 'text-[#17693E]'
@@ -194,7 +214,7 @@ export function SchemaMigrationsTab({
                 </p>
               </div>
               <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5">
-                <span className="text-[10.5px] text-[#687382]">وقت التنفيذ</span>
+                <span className="text-[10.5px] text-[#687382]">{tx('وقت التنفيذ', 'Finished at')}</span>
                 <p className="mt-0.5 text-[12.5px] font-bold text-[#0D1117]">
                   {formatTime(schemaReport.finishedAt)}
                 </p>
@@ -203,7 +223,9 @@ export function SchemaMigrationsTab({
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[#687382]">
               <span>
-                الإصدار المستهدف: <strong className="font-mono text-[#0D1117]">v{schemaReport.targetSchemaVersion}</strong> · التطبيق:{' '}
+                {tx('الإصدار المستهدف:', 'Target version:')}{' '}
+                <strong className="font-mono text-[#0D1117]">v{schemaReport.targetSchemaVersion}</strong> ·{' '}
+                {tx('التطبيق:', 'App:')}{' '}
                 <strong className="font-mono text-[#0D1117]">{schemaReport.appVersion}</strong>
               </span>
               <label className="inline-flex cursor-pointer items-center gap-2 text-[#525D6A]">
@@ -213,7 +235,7 @@ export function SchemaMigrationsTab({
                   onChange={(e) => setShowOnlyIssues(e.target.checked)}
                   className="rounded border-[#CBD5E1] text-[#1D63ED]"
                 />
-                إظهار العقد التي تحتوي ملاحظات فقط
+                {tx('إظهار العقد التي تحتوي ملاحظات فقط', 'Show nodes with issues only')}
               </label>
             </div>
 
@@ -230,13 +252,13 @@ export function SchemaMigrationsTab({
                     <button
                       type="button"
                       onClick={() => toggleNodeExpand(n.nodeId)}
-                      className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-right transition hover:bg-[#F5F7FA]"
+                      className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-start transition hover:bg-[#F5F7FA]"
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         <Database className="h-4 w-4 text-[#525D6A]" />
                         <span className="font-mono text-[13px] font-bold text-[#0D1117]">{n.envKey}</span>
                         <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 text-[10.5px] font-medium text-[#525D6A]">
-                          {poolMeta.shortLabel}
+                          {isEn ? poolMeta.shortLabelEn : poolMeta.shortLabel}
                         </span>
                         <span className="font-mono text-[11px] text-[#687382]">
                           v{n.appliedVersion} / v{n.targetVersion}
@@ -247,21 +269,21 @@ export function SchemaMigrationsTab({
                         {n.reachable ? (
                           <span className="inline-flex items-center gap-1 rounded-md border border-[#C6E3D0] bg-[#EEF6F0] px-2 py-0.5 text-[10.5px] font-semibold text-[#17693E]">
                             <CheckCircle2 className="h-3 w-3" />
-                            متصلة ({n.latencyMs}ms)
+                            {tx(`متصلة (${n.latencyMs}ms)`, `Connected (${n.latencyMs}ms)`)}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 rounded-md border border-[#F5C7C2] bg-[#FFF2F0] px-2 py-0.5 text-[10.5px] font-semibold text-[#B42318]">
-                            غير قابلة للوصول
+                            {tx('غير قابلة للوصول', 'Unreachable')}
                           </span>
                         )}
                         {n.missingItems.length > 0 && (
                           <span className="rounded-md border border-[#F4D9A6] bg-[#FFF5E8] px-2 py-0.5 text-[10.5px] font-semibold text-[#9A5800] tabular-nums">
-                            {n.missingItems.length} عنصر
+                            {tx(`${n.missingItems.length} عنصر`, `${n.missingItems.length} items`)}
                           </span>
                         )}
                         {n.warnings.length > 0 && (
                           <span className="rounded-md border border-[#F4D9A6] bg-[#FFF5E8] px-2 py-0.5 text-[10.5px] font-semibold text-[#9A5800] tabular-nums">
-                            {n.warnings.length} تحذير
+                            {tx(`${n.warnings.length} تحذير`, `${n.warnings.length} warnings`)}
                           </span>
                         )}
                         {isExpanded ? (
@@ -290,26 +312,28 @@ export function SchemaMigrationsTab({
 
                         {n.missingItems.length > 0 && (
                           <div className="overflow-x-auto">
-                            <table className="w-full min-w-[520px] text-right text-[11.5px]">
+                            <table className="w-full min-w-[520px] text-start text-[11.5px]">
                               <thead>
                                 <tr className="border-b border-[#EEF1F5] text-[#687382]">
-                                  <th className="py-1.5 font-medium">النوع</th>
-                                  <th className="py-1.5 font-medium">الجدول</th>
-                                  <th className="py-1.5 font-medium">العنصر</th>
-                                  <th className="py-1.5 font-medium">الحالة</th>
-                                  <th className="py-1.5 font-medium">التفاصيل</th>
+                                  <th className="py-1.5 text-start font-medium">{tx('النوع', 'Type')}</th>
+                                  <th className="py-1.5 text-start font-medium">{tx('الجدول', 'Table')}</th>
+                                  <th className="py-1.5 text-start font-medium">{tx('العنصر', 'Item')}</th>
+                                  <th className="py-1.5 text-start font-medium">{tx('الحالة', 'Status')}</th>
+                                  <th className="py-1.5 text-start font-medium">{tx('التفاصيل', 'Details')}</th>
                                 </tr>
                               </thead>
                               <tbody>
                                 {n.missingItems.map((item, idx) => {
                                   const act = SCHEMA_ACTION_META[item.action] ?? {
                                     label: item.action,
+                                    labelEn: item.action,
                                     className: 'bg-[#F5F7FA] text-[#525D6A] border-[#E4E8EE]',
                                   };
+                                  const cat = SCHEMA_CATEGORY_LABEL[item.category];
                                   return (
                                     <tr key={`${item.tableName}-${item.name}-${idx}`} className="border-b border-[#F5F7FA]">
                                       <td className="py-1.5 text-[#525D6A]">
-                                        {SCHEMA_CATEGORY_LABEL[item.category] ?? item.category}
+                                        {cat ? (isEn ? cat.en : cat.ar) : item.category}
                                       </td>
                                       <td className="py-1.5 font-mono text-[#0D1117]">{item.tableName}</td>
                                       <td className="py-1.5 font-mono font-semibold text-[#1D63ED]">
@@ -317,7 +341,7 @@ export function SchemaMigrationsTab({
                                       </td>
                                       <td className="py-1.5">
                                         <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${act.className}`}>
-                                          {act.label}
+                                          {isEn ? act.labelEn : act.label}
                                         </span>
                                       </td>
                                       <td className="py-1.5 text-[#525D6A]">{item.detail}</td>
@@ -331,7 +355,10 @@ export function SchemaMigrationsTab({
 
                         {!n.error && n.warnings.length === 0 && n.missingItems.length === 0 && (
                           <p className="text-[12px] text-[#17693E]">
-                            البنية متوافقة بالكامل ولا توجد جداول أو فهارس مفقودة.
+                            {tx(
+                              'البنية متوافقة بالكامل ولا توجد جداول أو فهارس مفقودة.',
+                              'Schema matches completely with no missing tables or indexes.'
+                            )}
                           </p>
                         )}
                       </div>
@@ -343,15 +370,24 @@ export function SchemaMigrationsTab({
               {filteredReportNodes.length === 0 && (
                 <div className="rounded-lg border border-dashed border-[#D7DEE8] bg-[#F8FAFC] p-6 text-center text-[12px] text-[#687382]">
                   {showOnlyIssues
-                    ? 'جميع العقد المفحوصة سليمة ولا تحتوي على أي ملاحظات.'
-                    : 'لا توجد عقد PostgreSQL مشمولة في التقرير.'}
+                    ? tx(
+                        'جميع العقد المفحوصة سليمة ولا تحتوي على أي ملاحظات.',
+                        'All inspected nodes are healthy with no warnings or issues.'
+                      )
+                    : tx(
+                        'لا توجد عقد PostgreSQL مشمولة في التقرير.',
+                        'No PostgreSQL nodes are included in this report.'
+                      )}
                 </div>
               )}
             </div>
           </div>
         ) : (
           <div className="mt-4 rounded-lg border border-dashed border-[#D7DEE8] bg-[#F8FAFC] p-8 text-center text-[12.5px] text-[#687382]">
-            لم يتم تشغيل فحص البنية في هذه الجلسة بعد. اضغط على «فحص تجريبي (Dry-Run)» لمعاينة حالة الجداول والفهارس بأمان.
+            {tx(
+              'لم يتم تشغيل فحص البنية في هذه الجلسة بعد. اضغط على «فحص تجريبي (Dry-Run)» لمعاينة حالة الجداول والفهارس بأمان.',
+              'Schema inspection has not run in this session yet. Click "Dry-run inspect" to safely preview table and index status.'
+            )}
           </div>
         )}
       </section>
@@ -366,14 +402,17 @@ export function SchemaMigrationsTab({
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-[14px] font-bold text-[#0D1117]">
-                  سجل الترحيلات البنيوية (schema_migrations)
+                  {tx('سجل الترحيلات البنيوية (schema_migrations)', 'Schema Migrations Log (schema_migrations)')}
                 </h3>
                 <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 text-[11px] font-semibold text-[#525D6A] tabular-nums">
-                  {totalMigrationsCount} ترحيل
+                  {tx(`${totalMigrationsCount} ترحيل`, `${totalMigrationsCount} migrations`)}
                 </span>
               </div>
               <p className="text-[11.5px] text-[#687382]">
-                يعرض آخر الترحيلات المسجّلة فعلياً داخل كل قاعدة PostgreSQL مع بصمة التحقق وملاحظة التراجع.
+                {tx(
+                  'يعرض آخر الترحيلات المسجّلة فعلياً داخل كل قاعدة PostgreSQL مع بصمة التحقق وملاحظة التراجع.',
+                  'Displays the latest migrations recorded inside each PostgreSQL database along with checksums and rollback notes.'
+                )}
               </p>
             </div>
           </div>
@@ -384,7 +423,7 @@ export function SchemaMigrationsTab({
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E8EE] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0D1117] transition hover:bg-[#F5F7FA] disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${migrationsLoading ? 'animate-spin' : ''}`} />
-            تحديث السجل
+            {tx('تحديث السجل', 'Refresh log')}
           </button>
         </div>
 
@@ -397,11 +436,14 @@ export function SchemaMigrationsTab({
         <div className="mt-3 space-y-3">
           {migrationsLoading && migrations.length === 0 ? (
             <div className="rounded-lg bg-[#F8FAFC] p-6 text-center text-[12px] text-[#687382]">
-              جاري جلب سجل الترحيلات من عقد PostgreSQL...
+              {tx('جاري جلب سجل الترحيلات من عقد PostgreSQL...', 'Loading migration history from PostgreSQL nodes...')}
             </div>
           ) : migrations.length === 0 ? (
             <div className="rounded-lg border border-dashed border-[#D7DEE8] bg-[#F8FAFC] p-6 text-center text-[12px] text-[#687382]">
-              لا توجد عقد PostgreSQL متاحة حالياً لقراءة سجل الترحيلات.
+              {tx(
+                'لا توجد عقد PostgreSQL متاحة حالياً لقراءة سجل الترحيلات.',
+                'No PostgreSQL nodes are currently available to read migration history.'
+              )}
             </div>
           ) : (
             migrations.map((node) => (
@@ -410,38 +452,40 @@ export function SchemaMigrationsTab({
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-[12.5px] font-bold text-[#0D1117]">{node.envKey}</span>
                     <span className="text-[11px] text-[#687382]">
-                      {POOL_GROUP_META[node.poolGroup].shortLabel}
+                      {isEn ? POOL_GROUP_META[node.poolGroup].shortLabelEn : POOL_GROUP_META[node.poolGroup].shortLabel}
                     </span>
                   </div>
                   <span className="text-[11px] font-medium text-[#525D6A] tabular-nums">
-                    {node.migrations.length} سجل
+                    {tx(`${node.migrations.length} سجل`, `${node.migrations.length} records`)}
                   </span>
                 </div>
                 {node.migrations.length > 0 ? (
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[640px] text-right text-[11.5px]">
+                    <table className="w-full min-w-[640px] text-start text-[11.5px]">
                       <thead>
                         <tr className="border-b border-[#EEF1F5] text-[#687382]">
-                          <th className="py-2 pr-4 font-medium">المعرّف</th>
-                          <th className="py-2 font-medium">الإصدار</th>
-                          <th className="py-2 font-medium">الوصف</th>
-                          <th className="py-2 font-medium">البصمة</th>
-                          <th className="py-2 pl-4 font-medium">تاريخ التطبيق</th>
+                          <th className="py-2 ps-4 text-start font-medium">{tx('المعرّف', 'ID')}</th>
+                          <th className="py-2 text-start font-medium">{tx('الإصدار', 'Version')}</th>
+                          <th className="py-2 text-start font-medium">{tx('الوصف', 'Description')}</th>
+                          <th className="py-2 text-start font-medium">{tx('البصمة', 'Checksum')}</th>
+                          <th className="py-2 pe-4 text-start font-medium">{tx('تاريخ التطبيق', 'Applied at')}</th>
                         </tr>
                       </thead>
                       <tbody>
                         {node.migrations.map((m) => (
                           <tr key={m.id} className="border-b border-[#F5F7FA] last:border-b-0">
-                            <td className="py-2 pr-4 font-mono font-semibold text-[#0D1117]">{m.id}</td>
+                            <td className="py-2 ps-4 font-mono font-semibold text-[#0D1117]">{m.id}</td>
                             <td className="py-2 font-mono text-[#1D63ED] tabular-nums">v{m.version}</td>
                             <td className="py-2 text-[#525D6A]">
                               <p>{m.description}</p>
                               {m.rollbackNote && (
-                                <p className="mt-0.5 text-[10.5px] text-[#687382]">التراجع: {m.rollbackNote}</p>
+                                <p className="mt-0.5 text-[10.5px] text-[#687382]">
+                                  {tx('التراجع:', 'Rollback:')} {m.rollbackNote}
+                                </p>
                               )}
                             </td>
                             <td className="py-2 font-mono text-[10.5px] text-[#687382]">{m.checksum}</td>
-                            <td className="py-2 pl-4 text-[#687382]">{formatDateTime(m.appliedAt)}</td>
+                            <td className="py-2 pe-4 text-[#687382]">{formatDateTime(m.appliedAt)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -449,7 +493,15 @@ export function SchemaMigrationsTab({
                   </div>
                 ) : (
                   <div className="px-4 py-3 text-[11.5px] text-[#687382]">
-                    لم يتم تطبيق ترحيلات مسجّلة على هذه العقدة بعد (أو جدول <span className="font-mono">schema_migrations</span> غير منشأ بعد).
+                    {isEn ? (
+                      <>
+                        No recorded migrations on this node yet (or <span className="font-mono">schema_migrations</span> has not been created yet).
+                      </>
+                    ) : (
+                      <>
+                        لم يتم تطبيق ترحيلات مسجّلة على هذه العقدة بعد (أو جدول <span className="font-mono">schema_migrations</span> غير منشأ بعد).
+                      </>
+                    )}
                   </div>
                 )}
               </div>

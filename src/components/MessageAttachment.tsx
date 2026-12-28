@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, FileAudio, FileText, Pause, Play, X } from 'lucide-react';
 import { ApiAttachment, fetchAttachmentBlob } from '../lib/api';
+import { tx as txGlobal, useLanguage } from '../lib/i18n';
 
 const blobUrlCache = new Map<string, string>();
 
@@ -26,9 +27,9 @@ export function formatDuration(seconds: number | null | undefined): string {
 }
 
 export function getAttachmentPreviewLabel(attachment: ApiAttachment): string {
-  if (attachment.kind === 'image') return 'صورة';
-  if (attachment.kind === 'audio') return 'رسالة صوتية';
-  return `ملف: ${attachment.name}`;
+  if (attachment.kind === 'image') return txGlobal('صورة', 'Image');
+  if (attachment.kind === 'audio') return txGlobal('رسالة صوتية', 'Voice message');
+  return txGlobal(`ملف: ${attachment.name}`, `File: ${attachment.name}`);
 }
 
 export function triggerBlobDownload(blob: Blob, fileName: string) {
@@ -95,6 +96,7 @@ function AudioAttachmentPlayer({
   attachment: ApiAttachment;
   isMe: boolean;
 }) {
+  const { tx } = useLanguage();
   const { objectUrl, loading, failed } = useAuthorizedBlobUrl(token, attachment.url, true);
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -148,7 +150,7 @@ function AudioAttachmentPlayer({
         type="button"
         onClick={togglePlay}
         disabled={loading || failed || !objectUrl}
-        aria-label={playing ? 'إيقاف الصوت' : 'تشغيل الصوت'}
+        aria-label={playing ? tx('إيقاف الصوت', 'Pause audio') : tx('تشغيل الصوت', 'Play audio')}
         className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
           isMe
             ? 'bg-white/20 text-white hover:bg-white/30'
@@ -171,7 +173,7 @@ function AudioAttachmentPlayer({
           value={Math.min(currentTime, progressMax)}
           onChange={handleSeek}
           disabled={!objectUrl}
-          aria-label="التحكم في موضع الصوت"
+          aria-label={tx('التحكم في موضع الصوت', 'Seek audio')}
           className={`h-1.5 w-full cursor-pointer appearance-none rounded-full ${
             isMe ? 'bg-white/30 accent-white' : 'bg-[#DCE2EA] accent-[#1D63ED]'
           }`}
@@ -184,7 +186,7 @@ function AudioAttachmentPlayer({
           <span>{playing || currentTime > 0 ? formatDuration(currentTime) : formatDuration(totalDuration)}</span>
           <span className="flex items-center gap-1 truncate">
             <FileAudio className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span>{failed ? 'تعذر التحميل' : loading ? '...' : formatFileSize(attachment.sizeBytes)}</span>
+            <span>{failed ? tx('تعذر التحميل', 'Failed to load') : loading ? '...' : formatFileSize(attachment.sizeBytes)}</span>
           </span>
         </div>
       </div>
@@ -203,6 +205,7 @@ function ImageAttachmentView({
   isMe: boolean;
   onPreviewImage: (src: string, name: string) => void;
 }) {
+  const { tx } = useLanguage();
   const { objectUrl, loading, failed } = useAuthorizedBlobUrl(token, attachment.url, true);
 
   if (loading) {
@@ -212,7 +215,7 @@ function ImageAttachmentView({
           isMe ? 'bg-white/15 text-white/80' : 'bg-[#F5F7FA] text-[#687382]'
         }`}
       >
-        جاري تحميل الصورة...
+        {tx('جاري تحميل الصورة...', 'Loading image...')}
       </div>
     );
   }
@@ -224,7 +227,7 @@ function ImageAttachmentView({
           isMe ? 'bg-white/15 text-white/85' : 'bg-[#F5F7FA] text-[#C0362C]'
         }`}
       >
-        تعذر عرض الصورة
+        {tx('تعذر عرض الصورة', 'Could not load image')}
       </div>
     );
   }
@@ -234,7 +237,7 @@ function ImageAttachmentView({
       type="button"
       onClick={() => onPreviewImage(objectUrl, attachment.name)}
       className="block overflow-hidden rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/40"
-      aria-label={`عرض الصورة ${attachment.name}`}
+      aria-label={tx(`عرض الصورة ${attachment.name}`, `View image ${attachment.name}`)}
     >
       <img
         src={objectUrl}
@@ -254,6 +257,7 @@ function FileAttachmentView({
   attachment: ApiAttachment;
   isMe: boolean;
 }) {
+  const { tx } = useLanguage();
   const [downloading, setDownloading] = useState(false);
 
   const handleDownload = async () => {
@@ -274,7 +278,7 @@ function FileAttachmentView({
       type="button"
       onClick={() => void handleDownload()}
       disabled={downloading}
-      className={`flex min-w-[210px] max-w-[290px] items-center gap-3 rounded-xl px-3 py-2.5 text-right transition-colors disabled:opacity-60 ${
+      className={`flex min-w-[210px] max-w-[290px] items-center gap-3 rounded-xl px-3 py-2.5 text-start transition-colors disabled:opacity-60 ${
         isMe
           ? 'bg-white/15 text-white hover:bg-white/25'
           : 'bg-[#F5F7FA] text-[#0D1117] hover:bg-[#EEF4FF]'
@@ -297,7 +301,7 @@ function FileAttachmentView({
           }`}
           dir="ltr"
         >
-          {downloading ? 'Downloading...' : formatFileSize(attachment.sizeBytes)}
+          {downloading ? tx('جاري التحميل...', 'Downloading...') : formatFileSize(attachment.sizeBytes)}
         </span>
       </span>
       <Download className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
@@ -339,6 +343,8 @@ export function ImageLightbox({
   image: { src: string; name: string } | null;
   onClose: () => void;
 }) {
+  const { tx } = useLanguage();
+
   useEffect(() => {
     if (!image) return;
     const onKey = (e: KeyboardEvent) => {
@@ -355,7 +361,7 @@ export function ImageLightbox({
       className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0D1117]/88 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="عرض الصورة"
+      aria-label={tx('عرض الصورة', 'Image preview')}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -371,12 +377,12 @@ export function ImageLightbox({
             className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white/15 px-3 text-[13px] font-medium text-white hover:bg-white/25"
           >
             <Download className="h-4 w-4" aria-hidden="true" />
-            <span>تحميل</span>
+            <span>{tx('تحميل', 'Download')}</span>
           </a>
           <button
             type="button"
             onClick={onClose}
-            aria-label="إغلاق الصورة"
+            aria-label={tx('إغلاق الصورة', 'Close image')}
             className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 text-white hover:bg-white/25"
           >
             <X className="h-5 w-5" aria-hidden="true" />

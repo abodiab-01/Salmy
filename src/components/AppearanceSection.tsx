@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Check, ChevronDown, Monitor, Moon, Palette, Sun } from 'lucide-react';
+import { Check, Monitor, Moon, Palette, Sun } from 'lucide-react';
 import {
   ThemeMode,
   getThemeMode,
   setThemeMode,
   subscribeThemeChange,
 } from '../lib/theme';
+import { useLanguage } from '../lib/i18n';
 
 interface AppearanceSectionProps {
   onNotify?: (message: string) => void;
@@ -14,27 +15,12 @@ interface AppearanceSectionProps {
 const THEME_OPTIONS: Array<{
   id: ThemeMode;
   label: string;
-  description: string;
+  labelEn: string;
   icon: typeof Sun;
 }> = [
-  {
-    id: 'light',
-    label: 'الوضع الفاتح',
-    description: 'مظهر نقي وواضح للإضاءة النهارية',
-    icon: Sun,
-  },
-  {
-    id: 'dark',
-    label: 'الوضع الداكن',
-    description: 'مريح للعين في الإضاءة المنخفضة',
-    icon: Moon,
-  },
-  {
-    id: 'system',
-    label: 'حسب النظام',
-    description: 'يتطابق تلقائياً مع إعداد جهازك',
-    icon: Monitor,
-  },
+  { id: 'light', label: 'فاتح', labelEn: 'Light', icon: Sun },
+  { id: 'dark', label: 'داكن', labelEn: 'Dark', icon: Moon },
+  { id: 'system', label: 'النظام', labelEn: 'System', icon: Monitor },
 ];
 
 function ThemePreviewSwatch({ mode }: { mode: ThemeMode }) {
@@ -42,11 +28,11 @@ function ThemePreviewSwatch({ mode }: { mode: ThemeMode }) {
     return (
       <div
         data-theme-preview="true"
-        className="flex h-12 w-full flex-col justify-between overflow-hidden rounded-lg border border-white/10 bg-[#0A0E17] p-1.5"
+        className="flex h-11 w-full flex-col justify-between overflow-hidden rounded-lg border border-white/10 bg-[#0A0E17] p-1.5"
         aria-hidden="true"
       >
-        <div className="flex items-center justify-between rounded bg-[#0F141F] px-1.5 py-0.5">
-          <span className="h-1 w-5 rounded-full bg-white/30" />
+        <div className="flex items-center justify-between rounded bg-[#151C2B] px-1.5 py-0.5">
+          <span className="h-1 w-4 rounded-full bg-white/30" />
           <span className="h-1.5 w-1.5 rounded-full bg-[#3B82FF]" />
         </div>
         <div className="flex flex-col gap-1">
@@ -61,15 +47,15 @@ function ThemePreviewSwatch({ mode }: { mode: ThemeMode }) {
     return (
       <div
         data-theme-preview="true"
-        className="grid h-12 w-full grid-cols-2 overflow-hidden rounded-lg border border-[#DCE0E7]"
+        className="grid h-11 w-full grid-cols-2 overflow-hidden rounded-lg border border-[#DCE0E7]"
         aria-hidden="true"
       >
         <div className="flex flex-col justify-between bg-[#F4F6FA] p-1.5">
-          <span className="h-1 w-4 rounded-full bg-[#CBD5E1]" />
+          <span className="h-1 w-3.5 rounded-full bg-[#CBD5E1]" />
           <span className="h-1.5 w-full rounded-full bg-[#1D63ED]" />
         </div>
         <div className="flex flex-col justify-between bg-[#0A0E17] p-1.5">
-          <span className="h-1 w-4 rounded-full bg-white/30" />
+          <span className="h-1 w-3.5 rounded-full bg-white/30" />
           <span className="h-1.5 w-full rounded-full bg-[#1E293B]" />
         </div>
       </div>
@@ -79,11 +65,11 @@ function ThemePreviewSwatch({ mode }: { mode: ThemeMode }) {
   return (
     <div
       data-theme-preview="true"
-      className="flex h-12 w-full flex-col justify-between overflow-hidden rounded-lg border border-[#DCE0E7] bg-[#F4F6FA] p-1.5"
+      className="flex h-11 w-full flex-col justify-between overflow-hidden rounded-lg border border-[#DCE0E7] bg-[#F4F6FA] p-1.5"
       aria-hidden="true"
     >
       <div className="flex items-center justify-between rounded bg-white px-1.5 py-0.5">
-        <span className="h-1 w-5 rounded-full bg-[#CBD5E1]" />
+        <span className="h-1 w-4 rounded-full bg-[#CBD5E1]" />
         <span className="h-1.5 w-1.5 rounded-full bg-[#1D63ED]" />
       </div>
       <div className="flex flex-col gap-1">
@@ -95,7 +81,7 @@ function ThemePreviewSwatch({ mode }: { mode: ThemeMode }) {
 }
 
 export function AppearanceSection({ onNotify }: AppearanceSectionProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const { isEn, tx } = useLanguage();
   const [mode, setMode] = useState<ThemeMode>(() => getThemeMode());
 
   useEffect(() => {
@@ -104,96 +90,88 @@ export function AppearanceSection({ onNotify }: AppearanceSectionProps) {
     });
   }, []);
 
-  const activeOption = THEME_OPTIONS.find((opt) => opt.id === mode) ?? THEME_OPTIONS[0];
-
   const handleSelect = (nextMode: ThemeMode) => {
+    if (nextMode === mode) return;
     setMode(nextMode);
     setThemeMode(nextMode);
-    const label = THEME_OPTIONS.find((opt) => opt.id === nextMode)?.label ?? nextMode;
-    onNotify?.(`تم تفعيل ${label}`);
+    const opt = THEME_OPTIONS.find((item) => item.id === nextMode);
+    const label = opt ? (isEn ? opt.labelEn : opt.label) : nextMode;
+    onNotify?.(tx(`تم تفعيل المظهر: ${label}`, `Theme switched to ${label}`));
   };
 
   return (
-    <section aria-labelledby="appearance-settings-heading">
-      <button
-        type="button"
-        onClick={() => setMenuOpen((prev) => !prev)}
-        aria-expanded={menuOpen}
-        aria-controls="appearance-settings-panel"
-        className="flex w-full items-center justify-between gap-3 rounded-lg border border-[#DCE0E7] bg-white px-3 py-2.5 text-right transition-colors hover:border-[#080B12]/40 hover:bg-[#FAFBFD]"
+    <section
+      aria-labelledby="appearance-settings-heading"
+      className="px-4 py-4 sm:px-5"
+    >
+      <div className="flex items-center gap-3">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F1F5F9] text-[#0D1117] dark:bg-white/[0.07] dark:text-[#E2E8F0]">
+          <Palette className="h-4 w-4" aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <h3
+            id="appearance-settings-heading"
+            className="text-[13.5px] font-semibold text-[#0D1117] dark:text-[#F1F5F9]"
+          >
+            {tx('المظهر', 'Appearance')}
+          </h3>
+          <p className="mt-0.5 text-[12px] text-[#64748B] dark:text-[#94A3B8]">
+            {tx(
+              'اختر النمط البصري المريح لعينيك',
+              'Choose the visual theme that suits you best'
+            )}
+          </p>
+        </div>
+      </div>
+
+      <div
+        role="radiogroup"
+        aria-label={tx('اختيار المظهر', 'Choose theme')}
+        className="mt-3.5 grid grid-cols-3 gap-2.5"
       >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#080B12] text-white">
-            <Palette className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <h2 id="appearance-settings-heading" className="text-[13px] font-bold text-[#080B12]">
-              تخصيص المظهر
-            </h2>
-            <p className="mt-0.5 truncate text-[11.5px] text-[#525D6A]">
-              المظهر الحالي: {activeOption.label}
-            </p>
-          </div>
-        </div>
+        {THEME_OPTIONS.map((opt) => {
+          const Icon = opt.icon;
+          const selected = mode === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              onClick={() => handleSelect(opt.id)}
+              className={`flex flex-col gap-2 rounded-xl border p-2 text-start transition-colors ${
+                selected
+                  ? 'border-[#1D63ED] bg-[#EEF4FF]/70 dark:border-[#3B82FF] dark:bg-[#1D63ED]/15'
+                  : 'border-[#E2E8F0] bg-[#FAFBFD] hover:border-[#CBD5E1] dark:border-white/[0.08] dark:bg-white/[0.02] dark:hover:border-white/[0.18]'
+              }`}
+            >
+              <ThemePreviewSwatch mode={opt.id} />
 
-        <ChevronDown
-          className={`h-4 w-4 shrink-0 text-[#525D6A] transition-transform duration-150 ${
-            menuOpen ? 'rotate-180 text-[#1D63ED]' : ''
-          }`}
-          aria-hidden="true"
-        />
-      </button>
-
-      {menuOpen && (
-        <div
-          id="appearance-settings-panel"
-          className="mt-2 rounded-lg border border-[#DCE0E7] bg-white p-2.5"
-        >
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {THEME_OPTIONS.map((opt) => {
-              const Icon = opt.icon;
-              const selected = mode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => handleSelect(opt.id)}
-                  aria-pressed={selected}
-                  className={`flex flex-col gap-2 rounded-lg border p-2.5 text-right transition-all ${
+              <div className="flex items-center justify-between gap-1.5 px-0.5">
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-[#0D1117] dark:text-[#F1F5F9]">
+                  <Icon
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      selected ? 'text-[#1D63ED] dark:text-[#60A5FA]' : 'text-[#64748B] dark:text-[#94A3B8]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{isEn ? opt.labelEn : opt.label}</span>
+                </span>
+                <span
+                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
                     selected
-                      ? 'border-[#1D63ED] bg-[#EEF4FF] ring-1 ring-[#1D63ED]/25'
-                      : 'border-[#DCE0E7] bg-white hover:border-[#9AA6B8] hover:bg-[#FAFBFD]'
+                      ? 'border-[#1D63ED] bg-[#1D63ED] text-white'
+                      : 'border-[#CBD5E1] bg-white text-transparent dark:border-white/20 dark:bg-transparent'
                   }`}
+                  aria-hidden="true"
                 >
-                  <ThemePreviewSwatch mode={opt.id} />
-
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="flex items-center gap-1.5 text-[12px] font-semibold text-[#080B12]">
-                        <Icon className="h-3 w-3 shrink-0 text-[#1D63ED]" aria-hidden="true" />
-                        <span>{opt.label}</span>
-                      </p>
-                      <p className="mt-0.5 text-[11px] leading-snug text-[#687382]">
-                        {opt.description}
-                      </p>
-                    </div>
-                    <span
-                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
-                        selected
-                          ? 'border-[#1D63ED] bg-[#1D63ED] text-white'
-                          : 'border-[#CBD2DC] bg-white text-transparent'
-                      }`}
-                      aria-hidden="true"
-                    >
-                      <Check className="h-2.5 w-2.5" />
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+                  <Check className="h-2.5 w-2.5" />
+                </span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
     </section>
   );
 }

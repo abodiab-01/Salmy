@@ -112,6 +112,7 @@ import {
   subscribeThemeChange,
 } from '../lib/theme';
 import { formatLastSeen } from '../lib/presence';
+import { tx as txGlobal, useLanguage } from '../lib/i18n';
 
 type AppTab = 'chats' | 'calls' | 'contacts' | 'account';
 type ChatFilter = 'all' | 'unread';
@@ -320,9 +321,9 @@ function Avatar({
     <span className="relative inline-flex shrink-0">
       {img}
       <span
-        className="absolute bottom-0 left-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]"
-        title="متصل الآن"
-        aria-label="متصل الآن"
+        className="absolute bottom-0 end-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]"
+        title={txGlobal('متصل الآن', 'Online')}
+        aria-label={txGlobal('متصل الآن', 'Online')}
       />
     </span>
   );
@@ -345,6 +346,7 @@ export function NumioAppShell({
   onOpenAdmin,
   onLogout,
 }: NumioAppShellProps) {
+  const { lang, isEn, tx } = useLanguage();
   const [activeTab, setActiveTab] = useState<AppTab>('chats');
   const [chatFilter, setChatFilter] = useState<ChatFilter>('all');
 
@@ -666,7 +668,7 @@ export function NumioAppShell({
         });
         requestPresenceSyncRef.current();
       } catch (err) {
-        setThreadsError(err instanceof ApiError ? err.message : 'تعذر تحميل الدردشات.');
+        setThreadsError(err instanceof ApiError ? err.message : txGlobal('تعذر تحميل الدردشات.', 'Failed to load chats.'));
       } finally {
         if (!silent) setLoadingThreads(false);
       }
@@ -682,7 +684,7 @@ export function NumioAppShell({
       setContacts(list);
       requestPresenceSyncRef.current();
     } catch (err) {
-      setContactsError(err instanceof ApiError ? err.message : 'تعذر تحميل جهات الاتصال.');
+      setContactsError(err instanceof ApiError ? err.message : txGlobal('تعذر تحميل جهات الاتصال.', 'Failed to load contacts.'));
     } finally {
       setLoadingContacts(false);
     }
@@ -707,7 +709,7 @@ export function NumioAppShell({
       const list = await fetchCallHistory(token);
       setCallHistory(list);
     } catch (err) {
-      setCallsError(err instanceof ApiError ? err.message : 'تعذر تحميل سجل المكالمات.');
+      setCallsError(err instanceof ApiError ? err.message : txGlobal('تعذر تحميل سجل المكالمات.', 'Failed to load call history.'));
     } finally {
       setLoadingCalls(false);
     }
@@ -1073,8 +1075,8 @@ export function NumioAppShell({
               ...prev,
               phase: 'ended',
               statusMessage: callConnectedRef.current
-                ? 'انقطع الاتصال بالمكالمة'
-                : 'تعذر ربط الصوت بين الجهازين، تحقق من الشبكة أو إعداد TURN',
+                ? txGlobal('انقطع الاتصال بالمكالمة', 'Call disconnected')
+                : txGlobal('تعذر ربط الصوت بين الجهازين، تحقق من الشبكة أو إعداد TURN', 'Could not connect audio between devices; check network or TURN settings'),
             }
           : prev
       );
@@ -1169,7 +1171,7 @@ export function NumioAppShell({
           window.clearTimeout(callDismissTimerRef.current);
           callDismissTimerRef.current = null;
         }
-        const peerName = event.fromName || event.fromNumioNumber || 'مستخدم Salmy';
+        const peerName = event.fromName || event.fromNumioNumber || txGlobal('مستخدم Salmy', 'Salmy User');
         startIncomingRingtone();
         const incomingSession: ActiveCallSession = {
           callId: event.callId,
@@ -1217,18 +1219,24 @@ export function NumioAppShell({
         playCallEnded();
         const reasonText =
           event.reason === 'offline'
-            ? 'المستخدم غير متصل حالياً'
+            ? txGlobal('المستخدم غير متصل حالياً', 'User is currently offline')
             : event.reason === 'busy'
-              ? 'المستخدم مشغول في مكالمة أخرى'
+              ? txGlobal('المستخدم مشغول في مكالمة أخرى', 'User is busy on another call')
               : event.reason === 'not_registered'
-                ? 'المكالمات المباشرة متاحة لأرقام Salmy المسجلة فقط'
+                ? txGlobal(
+                    'المكالمات المباشرة متاحة لأرقام Salmy المسجلة فقط',
+                    'Direct calls are only available for registered Salmy numbers'
+                  )
                 : event.reason === 'disabled'
-                  ? 'المكالمات متوقفة مؤقتاً من قبل الإدارة'
+                  ? txGlobal('المكالمات متوقفة مؤقتاً من قبل الإدارة', 'Calls are temporarily disabled')
                   : event.reason === 'blocked'
-                    ? 'لا يمكن إجراء مكالمة مع هذا المستخدم'
+                    ? txGlobal('لا يمكن إجراء مكالمة مع هذا المستخدم', 'Cannot call this user')
                     : event.reason === 'privacy'
-                      ? 'إعدادات خصوصية المستخدم لا تسمح باستقبال المكالمة'
-                      : 'تعذر الوصول للمستخدم حالياً';
+                      ? txGlobal(
+                          'إعدادات خصوصية المستخدم لا تسمح باستقبال المكالمة',
+                          'User privacy settings do not allow this call'
+                        )
+                      : txGlobal('تعذر الوصول للمستخدم حالياً', 'Unable to reach user right now');
         setCallSession((prev) =>
           prev && prev.callId === event.callId
             ? { ...prev, phase: 'unavailable', statusMessage: reasonText }
@@ -1243,10 +1251,10 @@ export function NumioAppShell({
         playCallEnded();
         const reasonText =
           event.reason === 'busy'
-            ? 'الخط مشغول حالياً'
+            ? txGlobal('الخط مشغول حالياً', 'Line is busy')
             : event.reason === 'timeout'
-              ? 'لا يوجد رد'
-              : 'تم رفض المكالمة';
+              ? txGlobal('لا يوجد رد', 'No answer')
+              : txGlobal('تم رفض المكالمة', 'Call declined');
         setCallSession((prev) =>
           prev && prev.callId === event.callId
             ? { ...prev, phase: 'ended', statusMessage: reasonText }
@@ -1261,7 +1269,7 @@ export function NumioAppShell({
         playCallEnded();
         setCallSession((prev) =>
           prev && prev.callId === event.callId
-            ? { ...prev, phase: 'ended', statusMessage: 'انتهت المكالمة' }
+            ? { ...prev, phase: 'ended', statusMessage: txGlobal('انتهت المكالمة', 'Call ended') }
             : prev
         );
         scheduleCallClose(2000);
@@ -1285,7 +1293,7 @@ export function NumioAppShell({
         stopCallTones();
         setCallSession((prev) =>
           prev && prev.callId === event.callId
-            ? { ...prev, phase: 'connecting', statusMessage: 'جاري الاتصال...' }
+            ? { ...prev, phase: 'connecting', statusMessage: txGlobal('جاري الاتصال...', 'Connecting...') }
             : prev
         );
         try {
@@ -1352,8 +1360,8 @@ export function NumioAppShell({
                   phase: 'unavailable',
                   statusMessage:
                     current.callType === 'video'
-                      ? 'يرجى السماح بالوصول إلى الميكروفون والكاميرا'
-                      : 'يرجى السماح بالوصول إلى الميكروفون',
+                      ? txGlobal('يرجى السماح بالوصول إلى الميكروفون والكاميرا', 'Please allow microphone and camera access')
+                      : txGlobal('يرجى السماح بالوصول إلى الميكروفون', 'Please allow microphone access'),
                 }
               : prev
           );
@@ -1530,7 +1538,7 @@ export function NumioAppShell({
           peerNumber: null,
           peerAvatar: target.avatar,
           peerInitials: target.initials,
-          statusMessage: 'المكالمات الصوتية والمرئية متاحة مع أرقام Salmy المسجلة فقط',
+          statusMessage: txGlobal('المكالمات الصوتية والمرئية متاحة مع أرقام Salmy المسجلة فقط', 'Voice and video calls are only available for registered Salmy numbers'),
           durationSec: 0,
           muted: false,
           cameraOff: false,
@@ -1596,8 +1604,8 @@ export function NumioAppShell({
                 phase: 'unavailable',
                 statusMessage:
                   callType === 'video'
-                    ? 'يرجى السماح بالوصول إلى الميكروفون والكاميرا لبدء المكالمة'
-                    : 'يرجى السماح بالوصول إلى الميكروفون لبدء المكالمة',
+                    ? txGlobal('يرجى السماح بالوصول إلى الميكروفون والكاميرا لبدء المكالمة', 'Please allow microphone and camera access to start the call')
+                    : txGlobal('يرجى السماح بالوصول إلى الميكروفون لبدء المكالمة', 'Please allow microphone access to start the call'),
               }
             : prev
         );
@@ -1620,7 +1628,7 @@ export function NumioAppShell({
         playCallEnded();
         setCallSession((prev) =>
           prev && prev.callId === callId
-            ? { ...prev, phase: 'unavailable', statusMessage: 'تعذر الاتصال بخادم المكالمات الآن' }
+            ? { ...prev, phase: 'unavailable', statusMessage: txGlobal('تعذر الاتصال بخادم المكالمات الآن', 'Unable to reach call server right now') }
             : prev
         );
         scheduleCallClose(3000);
@@ -1638,7 +1646,7 @@ export function NumioAppShell({
     const connectingSession: ActiveCallSession = {
       ...current,
       phase: 'connecting',
-      statusMessage: 'جاري فتح الميكروفون...',
+      statusMessage: txGlobal('جاري فتح الميكروفون...', 'Opening microphone...'),
     };
     callSessionRef.current = connectingSession;
     setCallSession(connectingSession);
@@ -1674,8 +1682,8 @@ export function NumioAppShell({
               phase: 'unavailable',
               statusMessage:
                 current.callType === 'video'
-                  ? 'يرجى السماح بالوصول إلى الميكروفون والكاميرا للرد'
-                  : 'يرجى السماح بالوصول إلى الميكروفون للرد',
+                  ? txGlobal('يرجى السماح بالوصول إلى الميكروفون والكاميرا للرد', 'Please allow microphone and camera access to answer')
+                  : txGlobal('يرجى السماح بالوصول إلى الميكروفون للرد', 'Please allow microphone access to answer'),
             }
           : prev
       );
@@ -1700,7 +1708,7 @@ export function NumioAppShell({
     playCallEnded();
     setCallSession((prev) =>
       prev && prev.callId === current.callId
-        ? { ...prev, phase: 'ended', statusMessage: 'انتهت المكالمة' }
+        ? { ...prev, phase: 'ended', statusMessage: txGlobal('انتهت المكالمة', 'Call ended') }
         : prev
     );
     scheduleCallClose(1800);
@@ -1804,12 +1812,15 @@ export function NumioAppShell({
   );
 
   useEffect(() => {
-    const baseTitle = 'Salmy — رسائلك، بسرعة وببساطة';
+    const baseTitle = txGlobal(
+      'Salmy — رسائلك، بسرعة وببساطة',
+      'Salmy — Your messages, fast and simple'
+    );
     document.title = totalUnreadCount > 0 ? `(${totalUnreadCount}) ${baseTitle}` : baseTitle;
     return () => {
       document.title = baseTitle;
     };
-  }, [totalUnreadCount]);
+  }, [totalUnreadCount, lang]);
 
   const pinnedSet = useMemo(() => new Set(pinnedThreadIds), [pinnedThreadIds]);
   const mutedSet = useMemo(() => new Set(mutedThreadIds), [mutedThreadIds]);
@@ -1988,9 +1999,14 @@ export function NumioAppShell({
         return [created, ...withoutDup];
       });
       void loadThreads(activeThreadId ?? undefined, true);
-      showActionToast(`تم حفظ «${created.nickname}» في جهات الاتصال`);
+      showActionToast(
+        tx(
+          `تم حفظ «${created.nickname}» في جهات الاتصال`,
+          `Saved "${created.nickname}" to contacts`
+        )
+      );
     } catch (err) {
-      setSendError(err instanceof ApiError ? err.message : 'تعذر حفظ الحساب.');
+      setSendError(err instanceof ApiError ? err.message : tx('تعذر حفظ الحساب.', 'Could not save account.'));
     } finally {
       setAddingContact(false);
     }
@@ -2092,7 +2108,7 @@ export function NumioAppShell({
       playMessageSent();
       setDraft('');
     } catch (err) {
-      setSendError(err instanceof ApiError ? err.message : 'تعذر إرسال الرسالة.');
+      setSendError(err instanceof ApiError ? err.message : tx('تعذر إرسال الرسالة.', 'Could not send message.'));
     } finally {
       setSending(false);
     }
@@ -2111,7 +2127,7 @@ export function NumioAppShell({
         setDraft('');
       }
     } catch (err) {
-      const message = err instanceof ApiError ? err.message : 'تعذر إرسال المرفق.';
+      const message = err instanceof ApiError ? err.message : tx('تعذر إرسال المرفق.', 'Could not send attachment.');
       setSendError(message);
       throw new Error(message);
     }
@@ -2196,7 +2212,12 @@ export function NumioAppShell({
     const isCompleteNumber = /^\d{1,20}$/.test(cleanNum) && /^[\d\s]+$/.test(rawInput);
 
     if (!isCompleteNumber && rawInput.length < 2) {
-      setAddContactError('أدخل رقم Salmy (أرقام 0-9) أو اسم الحساب الرسمي.');
+      setAddContactError(
+        tx(
+          'أدخل رقم Salmy (أرقام 0-9) أو اسم الحساب الرسمي.',
+          'Enter a Salmy number (digits 0-9) or official account name.'
+        )
+      );
       return;
     }
 
@@ -2228,12 +2249,17 @@ export function NumioAppShell({
       setAddContactOpen(false);
       showActionToast(
         created.isNamedAccount
-          ? `تم حفظ «${created.nickname}» في جهات الاتصال`
-          : 'تم حفظ جهة الاتصال'
+          ? tx(
+              `تم حفظ «${created.nickname}» في جهات الاتصال`,
+              `Saved "${created.nickname}" to contacts`
+            )
+          : tx('تم حفظ جهة الاتصال', 'Contact saved')
       );
       void loadThreads(activeThreadId ?? undefined, true);
     } catch (err) {
-      setAddContactError(err instanceof ApiError ? err.message : 'تعذر إضافة جهة الاتصال.');
+      setAddContactError(
+        err instanceof ApiError ? err.message : tx('تعذر إضافة جهة الاتصال.', 'Could not add contact.')
+      );
     } finally {
       setAddingContact(false);
     }
@@ -2247,7 +2273,9 @@ export function NumioAppShell({
       setDeleteContactTarget(null);
       void loadThreads(activeThreadId ?? undefined, true);
     } catch (err) {
-      setContactsError(err instanceof ApiError ? err.message : 'تعذر حذف جهة الاتصال.');
+      setContactsError(
+        err instanceof ApiError ? err.message : tx('تعذر حذف جهة الاتصال.', 'Could not delete contact.')
+      );
     }
   };
 
@@ -2266,7 +2294,9 @@ export function NumioAppShell({
       setDeleteThreadTarget(null);
       setMobileThreadOpen(false);
     } catch (err) {
-      setSendError(err instanceof ApiError ? err.message : 'تعذر حذف المحادثة.');
+      setSendError(
+        err instanceof ApiError ? err.message : tx('تعذر حذف المحادثة.', 'Could not delete chat.')
+      );
     } finally {
       setDeletingThread(false);
     }
@@ -2283,7 +2313,9 @@ export function NumioAppShell({
       setDeleteMsgTarget(null);
       setSelectedMsgActionsId(null);
     } catch (err) {
-      setSendError(err instanceof ApiError ? err.message : 'تعذر حذف الرسالة.');
+      setSendError(
+        err instanceof ApiError ? err.message : tx('تعذر حذف الرسالة.', 'Could not delete message.')
+      );
     } finally {
       setDeletingMsg(false);
     }
@@ -2304,7 +2336,7 @@ export function NumioAppShell({
     await clearCallHistory(token);
     setCallHistory([]);
     setCallsError('');
-    showActionToast('تم مسح سجل المكالمات بالكامل');
+    showActionToast(txGlobal('تم مسح سجل المكالمات بالكامل', 'Call log cleared'));
   }, [token, showActionToast]);
 
   const cancelLongPress = useCallback(() => {
@@ -2389,7 +2421,11 @@ export function NumioAppShell({
     } catch {
       // Ignore storage quota issues.
     }
-    showActionToast(exists ? 'تم إلغاء تثبيت المحادثة' : 'تم تثبيت المحادثة بالأعلى');
+    showActionToast(
+      exists
+        ? tx('تم إلغاء تثبيت المحادثة', 'Chat unpinned')
+        : tx('تم تثبيت المحادثة بالأعلى', 'Chat pinned to top')
+    );
     setThreadMenuTarget(null);
   };
 
@@ -2404,7 +2440,11 @@ export function NumioAppShell({
     } catch {
       // Ignore storage quota issues.
     }
-    showActionToast(exists ? 'تم تفعيل إشعارات المحادثة' : 'تم كتم إشعارات المحادثة');
+    showActionToast(
+      exists
+        ? tx('تم تفعيل إشعارات المحادثة', 'Chat notifications unmuted')
+        : tx('تم كتم إشعارات المحادثة', 'Chat notifications muted')
+    );
     setThreadMenuTarget(null);
   };
 
@@ -2413,7 +2453,7 @@ export function NumioAppShell({
     const unread = thread.unreadCount ?? computeUnreadCount(thread.messages);
     if (unread > 0) {
       sendReadForThread(thread.id);
-      showActionToast('تم تمييز المحادثة كمقروءة');
+      showActionToast(tx('تم تمييز المحادثة كمقروءة', 'Marked as read'));
       return;
     }
     try {
@@ -2433,9 +2473,11 @@ export function NumioAppShell({
           };
         })
       );
-      showActionToast('تم تمييز المحادثة كغير مقروءة');
+      showActionToast(tx('تم تمييز المحادثة كغير مقروءة', 'Marked as unread'));
     } catch (err) {
-      setSendError(err instanceof ApiError ? err.message : 'تعذر تحديث حالة القراءة.');
+      setSendError(
+        err instanceof ApiError ? err.message : tx('تعذر تحديث حالة القراءة.', 'Could not update read status.')
+      );
     }
   };
 
@@ -2445,9 +2487,11 @@ export function NumioAppShell({
     setThreadMenuTarget(null);
     if (blockedUsers.some((b) => b.numioNumber === num)) {
       void handleUnblockNumber(num)
-        .then(() => showActionToast('تم إلغاء حظر المستخدم'))
+        .then(() => showActionToast(tx('تم إلغاء حظر المستخدم', 'User unblocked')))
         .catch((err) =>
-          setSendError(err instanceof ApiError ? err.message : 'تعذر إلغاء حظر المستخدم.')
+          setSendError(
+            err instanceof ApiError ? err.message : tx('تعذر إلغاء حظر المستخدم.', 'Could not unblock user.')
+          )
         );
       return;
     }
@@ -2508,7 +2552,7 @@ export function NumioAppShell({
     setContextMenuTarget(null);
     try {
       await navigator.clipboard.writeText(msg.text);
-      showActionToast('تم نسخ الرسالة');
+      showActionToast(tx('تم نسخ الرسالة', 'Message copied'));
     } catch {
       try {
         const textarea = document.createElement('textarea');
@@ -2519,9 +2563,11 @@ export function NumioAppShell({
         textarea.select();
         const copied = document.execCommand('copy');
         textarea.remove();
-        showActionToast(copied ? 'تم نسخ الرسالة' : 'تعذر نسخ الرسالة');
+        showActionToast(
+          copied ? tx('تم نسخ الرسالة', 'Message copied') : tx('تعذر نسخ الرسالة', 'Could not copy message')
+        );
       } catch {
-        showActionToast('تعذر نسخ الرسالة');
+        showActionToast(tx('تعذر نسخ الرسالة', 'Could not copy message'));
       }
     }
   };
@@ -2534,9 +2580,9 @@ export function NumioAppShell({
         const blob = await fetchAttachmentBlob(token, msg.attachment.url);
         triggerBlobDownload(blob, msg.attachment.name);
         setContextMenuTarget(null);
-        showActionToast('تم حفظ المرفق');
+        showActionToast(tx('تم حفظ المرفق', 'Attachment saved'));
       } catch {
-        showActionToast('تعذر حفظ المرفق');
+        showActionToast(tx('تعذر حفظ المرفق', 'Could not save attachment'));
       } finally {
         setSavingMsg(false);
       }
@@ -2550,7 +2596,7 @@ export function NumioAppShell({
       const blob = new Blob([msg.text], { type: 'text/plain;charset=utf-8' });
       triggerBlobDownload(blob, `numio-message-${safeStamp}.txt`);
       setContextMenuTarget(null);
-      showActionToast('تم حفظ الرسالة');
+      showActionToast(tx('تم حفظ الرسالة', 'Message saved'));
     }
   };
 
@@ -2572,10 +2618,14 @@ export function NumioAppShell({
       setSelectedMsgActionsId(null);
       setContextMenuTarget(null);
       if (showFeedback) {
-        showActionToast(res.pinnedMessageId ? 'تم تثبيت الرسالة' : 'تم إلغاء تثبيت الرسالة');
+        showActionToast(
+          res.pinnedMessageId
+            ? tx('تم تثبيت الرسالة', 'Message pinned')
+            : tx('تم إلغاء تثبيت الرسالة', 'Message unpinned')
+        );
       }
     } catch (err) {
-      setSendError(err instanceof ApiError ? err.message : 'تعذر تثبيت الرسالة.');
+      setSendError(err instanceof ApiError ? err.message : tx('تعذر تثبيت الرسالة.', 'Could not pin message.'));
     } finally {
       setPinBusy(false);
     }
@@ -2614,7 +2664,7 @@ export function NumioAppShell({
       setMobileThreadOpen(true);
       sendReadForThread(threadId);
     } catch (err) {
-      setContactsError(err instanceof ApiError ? err.message : 'تعذر فتح المحادثة.');
+      setContactsError(err instanceof ApiError ? err.message : tx('تعذر فتح المحادثة.', 'Could not open chat.'));
     } finally {
       setOpeningChatId(null);
     }
@@ -2633,14 +2683,14 @@ export function NumioAppShell({
       return [created, ...withoutDup];
     });
     void loadThreads(activeThreadId ?? undefined, true);
-    showActionToast('تم حفظ جهة الاتصال');
+    showActionToast(tx('تم حفظ جهة الاتصال', 'Contact saved'));
     return created;
   };
 
   const handleDialpadDirectMessage = async (numioNumber: string) => {
     const resolved = await startOrResolveDirectThread(token, numioNumber, true);
     if (!resolved.threadId) {
-      throw new ApiError('تعذر فتح المحادثة مع هذا الرقم.', 500);
+      throw new ApiError(tx('تعذر فتح المحادثة مع هذا الرقم.', 'Could not open chat with this number.'), 500);
     }
     setDialpadOpen(false);
     await loadThreads(resolved.threadId, true);
@@ -2652,13 +2702,19 @@ export function NumioAppShell({
   const handleDialpadCall = async (numioNumber: string) => {
     const resolved = await startOrResolveDirectThread(token, numioNumber, false);
     if (!resolved.registered || !resolved.peerUserId) {
-      throw new ApiError('هذا الرقم غير مسجل في Salmy بعد.', 404);
+      throw new ApiError(tx('هذا الرقم غير مسجل في Salmy بعد.', 'This number is not registered on Salmy yet.'), 404);
     }
     if (resolved.blockedByMe) {
-      throw new ApiError('لا يمكنك الاتصال لأن هذا الرقم محظور. قم بإلغاء الحظر أولاً.', 403);
+      throw new ApiError(
+        tx(
+          'لا يمكنك الاتصال لأن هذا الرقم محظور. قم بإلغاء الحظر أولاً.',
+          'You cannot call this blocked number. Unblock it first.'
+        ),
+        403
+      );
     }
     if (resolved.blockedByPeer) {
-      throw new ApiError('لا يمكن الاتصال بهذا الرقم حالياً.', 403);
+      throw new ApiError(tx('لا يمكن الاتصال بهذا الرقم حالياً.', 'Cannot call this number right now.'), 403);
     }
     const initials =
       resolved.nickname === resolved.numioNumber
@@ -2703,12 +2759,12 @@ export function NumioAppShell({
 
   const tabTitle =
     activeTab === 'chats'
-      ? 'الدردشات'
+      ? tx('الدردشات', 'Chats')
       : activeTab === 'calls'
-        ? 'المكالمات'
+        ? tx('المكالمات', 'Calls')
         : activeTab === 'contacts'
-          ? 'جهات إتصالي'
-          : 'حسابي';
+          ? tx('جهات إتصالي', 'Contacts')
+          : tx('حسابي', 'My account');
 
   const hideBottomBarOnMobileThread = activeTab === 'chats' && mobileThreadOpen;
   const activePeerOnline = Boolean(
@@ -2719,7 +2775,7 @@ export function NumioAppShell({
   );
   const activePeerLastSeenText =
     !activePeerOnline && activeThread?.peerUserId
-      ? formatLastSeen(lastSeenMap[activeThread.peerUserId], presenceNowMs)
+      ? formatLastSeen(lastSeenMap[activeThread.peerUserId], presenceNowMs, lang)
       : null;
   const blockedNumbersSet = useMemo(
     () => new Set(blockedUsers.map((b) => b.numioNumber)),
@@ -2767,7 +2823,7 @@ export function NumioAppShell({
                 setActiveTab('chats');
                 setMobileThreadOpen(false);
               }}
-              aria-label="العودة إلى الدردشات"
+              aria-label={tx('العودة إلى الدردشات', 'Back to chats')}
               className="shrink-0 whitespace-nowrap rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1D63ED]"
             >
               <NumioLogo size="sm" variant="dark" />
@@ -2786,8 +2842,8 @@ export function NumioAppShell({
             <button
               type="button"
               onClick={() => void copyText(user.numioNumber, setCopiedHeaderNum)}
-              title="نسخ رقم Salmy"
-              aria-label={`نسخ رقم Salmy ${user.numioNumber}`}
+              title={tx('نسخ رقم Salmy', 'Copy Salmy number')}
+              aria-label={tx(`نسخ رقم Salmy ${user.numioNumber}`, `Copy Salmy number ${user.numioNumber}`)}
               className="font-id hidden h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium tracking-[0.04em] text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED] dark:text-[#CBD5E1] dark:hover:bg-white/[0.06] dark:hover:text-white md:inline-flex"
               dir="ltr"
             >
@@ -2814,19 +2870,19 @@ export function NumioAppShell({
             <button
               type="button"
               onClick={() => setCreateGroupOpen(true)}
-              aria-label="إنشاء مجموعة جديدة"
-              title="إنشاء مجموعة جديدة"
+              aria-label={tx('إنشاء مجموعة جديدة', 'Create new group')}
+              title={tx('إنشاء مجموعة جديدة', 'Create new group')}
               className="inline-flex h-8 min-w-[32px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-[#1D63ED] px-2 text-[11.5px] font-semibold text-white transition-colors hover:bg-[#1652C9] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED] sm:px-2.5"
             >
               <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">مجموعة جديدة</span>
+              <span className="hidden sm:inline">{tx('مجموعة جديدة', 'New group')}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setQrModalOpen(true)}
-              aria-label="رمز QR الشخصي"
-              title="رمز QR الشخصي"
+              aria-label={tx('رمز QR الشخصي', 'Personal QR code')}
+              title={tx('رمز QR الشخصي', 'Personal QR code')}
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED] dark:text-[#94A3B8] dark:hover:bg-white/[0.06] dark:hover:text-white"
             >
               <QrCode className="h-4 w-4" aria-hidden="true" />
@@ -2835,8 +2891,12 @@ export function NumioAppShell({
             <button
               type="button"
               onClick={() => setThemeMode(isDarkTheme ? 'light' : 'dark')}
-              aria-label={isDarkTheme ? 'التبديل إلى الوضع النهاري' : 'التبديل إلى الوضع الليلي'}
-              title={isDarkTheme ? 'الوضع النهاري' : 'الوضع الليلي'}
+              aria-label={
+                isDarkTheme
+                  ? tx('التبديل إلى الوضع النهاري', 'Switch to light mode')
+                  : tx('التبديل إلى الوضع الليلي', 'Switch to dark mode')
+              }
+              title={isDarkTheme ? tx('الوضع النهاري', 'Light mode') : tx('الوضع الليلي', 'Dark mode')}
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED] dark:text-[#94A3B8] dark:hover:bg-white/[0.06] dark:hover:text-white"
             >
               {isDarkTheme ? (
@@ -2859,7 +2919,7 @@ export function NumioAppShell({
           <button
             type="button"
             onClick={() => setDismissedNotice(true)}
-            aria-label="إخفاء الإعلان"
+            aria-label={tx('إخفاء الإعلان', 'Dismiss notice')}
             className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#1D4ED8] hover:bg-[#DCE9FF]"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2882,15 +2942,15 @@ export function NumioAppShell({
           >
             {/* Column 1: Conversations List */}
             <aside
-              className={`flex h-full min-h-0 flex-col border-l border-[#E5E9F0] bg-white ${
+              className={`flex h-full min-h-0 flex-col border-e border-[#E5E9F0] bg-white ${
                 mobileThreadOpen ? 'hidden lg:flex' : 'flex'
               }`}
-              aria-label="قائمة الدردشات"
+              aria-label={tx('قائمة الدردشات', 'Chat list')}
             >
               {justSignedUp && (
                 <div className="mx-2.5 mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-[#1E2738] bg-[#080B12] px-3 py-2.5 text-[11.5px] text-white">
                   <div className="min-w-0">
-                    <p className="text-white/60">تم إنشاء رقمك</p>
+                    <p className="text-white/60">{tx('تم إنشاء رقمك', 'Your number is ready')}</p>
                     <p
                       className="font-id font-medium tracking-[0.05em] text-[#60A5FA]"
                       dir="ltr"
@@ -2909,12 +2969,12 @@ export function NumioAppShell({
                       ) : (
                         <Copy className="h-3 w-3" aria-hidden="true" />
                       )}
-                      <span>{copiedWelcome ? 'نُسخ' : 'نسخ'}</span>
+                      <span>{copiedWelcome ? tx('نُسخ', 'Copied') : tx('نسخ', 'Copy')}</span>
                     </button>
                     <button
                       type="button"
                       onClick={onDismissWelcome}
-                      aria-label="إخفاء"
+                      aria-label={tx('إخفاء', 'Dismiss')}
                       className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-white/60 hover:text-white"
                     >
                       <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2927,23 +2987,23 @@ export function NumioAppShell({
               <div className="border-b border-[#DCE0E7] px-2.5 pb-0 pt-2.5">
                 <div className="relative">
                   <Search
-                    className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
+                    className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
                     aria-hidden="true"
                   />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="ابحث بالاسم أو الرقم..."
-                    aria-label="ابحث في الدردشات"
-                    className="h-9 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pl-8 pr-8 text-[12.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
+                    placeholder={tx('ابحث بالاسم أو الرقم...', 'Search by name or number...')}
+                    aria-label={tx('ابحث في الدردشات', 'Search chats')}
+                    className="h-9 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pe-8 ps-8 text-[12.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
-                      aria-label="مسح البحث"
-                      className="absolute left-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] hover:bg-[#E2E6EC] hover:text-[#080B12]"
+                      aria-label={tx('مسح البحث', 'Clear search')}
+                      className="absolute end-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] hover:bg-[#E2E6EC] hover:text-[#080B12]"
                     >
                       <X className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -2962,7 +3022,7 @@ export function NumioAppShell({
                           : 'border-transparent font-medium text-[#64748B] hover:text-[#080B12]'
                       }`}
                     >
-                      الكل
+                      {tx('الكل', 'All')}
                     </button>
                     <button
                       type="button"
@@ -2973,7 +3033,7 @@ export function NumioAppShell({
                           : 'border-transparent font-medium text-[#64748B] hover:text-[#080B12]'
                       }`}
                     >
-                      <span>غير مقروءة</span>
+                      <span>{tx('غير مقروءة', 'Unread')}</span>
                       {totalUnreadCount > 0 && (
                         <span className="font-id inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#1D63ED] px-1 text-[10px] font-semibold text-white">
                           {totalUnreadCount}
@@ -2989,18 +3049,18 @@ export function NumioAppShell({
                         onClick={() => void handleMarkAllRead()}
                         className="whitespace-nowrap py-2 text-[11.5px] font-medium text-[#1D63ED] hover:underline"
                       >
-                        قراءة الكل
+                        {tx('قراءة الكل', 'Mark all read')}
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => setCreateGroupOpen(true)}
-                      aria-label="إنشاء مجموعة جديدة"
-                      title="إنشاء مجموعة جديدة"
+                      aria-label={tx('إنشاء مجموعة جديدة', 'Create new group')}
+                      title={tx('إنشاء مجموعة جديدة', 'Create new group')}
                       className="my-1 inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE6FA] bg-[#EFF4FF] px-2 text-[11px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#DCE9FF]"
                     >
                       <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>مجموعة</span>
+                      <span>{tx('مجموعة', 'Group')}</span>
                     </button>
                   </div>
                 </div>
@@ -3015,17 +3075,19 @@ export function NumioAppShell({
               <div className="flex-1 space-y-0.5 overflow-y-auto p-1.5">
                 {loadingThreads && threads.length === 0 ? (
                   <p className="px-4 py-10 text-center text-[12.5px] text-[#64748B]">
-                    جاري تحميل الدردشات...
+                    {tx('جاري تحميل الدردشات...', 'Loading chats...')}
                   </p>
                 ) : filteredThreads.length === 0 ? (
                   <div className="px-4 py-12 text-center">
                     <p className="text-[13px] font-semibold text-[#0D1117]">
-                      {chatFilter === 'unread' ? 'كل الرسائل مقروءة' : 'لا توجد محادثات'}
+                      {chatFilter === 'unread'
+                        ? tx('كل الرسائل مقروءة', 'All caught up')
+                        : tx('لا توجد محادثات', 'No chats yet')}
                     </p>
                     <p className="mt-1 text-[12px] text-[#64748B]">
                       {chatFilter === 'unread'
-                        ? 'لا توجد لديك رسائل غير مقروءة حالياً.'
-                        : 'أضف رقم جهة اتصال لبدء محادثة جديدة.'}
+                        ? tx('لا توجد لديك رسائل غير مقروءة حالياً.', 'You have no unread messages right now.')
+                        : tx('أضف رقم جهة اتصال لبدء محادثة جديدة.', 'Add a contact number to start a new chat.')}
                     </p>
                     {chatFilter === 'unread' ? (
                       <button
@@ -3033,7 +3095,7 @@ export function NumioAppShell({
                         onClick={() => setChatFilter('all')}
                         className="mt-3 inline-flex h-8 items-center justify-center rounded-lg bg-[#EFF4FF] px-3 text-[12px] font-medium text-[#1D63ED] hover:bg-[#DFEAFE]"
                       >
-                        عرض الكل
+                        {tx('عرض الكل', 'Show all')}
                       </button>
                     ) : (
                       <button
@@ -3041,7 +3103,7 @@ export function NumioAppShell({
                         onClick={() => setActiveTab('contacts')}
                         className="mt-3 inline-flex h-8 items-center justify-center rounded-lg bg-[#EFF4FF] px-3 text-[12px] font-medium text-[#1D63ED] hover:bg-[#DFEAFE]"
                       >
-                        إضافة جهة اتصال
+                        {tx('إضافة جهة اتصال', 'Add contact')}
                       </button>
                     )}
                   </div>
@@ -3076,7 +3138,7 @@ export function NumioAppShell({
                           }
                         }}
                         onClick={() => handleSelectThread(thread)}
-                        className={`flex w-full select-none [-webkit-touch-callout:none] items-center gap-3 rounded-xl px-2.5 py-2.5 text-right transition-all duration-150 ${
+                        className={`flex w-full select-none [-webkit-touch-callout:none] items-center gap-3 rounded-xl px-2.5 py-2.5 text-start transition-all duration-150 ${
                           selected
                             ? 'bg-[#EFF4FF] shadow-[inset_0_0_0_1px_rgba(29,99,237,0.12)]'
                             : isPinnedTop
@@ -3112,7 +3174,7 @@ export function NumioAppShell({
                               {thread.isGroup && (
                                 <Users
                                   className="h-3.5 w-3.5 shrink-0 text-[#1D63ED]"
-                                  aria-label="مجموعة"
+                                  aria-label={tx('مجموعة', 'Group')}
                                 />
                               )}
                               <span className="truncate">{thread.name}</span>
@@ -3120,7 +3182,7 @@ export function NumioAppShell({
                               {isMutedThread && (
                                 <BellOff
                                   className="h-3 w-3 shrink-0 text-[#94A3B8]"
-                                  aria-label="الإشعارات مكتومة"
+                                  aria-label={tx('الإشعارات مكتومة', 'Notifications muted')}
                                 />
                               )}
                             </p>
@@ -3128,7 +3190,7 @@ export function NumioAppShell({
                               {isPinnedTop && (
                                 <Pin
                                   className="h-3 w-3 text-[#1D63ED]"
-                                  aria-label="محادثة مثبتة"
+                                  aria-label={tx('محادثة مثبتة', 'Pinned chat')}
                                 />
                               )}
                               {lastMsg && (
@@ -3154,19 +3216,19 @@ export function NumioAppShell({
                               }`}
                             >
                               {isTyping ? (
-                                <span className="truncate">يكتب الآن...</span>
+                                <span className="truncate">{tx('يكتب الآن...', 'Typing...')}</span>
                               ) : (
                                 <>
                                   {lastMsg?.sender === 'me' &&
                                     (lastMsg.read ? (
                                       <CheckCheck
                                         className="h-3.5 w-3.5 shrink-0 text-[#1D63ED]"
-                                        aria-label="مقروءة"
+                                        aria-label={tx('مقروءة', 'Read')}
                                       />
                                     ) : (
                                       <Check
                                         className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]"
-                                        aria-label="تم الإرسال"
+                                        aria-label={tx('تم الإرسال', 'Sent')}
                                       />
                                     ))}
                                   <span className="truncate">
@@ -3200,7 +3262,7 @@ export function NumioAppShell({
               className={`numio-chat-canvas flex h-full min-h-0 flex-col ${
                 mobileThreadOpen ? 'flex' : 'hidden lg:flex'
               }`}
-              aria-label="المحادثة النشطة"
+              aria-label={tx('المحادثة النشطة', 'Active chat')}
             >
               {activeThread ? (
                 <>
@@ -3214,10 +3276,13 @@ export function NumioAppShell({
                       <button
                         type="button"
                         onClick={() => setMobileThreadOpen(false)}
-                        aria-label="العودة إلى الدردشات"
+                        aria-label={tx('العودة إلى الدردشات', 'Back to chats')}
                         className="inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-xl text-[#0D1117] hover:bg-[#F1F5F9] lg:hidden"
                       >
-                        <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                        <ArrowRight
+                          className={`h-4 w-4 ${isEn ? 'rotate-180' : ''}`}
+                          aria-hidden="true"
+                        />
                       </button>
 
                       <button
@@ -3227,7 +3292,7 @@ export function NumioAppShell({
                             setGroupInfoId(activeThread.id);
                           }
                         }}
-                        className={`flex min-w-0 items-center gap-2.5 text-right ${
+                        className={`flex min-w-0 items-center gap-2.5 text-start ${
                           activeThread.isGroup ? 'rounded-xl px-1.5 py-1 hover:bg-[#F1F5F9]' : ''
                         }`}
                       >
@@ -3263,11 +3328,13 @@ export function NumioAppShell({
                           {activeThread.isGroup ? (
                             <p className="mt-0.5 truncate text-[11px] leading-tight text-[#64748B]">
                               {activeThread.memberCount ?? 1}{' '}
-                              {(activeThread.memberCount ?? 1) === 1 ? 'عضو' : 'أعضاء'}
+                              {(activeThread.memberCount ?? 1) === 1
+                                ? tx('عضو', 'member')
+                                : tx('أعضاء', 'members')}
                               {activeThread.myGroupRole === 'owner'
-                                ? ' · أنت المشرف الأساسي'
+                                ? tx(' · أنت المشرف الأساسي', ' · Owner')
                                 : activeThread.myGroupRole === 'admin'
-                                  ? ' · أنت مشرف'
+                                  ? tx(' · أنت مشرف', ' · Admin')
                                   : ''}
                             </p>
                           ) : (
@@ -3284,7 +3351,7 @@ export function NumioAppShell({
                               >
                                 {activePeerTyping ? (
                                   <>
-                                    <span>يكتب الآن</span>
+                                    <span>{tx('يكتب الآن', 'Typing')}</span>
                                     <span className="inline-flex items-center gap-0.5" aria-hidden="true">
                                       <span className="h-1 w-1 animate-bounce rounded-full bg-[#1D63ED]" />
                                       <span className="h-1 w-1 animate-bounce rounded-full bg-[#1D63ED] [animation-delay:120ms]" />
@@ -3292,7 +3359,7 @@ export function NumioAppShell({
                                     </span>
                                   </>
                                 ) : activePeerOnline ? (
-                                  'متصل الآن'
+                                  tx('متصل الآن', 'Online')
                                 ) : (
                                   activePeerLastSeenText
                                 )}
@@ -3309,12 +3376,12 @@ export function NumioAppShell({
                         <button
                           type="button"
                           onClick={() => setGroupInfoId(activeThread.id)}
-                          aria-label="إدارة المجموعة ورمز QR"
-                          title="إدارة المجموعة ورمز QR"
+                          aria-label={tx('إدارة المجموعة ورمز QR', 'Manage group & QR code')}
+                          title={tx('إدارة المجموعة ورمز QR', 'Manage group & QR code')}
                           className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#EFF4FF] px-3 text-[12px] font-semibold text-[#1D63ED] transition-all duration-150 hover:bg-[#DCE9FF] active:scale-95"
                         >
                           <QrCode className="h-4 w-4" aria-hidden="true" />
-                          <span className="hidden sm:inline">المجموعة و QR</span>
+                          <span className="hidden sm:inline">{tx('المجموعة و QR', 'Group & QR')}</span>
                         </button>
                       ) : (
                         <>
@@ -3330,8 +3397,8 @@ export function NumioAppShell({
                                 initials: activeThread.initials,
                               })
                             }
-                            aria-label="مكالمة صوتية"
-                            title="مكالمة صوتية"
+                            aria-label={tx('مكالمة صوتية', 'Voice call')}
+                            title={tx('مكالمة صوتية', 'Voice call')}
                             className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#EFF4FF] text-[#1D63ED] transition-all duration-150 hover:bg-[#DCE9FF] active:scale-95"
                           >
                             <Phone className="h-[17px] w-[17px]" aria-hidden="true" />
@@ -3349,8 +3416,8 @@ export function NumioAppShell({
                                 initials: activeThread.initials,
                               })
                             }
-                            aria-label="مكالمة فيديو"
-                            title="مكالمة فيديو"
+                            aria-label={tx('مكالمة فيديو', 'Video call')}
+                            title={tx('مكالمة فيديو', 'Video call')}
                             className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#EFF4FF] text-[#1D63ED] transition-all duration-150 hover:bg-[#DCE9FF] active:scale-95"
                           >
                             <Video className="h-[18px] w-[18px]" aria-hidden="true" />
@@ -3368,8 +3435,14 @@ export function NumioAppShell({
                       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E5E9F0] bg-[#FAFBFD] px-3.5 py-2 sm:px-4">
                         <p className="min-w-0 truncate text-[12px] text-[#475569]">
                           {activeThread.isNamedAccount
-                            ? `حساب بالاسم غير محفوظ: ${activeThread.name}`
-                            : 'رسالة من رقم غير مسجل في جهات اتصالك'}
+                            ? tx(
+                                `حساب بالاسم غير محفوظ: ${activeThread.name}`,
+                                `Unsaved named account: ${activeThread.name}`
+                              )
+                            : tx(
+                                'رسالة من رقم غير مسجل في جهات اتصالك',
+                                'Message from a number not in your contacts'
+                              )}
                         </p>
                         <button
                           type="button"
@@ -3387,9 +3460,9 @@ export function NumioAppShell({
                           <span>
                             {activeThread.isNamedAccount
                               ? addingContact
-                                ? 'جاري الحفظ...'
-                                : 'حفظ'
-                              : 'حفظ إلى جهات الاتصال'}
+                                ? tx('جاري الحفظ...', 'Saving...')
+                                : tx('حفظ', 'Save')
+                              : tx('حفظ إلى جهات الاتصال', 'Save contact')}
                           </span>
                         </button>
                       </div>
@@ -3401,26 +3474,26 @@ export function NumioAppShell({
                       <button
                         type="button"
                         onClick={() => scrollToMessage(activePinnedMessage.id)}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-right"
+                        className="flex min-w-0 flex-1 items-center gap-2 text-start"
                       >
                         <Pin className="h-3.5 w-3.5 shrink-0 text-[#1D63ED]" aria-hidden="true" />
                         <div className="min-w-0">
                           <p className="text-[10.5px] font-semibold leading-tight text-[#1D63ED]">
-                            رسالة مثبتة
+                            {tx('رسالة مثبتة', 'Pinned message')}
                           </p>
                           <p className="truncate text-[12px] text-[#1E293B]">
                             {activePinnedMessage.text ||
                               (activePinnedMessage.attachment
                                 ? getAttachmentPreviewLabel(activePinnedMessage.attachment)
-                                : 'رسالة')}
+                                : tx('رسالة', 'Message'))}
                           </p>
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleTogglePinMessage(activeThread.id, null)}
-                        aria-label="إلغاء تثبيت الرسالة"
-                        title="إلغاء التثبيت"
+                        aria-label={tx('إلغاء تثبيت الرسالة', 'Unpin message')}
+                        title={tx('إلغاء التثبيت', 'Unpin')}
                         className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#E0ECFF] hover:text-[#0D1117]"
                       >
                         <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -3441,7 +3514,7 @@ export function NumioAppShell({
                     <div className="flex w-full flex-col gap-1.5">
                       {activeThread.messages.length === 0 ? (
                         <p className="my-14 text-center text-[13px] text-[#64748B]">
-                          ابدأ المحادثة بكتابة أول رسالة بالأسفل.
+                          {tx('ابدأ المحادثة بكتابة أول رسالة بالأسفل.', 'Start the conversation by sending a message below.')}
                         </p>
                       ) : (
                         activeThread.messages.map((msg) => {
@@ -3481,25 +3554,25 @@ export function NumioAppShell({
                             const callStatusTitle =
                               callMeta.status === 'completed'
                                 ? isVideoCall
-                                  ? 'مكالمة فيديو'
-                                  : 'مكالمة صوتية'
+                                  ? tx('مكالمة فيديو', 'Video call')
+                                  : tx('مكالمة صوتية', 'Voice call')
                                 : callMeta.status === 'missed'
                                   ? callMeta.direction === 'incoming'
                                     ? isVideoCall
-                                      ? 'مكالمة فيديو فائتة'
-                                      : 'مكالمة صوتية فائتة'
-                                    : 'لم يتم الرد'
+                                      ? tx('مكالمة فيديو فائتة', 'Missed video call')
+                                      : tx('مكالمة صوتية فائتة', 'Missed voice call')
+                                    : tx('لم يتم الرد', 'No answer')
                                   : callMeta.status === 'declined'
                                     ? callMeta.direction === 'incoming'
-                                      ? 'مكالمة مرفوضة'
-                                      : 'تم رفض المكالمة'
+                                      ? tx('مكالمة مرفوضة', 'Declined call')
+                                      : tx('تم رفض المكالمة', 'Call declined')
                                     : callMeta.status === 'busy'
-                                      ? 'الخط مشغول'
+                                      ? tx('الخط مشغول', 'Line busy')
                                       : callMeta.direction === 'outgoing'
-                                        ? 'مكالمة ملغاة'
+                                        ? tx('مكالمة ملغاة', 'Cancelled call')
                                         : isVideoCall
-                                          ? 'مكالمة فيديو فائتة'
-                                          : 'مكالمة صوتية فائتة';
+                                          ? tx('مكالمة فيديو فائتة', 'Missed video call')
+                                          : tx('مكالمة صوتية فائتة', 'Missed voice call');
                             const callSubtext =
                               callMeta.status === 'completed'
                                 ? `${formatInlineCallDuration(callMeta.durationSec)} · ${msg.time}`
@@ -3526,7 +3599,7 @@ export function NumioAppShell({
                                 {showUnreadBar && (
                                   <div className="my-2.5 flex items-center gap-3 text-[11px] font-medium text-[#1D63ED]">
                                     <span className="h-px flex-1 bg-[#DCE6FA]" aria-hidden="true" />
-                                    <span>رسائل غير مقروءة</span>
+                                    <span>{tx('رسائل غير مقروءة', 'Unread messages')}</span>
                                     <span className="h-px flex-1 bg-[#DCE6FA]" aria-hidden="true" />
                                   </div>
                                 )}
@@ -3567,14 +3640,16 @@ export function NumioAppShell({
                                         })
                                       }
                                       aria-label={
-                                        isVideoCall ? 'معاودة مكالمة فيديو' : 'معاودة مكالمة صوتية'
+                                        isVideoCall
+                                          ? tx('معاودة مكالمة فيديو', 'Call back (video)')
+                                          : tx('معاودة مكالمة صوتية', 'Call back (voice)')
                                       }
                                       title={
                                         activePeerBlocked
-                                          ? 'هذا الرقم محظور'
+                                          ? tx('هذا الرقم محظور', 'This number is blocked')
                                           : isVideoCall
-                                            ? 'معاودة مكالمة فيديو'
-                                            : 'معاودة مكالمة صوتية'
+                                            ? tx('معاودة مكالمة فيديو', 'Call back (video)')
+                                            : tx('معاودة مكالمة صوتية', 'Call back (voice)')
                                       }
                                       className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition ${
                                         activePeerBlocked || !activeThread.peerUserId
@@ -3607,7 +3682,7 @@ export function NumioAppShell({
                               {showUnreadBar && (
                                 <div className="my-2.5 flex items-center gap-3 text-[11px] font-medium text-[#1D63ED]">
                                   <span className="h-px flex-1 bg-[#DCE6FA]" aria-hidden="true" />
-                                  <span>رسائل غير مقروءة</span>
+                                  <span>{tx('رسائل غير مقروءة', 'Unread messages')}</span>
                                   <span className="h-px flex-1 bg-[#DCE6FA]" aria-hidden="true" />
                                 </div>
                               )}
@@ -3656,14 +3731,14 @@ export function NumioAppShell({
                                       isDeleted
                                         ? ''
                                         : isMe
-                                          ? 'numio-bubble-out rounded-tr-sm text-white'
-                                          : 'numio-bubble-in rounded-tl-sm border border-[#E5E9F0] bg-white text-[#0D1117]'
+                                          ? 'numio-bubble-out rounded-se-sm text-white'
+                                          : 'numio-bubble-in rounded-ss-sm border border-[#E5E9F0] bg-white text-[#0D1117]'
                                     }`}
                                   >
                                     {isDeleted ? (
                                       <span className="inline-flex items-center gap-1.5 text-[12px]">
                                         <Ban className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                        <span>تم حذف هذه الرسالة</span>
+                                        <span>{tx('تم حذف هذه الرسالة', 'This message was deleted')}</span>
                                       </span>
                                     ) : (
                                       <>
@@ -3712,8 +3787,16 @@ export function NumioAppShell({
                                             isPinned ? null : msg.id
                                           );
                                         }}
-                                        aria-label={isPinned ? 'إلغاء تثبيت الرسالة' : 'تثبيت الرسالة'}
-                                        title={isPinned ? 'إلغاء التثبيت' : 'تثبيت الرسالة'}
+                                        aria-label={
+                                          isPinned
+                                            ? tx('إلغاء تثبيت الرسالة', 'Unpin message')
+                                            : tx('تثبيت الرسالة', 'Pin message')
+                                        }
+                                        title={
+                                          isPinned
+                                            ? tx('إلغاء التثبيت', 'Unpin')
+                                            : tx('تثبيت الرسالة', 'Pin message')
+                                        }
                                         className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
                                           isPinned
                                             ? 'bg-[#EFF4FF] text-[#1D63ED]'
@@ -3736,8 +3819,8 @@ export function NumioAppShell({
                                           message: msg,
                                         });
                                       }}
-                                      aria-label="حذف الرسالة"
-                                      title="حذف الرسالة"
+                                      aria-label={tx('حذف الرسالة', 'Delete message')}
+                                      title={tx('حذف الرسالة', 'Delete message')}
                                       className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#64748B] transition-colors hover:bg-[#FFF5F4] hover:text-[#DC2626]"
                                     >
                                       <Trash2 className="h-3 w-3" aria-hidden="true" />
@@ -3749,7 +3832,7 @@ export function NumioAppShell({
                                   {isPinned && (
                                     <Pin
                                       className="h-2.5 w-2.5 text-[#1D63ED]"
-                                      aria-label="رسالة مثبتة"
+                                      aria-label={tx('رسالة مثبتة', 'Pinned message')}
                                     />
                                   )}
                                   <span>{msg.time}</span>
@@ -3758,12 +3841,12 @@ export function NumioAppShell({
                                     (msg.read ? (
                                       <CheckCheck
                                         className="h-3.5 w-3.5 text-[#1D63ED]"
-                                        aria-label="تمت القراءة"
+                                        aria-label={tx('تمت القراءة', 'Read')}
                                       />
                                     ) : (
                                       <Check
                                         className="h-3.5 w-3.5 text-[#94A3B8]"
-                                        aria-label="تم الإرسال"
+                                        aria-label={tx('تم الإرسال', 'Sent')}
                                       />
                                     ))}
                                 </div>
@@ -3789,14 +3872,19 @@ export function NumioAppShell({
                     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#F3D3CF] bg-[#FFF6F5] px-4 py-2.5 text-[12.5px] text-[#991B1B] sm:px-6">
                       <div className="flex items-center gap-2 font-medium">
                         <Ban className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>لقد قمت بحظر هذا المستخدم. ألغِ الحظر لمواصلة المراسلة.</span>
+                        <span>
+                          {tx(
+                            'لقد قمت بحظر هذا المستخدم. ألغِ الحظر لمواصلة المراسلة.',
+                            'You have blocked this user. Unblock them to continue messaging.'
+                          )}
+                        </span>
                       </div>
                       <button
                         type="button"
                         onClick={() => void handleUnblockNumber(activeThread.peerNumioNumber!)}
                         className="inline-flex h-8 items-center justify-center rounded-lg border border-[#F0C8C3] bg-white px-3 text-[12px] font-medium text-[#0D1117] hover:bg-[#FEF2F2]"
                       >
-                        إلغاء الحظر
+                        {tx('إلغاء الحظر', 'Unblock')}
                       </button>
                     </div>
                   ) : (
@@ -3819,10 +3907,13 @@ export function NumioAppShell({
                       <MessageSquare className="h-7 w-7" aria-hidden="true" />
                     </span>
                     <p className="mt-4 text-[16px] font-bold text-[#0D1117]">
-                      ابدأ محادثة جديدة
+                      {tx('ابدأ محادثة جديدة', 'Start a new conversation')}
                     </p>
                     <p className="mt-1.5 text-[13px] leading-[1.6] text-[#64748B]">
-                      اختر محادثة من القائمة أو افتح جهات الاتصال لبدء مراسلة أو مكالمة فورية.
+                      {tx(
+                        'اختر محادثة من القائمة أو افتح جهات الاتصال لبدء مراسلة أو مكالمة فورية.',
+                        'Select a chat from the list or open Contacts to start messaging or calling right away.'
+                      )}
                     </p>
                     <button
                       type="button"
@@ -3830,7 +3921,7 @@ export function NumioAppShell({
                       className="mt-5 inline-flex h-9.5 items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#1652C9]"
                     >
                       <Users className="h-4 w-4" aria-hidden="true" />
-                      <span>جهات الاتصال</span>
+                      <span>{tx('جهات الاتصال', 'Contacts')}</span>
                     </button>
                   </div>
                 </div>
@@ -3840,15 +3931,17 @@ export function NumioAppShell({
             {/* Column 3: Contextual Chat Details Pane */}
             {showThreadInfo && activeThread && (
               <aside
-                className="hidden h-full min-h-0 flex-col border-r border-[#E5E9F0] bg-white xl:flex"
-                aria-label="تفاصيل المحادثة"
+                className="hidden h-full min-h-0 flex-col border-s border-[#E5E9F0] bg-white xl:flex"
+                aria-label={tx('تفاصيل المحادثة', 'Chat details')}
               >
                 <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#E5E9F0] px-4">
-                  <h2 className="text-[13px] font-semibold text-[#0D1117]">تفاصيل المحادثة</h2>
+                  <h2 className="text-[13px] font-semibold text-[#0D1117]">
+                    {tx('تفاصيل المحادثة', 'Chat details')}
+                  </h2>
                   <button
                     type="button"
                     onClick={() => setShowThreadInfo(false)}
-                    aria-label="إغلاق التفاصيل"
+                    aria-label={tx('إغلاق التفاصيل', 'Close details')}
                     className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0D1117]"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -3877,7 +3970,7 @@ export function NumioAppShell({
                       dir={!activeThread.isNamedAccount && activeThread.peerNumioNumber ? 'ltr' : undefined}
                     >
                       {activeThread.isNamedAccount
-                        ? 'حساب بالاسم'
+                        ? tx('حساب بالاسم', 'Named account')
                         : activeThread.peerNumioNumber ?? activeThread.subtitle}
                     </p>
 
@@ -3897,7 +3990,7 @@ export function NumioAppShell({
                         className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#EFF4FF] px-3 text-[12px] font-medium text-[#1D63ED] hover:bg-[#DCE9FF]"
                       >
                         <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>صوت</span>
+                        <span>{tx('صوت', 'Voice')}</span>
                       </button>
                       <button
                         type="button"
@@ -3914,7 +4007,7 @@ export function NumioAppShell({
                         className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#EFF4FF] px-3 text-[12px] font-medium text-[#1D63ED] hover:bg-[#DCE9FF]"
                       >
                         <Video className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>فيديو</span>
+                        <span>{tx('فيديو', 'Video')}</span>
                       </button>
                     </div>
 
@@ -3934,13 +4027,15 @@ export function NumioAppShell({
                         {copiedPeerNumber ? (
                           <>
                             <Check className="h-3 w-3 text-[#1D63ED]" aria-hidden="true" />
-                            <span>تم النسخ</span>
+                            <span>{tx('تم النسخ', 'Copied')}</span>
                           </>
                         ) : (
                           <>
                             <Copy className="h-3 w-3" aria-hidden="true" />
                             <span>
-                              {activeThread.isNamedAccount ? 'نسخ الاسم' : 'نسخ الرقم'}
+                              {activeThread.isNamedAccount
+                                ? tx('نسخ الاسم', 'Copy name')
+                                : tx('نسخ الرقم', 'Copy number')}
                             </span>
                           </>
                         )}
@@ -3950,23 +4045,25 @@ export function NumioAppShell({
 
                   <div className="mt-5 divide-y divide-[#EEF1F5] border-t border-[#EEF1F5] text-[12px]">
                     <div className="flex items-center justify-between py-2.5">
-                      <span className="text-[#64748B]">الرسائل</span>
+                      <span className="text-[#64748B]">{tx('الرسائل', 'Messages')}</span>
                       <span className="font-semibold text-[#0D1117] tabular-nums">
                         {activeThread.messages.length}
                       </span>
                     </div>
                     <div className="flex items-center justify-between py-2.5">
-                      <span className="text-[#64748B]">غير المقروءة</span>
+                      <span className="text-[#64748B]">{tx('غير المقروءة', 'Unread')}</span>
                       <span className="font-semibold text-[#1D63ED] tabular-nums">
                         {activeThread.unreadCount ?? computeUnreadCount(activeThread.messages)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between py-2.5">
-                      <span className="text-[#64748B]">الخصوصية</span>
-                      <span className="font-medium text-[#0D1117]">محادثة محمية</span>
+                      <span className="text-[#64748B]">{tx('الخصوصية', 'Privacy')}</span>
+                      <span className="font-medium text-[#0D1117]">
+                        {tx('محادثة محمية', 'Protected chat')}
+                      </span>
                     </div>
                     <div className="flex items-center justify-between py-2.5">
-                      <span className="text-[#64748B]">آخر رسالة</span>
+                      <span className="text-[#64748B]">{tx('آخر رسالة', 'Last message')}</span>
                       <span className="font-medium text-[#0D1117] tabular-nums">
                         {activeThread.messages[activeThread.messages.length - 1]?.time ?? '—'}
                       </span>
@@ -3994,7 +4091,11 @@ export function NumioAppShell({
                         }`}
                       >
                         <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{activePeerBlocked ? 'إلغاء حظر المستخدم' : 'حظر المستخدم'}</span>
+                        <span>
+                          {activePeerBlocked
+                            ? tx('إلغاء حظر المستخدم', 'Unblock user')
+                            : tx('حظر المستخدم', 'Block user')}
+                        </span>
                       </button>
                     )}
 
@@ -4004,7 +4105,7 @@ export function NumioAppShell({
                       className="inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded-lg border border-[#F3D3CF] bg-white px-3 text-[12px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF6F5]"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>حذف المحادثة</span>
+                      <span>{tx('حذف المحادثة', 'Delete chat')}</span>
                     </button>
                   </div>
                 </div>
@@ -4076,7 +4177,7 @@ export function NumioAppShell({
         className={`numio-unified-bar fixed bottom-0 left-0 right-0 z-40 w-full border-t shadow-[0_-4px_20px_-14px_rgba(13,17,23,0.16)] pb-[env(safe-area-inset-bottom)] ${
           hideBottomBarOnMobileThread ? 'hidden lg:block' : 'block'
         }`}
-        aria-label="التنقل السفلي"
+        aria-label={tx('التنقل السفلي', 'Bottom navigation')}
       >
         <div className="mx-auto grid h-12 w-full max-w-[780px] grid-cols-4 items-center gap-1 px-2 sm:px-3">
           <button
@@ -4099,7 +4200,7 @@ export function NumioAppShell({
                 aria-hidden="true"
               />
               {totalUnreadCount > 0 && (
-                <span className="font-id absolute -left-2 -top-1.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[#1D63ED] px-1 text-[9px] font-bold text-white shadow-xs">
+                <span className="font-id absolute -end-2 -top-1.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[#1D63ED] px-1 text-[9px] font-bold text-white shadow-xs">
                   {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
                 </span>
               )}
@@ -4109,7 +4210,7 @@ export function NumioAppShell({
                 activeTab === 'chats' ? 'font-bold' : 'font-medium'
               }`}
             >
-              الدردشات
+              {tx('الدردشات', 'Chats')}
             </span>
           </button>
 
@@ -4133,7 +4234,7 @@ export function NumioAppShell({
                 aria-hidden="true"
               />
               {unseenMissedCalls > 0 && (
-                <span className="font-id absolute -left-2 -top-1.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[#DC2626] px-1 text-[9px] font-bold text-white shadow-xs">
+                <span className="font-id absolute -end-2 -top-1.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[#DC2626] px-1 text-[9px] font-bold text-white shadow-xs">
                   {unseenMissedCalls > 99 ? '99+' : unseenMissedCalls}
                 </span>
               )}
@@ -4143,7 +4244,7 @@ export function NumioAppShell({
                 activeTab === 'calls' ? 'font-bold' : 'font-medium'
               }`}
             >
-              المكالمات
+              {tx('المكالمات', 'Calls')}
             </span>
           </button>
 
@@ -4167,7 +4268,7 @@ export function NumioAppShell({
                 activeTab === 'contacts' ? 'font-bold' : 'font-medium'
               }`}
             >
-              جهات إتصالي
+              {tx('جهات إتصالي', 'Contacts')}
             </span>
           </button>
 
@@ -4191,7 +4292,7 @@ export function NumioAppShell({
                 activeTab === 'account' ? 'font-bold' : 'font-medium'
               }`}
             >
-              حسابي
+              {tx('حسابي', 'My account')}
             </span>
           </button>
         </div>
@@ -4214,12 +4315,12 @@ export function NumioAppShell({
                 id="add-contact-modal-title"
                 className="text-[15.5px] font-semibold text-[#0D1117]"
               >
-                إضافة جهة اتصال
+                {tx('إضافة جهة اتصال', 'Add contact')}
               </h2>
               <button
                 type="button"
                 onClick={closeAddContactModal}
-                aria-label="إغلاق النافذة"
+                aria-label={tx('إغلاق النافذة', 'Close dialog')}
                 className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-[#F3F5F8] hover:text-[#0D1117]"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -4232,7 +4333,7 @@ export function NumioAppShell({
                   htmlFor="modal-contact-number"
                   className="mb-1 block text-[12px] font-medium text-[#0D1117]"
                 >
-                  رقم Salmy أو اسم الحساب
+                  {tx('رقم Salmy أو اسم الحساب', 'Salmy number or account name')}
                 </label>
                 <div className="relative">
                   <input
@@ -4248,17 +4349,17 @@ export function NumioAppShell({
                       setQrScannedNote(false);
                       setAddContactError('');
                     }}
-                    placeholder="01188265411 أو اسم الحساب"
+                    placeholder={tx('01188265411 أو اسم الحساب', '01188265411 or account name')}
                     autoFocus={!lockContactNumber}
                     className={`h-10 w-full rounded-lg border px-3 text-[13.5px] font-medium placeholder:font-normal placeholder:text-[#8E99A8] ${
                       lockContactNumber
-                        ? 'cursor-not-allowed border-[#E4E8EE] bg-[#F5F7FA] pr-9 text-[#525D6A] select-none focus:outline-none'
+                        ? 'cursor-not-allowed border-[#E4E8EE] bg-[#F5F7FA] ps-9 text-[#525D6A] select-none focus:outline-none'
                         : 'border-[#DCE2EA] bg-white text-[#0D1117] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20'
                     }`}
                   />
                   {lockContactNumber && (
                     <Lock
-                      className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
+                      className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
                       aria-hidden="true"
                     />
                   )}
@@ -4266,12 +4367,12 @@ export function NumioAppShell({
                 {qrScannedNote && (
                   <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-[#1D63ED]">
                     <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    <span>تم مسح الرقم بنجاح من رمز QR.</span>
+                    <span>{tx('تم مسح الرقم بنجاح من رمز QR.', 'Number scanned from QR code.')}</span>
                   </p>
                 )}
                 {lockContactNumber && !qrScannedNote && (
                   <p className="mt-1 text-[11px] text-[#64748B]">
-                    الرقم ثابت ولا يمكن تعديله.
+                    {tx('الرقم ثابت ولا يمكن تعديله.', 'This number is locked and cannot be edited.')}
                   </p>
                 )}
               </div>
@@ -4280,7 +4381,7 @@ export function NumioAppShell({
                 <div className="flex items-center justify-between gap-2 rounded-xl border border-[#DCE6FA] bg-[#F4F8FF] px-3 py-2.5">
                   <div className="min-w-0">
                     <p className="text-[11px] font-medium text-[#1E40AF]">
-                      حساب بالاسم (لا يمكن تعديل الاسم)
+                      {tx('حساب بالاسم (لا يمكن تعديل الاسم)', 'Named account (name cannot be edited)')}
                     </p>
                     <p className="flex items-center gap-1 truncate text-[14px] font-semibold text-[#0D1117]">
                       <span className="truncate">{matchedNamedAccount.officialName}</span>
@@ -4295,14 +4396,14 @@ export function NumioAppShell({
                     htmlFor="modal-contact-name"
                     className="mb-1 block text-[12px] font-medium text-[#0D1117]"
                   >
-                    الاسم (اختياري)
+                    {tx('الاسم (اختياري)', 'Name (optional)')}
                   </label>
                   <input
                     id="modal-contact-name"
                     type="text"
                     value={newContactName}
                     onChange={(e) => setNewContactName(e.target.value)}
-                    placeholder="مثال: خالد"
+                    placeholder={tx('مثال: خالد', 'e.g. Khalid')}
                     autoFocus={lockContactNumber}
                     maxLength={50}
                     className="h-10 w-full rounded-lg border border-[#DCE2EA] bg-white px-3 text-[13px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
@@ -4317,7 +4418,7 @@ export function NumioAppShell({
                   className="inline-flex h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-[#DCE2EA] bg-[#F5F7FA] px-3 text-[12.5px] font-medium text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EFF4FF] hover:text-[#1D63ED]"
                 >
                   <ScanLine className="h-4 w-4" aria-hidden="true" />
-                  <span>مسح QR</span>
+                  <span>{tx('مسح QR', 'Scan QR')}</span>
                 </button>
               )}
 
@@ -4335,10 +4436,10 @@ export function NumioAppShell({
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 <span>
                   {addingContact
-                    ? 'جاري الحفظ...'
+                    ? tx('جاري الحفظ...', 'Saving...')
                     : matchedNamedAccount
-                      ? 'حفظ'
-                      : 'حفظ جهة الاتصال'}
+                      ? tx('حفظ', 'Save')
+                      : tx('حفظ جهة الاتصال', 'Save contact')}
                 </span>
               </button>
             </form>
@@ -4380,9 +4481,11 @@ export function NumioAppShell({
           }}
         >
           <div className="animate-modal-enter w-full max-w-[340px] rounded-2xl border border-[#E5E9F0] bg-white p-5 shadow-xl">
-            <h2 className="text-[15px] font-semibold text-[#0D1117]">حذف الرسالة</h2>
+            <h2 className="text-[15px] font-semibold text-[#0D1117]">
+              {tx('حذف الرسالة', 'Delete message')}
+            </h2>
             <p className="mt-1.5 text-[12.5px] leading-[1.6] text-[#525D6A]">
-              اختر طريقة حذف هذه الرسالة:
+              {tx('اختر طريقة حذف هذه الرسالة:', 'Choose how to delete this message:')}
             </p>
             <div className="mt-4 flex flex-col gap-2">
               {(() => {
@@ -4405,7 +4508,7 @@ export function NumioAppShell({
                     onClick={() => void handleExecuteDeleteMessage('everyone')}
                     className="inline-flex h-9.5 w-full items-center justify-center rounded-xl bg-[#DC2626] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#B91C1C] disabled:opacity-60"
                   >
-                    حذف لدى الجميع
+                    {tx('حذف لدى الجميع', 'Delete for everyone')}
                   </button>
                 );
               })()}
@@ -4415,7 +4518,7 @@ export function NumioAppShell({
                 onClick={() => void handleExecuteDeleteMessage('me')}
                 className="inline-flex h-9.5 w-full items-center justify-center rounded-xl border border-[#F0D4D1] bg-[#FFF6F5] px-4 text-[13px] font-medium text-[#DC2626] transition-colors hover:bg-[#FEECEC] disabled:opacity-60"
               >
-                حذف لدي فقط
+                {tx('حذف لدي فقط', 'Delete for me')}
               </button>
               <button
                 type="button"
@@ -4423,7 +4526,7 @@ export function NumioAppShell({
                 onClick={() => setDeleteMsgTarget(null)}
                 className="inline-flex h-9 w-full items-center justify-center rounded-xl text-[12.5px] font-medium text-[#525D6A] hover:bg-[#F5F7FA]"
               >
-                إلغاء
+                {tx('إلغاء', 'Cancel')}
               </button>
             </div>
           </div>
@@ -4442,22 +4545,33 @@ export function NumioAppShell({
         >
           <div className="animate-modal-enter w-full max-w-[340px] rounded-2xl border border-[#E5E9F0] bg-white p-5 shadow-xl">
             <h2 className="text-[15px] font-semibold text-[#0D1117]">
-              {deleteThreadTarget.isGroup ? 'مغادرة المجموعة' : 'حذف المحادثة'}
+              {deleteThreadTarget.isGroup
+                ? tx('مغادرة المجموعة', 'Leave group')
+                : tx('حذف المحادثة', 'Delete chat')}
             </h2>
             <p className="mt-1.5 text-[12.5px] leading-[1.6] text-[#525D6A]">
               {deleteThreadTarget.isGroup ? (
                 <>
-                  هل تريد مغادرة مجموعة <strong className="text-[#0D1117]">{deleteThreadTarget.name}</strong>؟
+                  {tx('هل تريد مغادرة مجموعة', 'Do you want to leave')}{' '}
+                  <strong className="text-[#0D1117]">{deleteThreadTarget.name}</strong>
+                  {tx('؟', '?')}
                   {deleteThreadTarget.myGroupRole === 'owner' && (
                     <span className="mt-1 block text-amber-700">
-                      بصفتك المشرف الأساسي، سيتم نقل الملكية عشوائياً إلى عضو آخر عند المغادرة.
+                      {tx(
+                        'بصفتك المشرف الأساسي، سيتم نقل الملكية عشوائياً إلى عضو آخر عند المغادرة.',
+                        'As the owner, ownership will be transferred randomly to another member when you leave.'
+                      )}
                     </span>
                   )}
                 </>
               ) : (
                 <>
-                  سيتم حذف محادثة <strong className="text-[#0D1117]">{deleteThreadTarget.name}</strong>{' '}
-                  وجميع رسائلها من حسابك نهائياً.
+                  {tx('سيتم حذف محادثة', 'The chat with')}{' '}
+                  <strong className="text-[#0D1117]">{deleteThreadTarget.name}</strong>{' '}
+                  {tx(
+                    'وجميع رسائلها من حسابك نهائياً.',
+                    'and all its messages will be permanently deleted from your account.'
+                  )}
                 </>
               )}
             </p>
@@ -4469,10 +4583,10 @@ export function NumioAppShell({
                 className="inline-flex h-9.5 flex-1 items-center justify-center rounded-xl bg-[#DC2626] px-4 text-[13px] font-medium text-white hover:bg-[#B91C1C] disabled:opacity-60"
               >
                 {deletingThread
-                  ? 'جاري التنفيذ...'
+                  ? tx('جاري التنفيذ...', 'Working...')
                   : deleteThreadTarget.isGroup
-                    ? 'تأكيد المغادرة'
-                    : 'حذف المحادثة'}
+                    ? tx('تأكيد المغادرة', 'Leave group')
+                    : tx('حذف المحادثة', 'Delete chat')}
               </button>
               <button
                 type="button"
@@ -4480,7 +4594,7 @@ export function NumioAppShell({
                 onClick={() => setDeleteThreadTarget(null)}
                 className="inline-flex h-9.5 items-center justify-center rounded-xl border border-[#DCE2EA] px-4 text-[13px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
               >
-                إلغاء
+                {tx('إلغاء', 'Cancel')}
               </button>
             </div>
           </div>
@@ -4498,10 +4612,13 @@ export function NumioAppShell({
           }}
         >
           <div className="animate-modal-enter w-full max-w-[340px] rounded-2xl border border-[#E5E9F0] bg-white p-5 shadow-xl">
-            <h2 className="text-[15px] font-semibold text-[#0D1117]">حذف جهة الاتصال</h2>
+            <h2 className="text-[15px] font-semibold text-[#0D1117]">
+              {tx('حذف جهة الاتصال', 'Delete contact')}
+            </h2>
             <p className="mt-1.5 text-[12.5px] leading-[1.6] text-[#525D6A]">
-              هل تريد حذف <strong className="text-[#0D1117]">{deleteContactTarget.nickname}</strong>{' '}
-              من قائمة جهات الاتصال؟
+              {tx('هل تريد حذف', 'Delete')}{' '}
+              <strong className="text-[#0D1117]">{deleteContactTarget.nickname}</strong>{' '}
+              {tx('من قائمة جهات الاتصال؟', 'from your contacts?')}
             </p>
             <div className="mt-4 flex items-center gap-2">
               <button
@@ -4509,14 +4626,14 @@ export function NumioAppShell({
                 onClick={() => void handleDeleteContact(deleteContactTarget.id)}
                 className="inline-flex h-9.5 flex-1 items-center justify-center rounded-xl bg-[#DC2626] px-4 text-[13px] font-medium text-white hover:bg-[#B91C1C]"
               >
-                حذف
+                {tx('حذف', 'Delete')}
               </button>
               <button
                 type="button"
                 onClick={() => setDeleteContactTarget(null)}
                 className="inline-flex h-9.5 items-center justify-center rounded-xl border border-[#DCE2EA] px-4 text-[13px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
               >
-                إلغاء
+                {tx('إلغاء', 'Cancel')}
               </button>
             </div>
           </div>
@@ -4534,11 +4651,16 @@ export function NumioAppShell({
           }}
         >
           <div className="animate-modal-enter w-full max-w-[340px] rounded-2xl border border-[#E5E9F0] bg-white p-5 shadow-xl">
-            <h2 className="text-[15px] font-semibold text-[#0D1117]">حظر المستخدم</h2>
+            <h2 className="text-[15px] font-semibold text-[#0D1117]">
+              {tx('حظر المستخدم', 'Block user')}
+            </h2>
             <p className="mt-1.5 text-[12.5px] leading-[1.6] text-[#525D6A]">
-              هل تريد حظر <strong className="text-[#0D1117]">{blockConfirmTarget.label}</strong>؟ لن
-              يتمكن من مراسلتك أو الاتصال بك حتى تقوم بإلغاء الحظر من قائمة «المحظورون» في جهات
-              إتصالي.
+              {tx('هل تريد حظر', 'Block')}{' '}
+              <strong className="text-[#0D1117]">{blockConfirmTarget.label}</strong>
+              {tx(
+                '؟ لن يتمكن من مراسلتك أو الاتصال بك حتى تقوم بإلغاء الحظر من قائمة «المحظورون» في جهات إتصالي.',
+                '? They will not be able to message or call you until you unblock them from Blocked contacts.'
+              )}
             </p>
             <div className="mt-4 flex items-center gap-2">
               <button
@@ -4547,21 +4669,32 @@ export function NumioAppShell({
                   const target = blockConfirmTarget;
                   setBlockConfirmTarget(null);
                   void handleBlockNumber(target.numioNumber, target.label)
-                    .then(() => showActionToast('تم حظر المستخدم ونقله لقائمة المحظورين'))
+                    .then(() =>
+                      showActionToast(
+                        tx(
+                          'تم حظر المستخدم ونقله لقائمة المحظورين',
+                          'User blocked and moved to Blocked list'
+                        )
+                      )
+                    )
                     .catch((err) => {
-                      setSendError(err instanceof ApiError ? err.message : 'تعذر حظر المستخدم.');
+                      setSendError(
+                        err instanceof ApiError
+                          ? err.message
+                          : tx('تعذر حظر المستخدم.', 'Could not block user.')
+                      );
                     });
                 }}
                 className="inline-flex h-9.5 flex-1 items-center justify-center rounded-xl bg-[#DC2626] px-4 text-[13px] font-medium text-white hover:bg-[#B91C1C]"
               >
-                تأكيد الحظر
+                {tx('تأكيد الحظر', 'Confirm block')}
               </button>
               <button
                 type="button"
                 onClick={() => setBlockConfirmTarget(null)}
                 className="inline-flex h-9.5 items-center justify-center rounded-xl border border-[#DCE2EA] px-4 text-[13px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
               >
-                إلغاء
+                {tx('إلغاء', 'Cancel')}
               </button>
             </div>
           </div>
@@ -4603,7 +4736,9 @@ export function NumioAppShell({
             .then((preview) => setGroupPreviewData(preview))
             .catch((err) =>
               setGroupPreviewError(
-                err instanceof ApiError ? err.message : 'تعذر قراءة تفاصيل المجموعة.'
+                err instanceof ApiError
+                  ? err.message
+                  : tx('تعذر قراءة تفاصيل المجموعة.', 'Could not load group details.')
               )
             )
             .finally(() => setGroupPreviewLoading(false));
@@ -4625,7 +4760,7 @@ export function NumioAppShell({
           setActiveTab('chats');
           setActiveThreadId(group.id);
           setMobileThreadOpen(true);
-          showActionToast(`تم إنشاء مجموعة "${group.name}"`);
+          showActionToast(tx(`تم إنشاء مجموعة "${group.name}"`, `Created group "${group.name}"`));
         }}
       />
 
@@ -4668,7 +4803,11 @@ export function NumioAppShell({
           setActiveThreadId(groupId);
           setMobileThreadOpen(true);
           void loadThreads(groupId, true);
-          showActionToast(alreadyMember ? 'تم فتح محادثة المجموعة' : 'تم الانضمام إلى المجموعة');
+          showActionToast(
+            alreadyMember
+              ? tx('تم فتح محادثة المجموعة', 'Group chat opened')
+              : tx('تم الانضمام إلى المجموعة', 'Joined group')
+          );
         }}
       />
 

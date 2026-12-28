@@ -114,3 +114,79 @@ export const INFO_MODAL_CONTENT: Record<InfoModalType, InfoModalContent> = {
     ],
   },
 };
+
+export const INFO_MODAL_CONTENT_EN: Record<InfoModalType, InfoModalContent> = {
+  privacy: {
+    title: 'Privacy at Salmy',
+    lead: 'Salmy is designed as a private communication space without selling your data or tracking your activity.',
+    items: [
+      {
+        heading: 'End-to-end encryption',
+        body: 'No third party can read your text messages or attachments; not even our servers hold decryption keys.',
+      },
+      {
+        heading: 'Minimal data',
+        body: 'We only ask for what is needed to create your account and link your devices securely, with no targeted ads.',
+      },
+      {
+        heading: 'Full account control',
+        body: 'You can export your settings or permanently delete your account and conversations anytime in one step.',
+      },
+    ],
+  },
+  terms: {
+    title: 'Terms of Use',
+    lead: 'Clear, concise terms designed for a safe and comfortable experience for everyone.',
+    items: [
+      {
+        heading: 'Responsible use',
+        body: 'Salmy is intended for legitimate personal and professional communication while respecting others’ privacy.',
+      },
+      {
+        heading: 'Content ownership',
+        body: 'All your messages and files remain fully yours, and we never use them for commercial purposes.',
+      },
+      {
+        heading: 'Updates',
+        body: 'We continuously improve performance and security, with prior notice of any significant term changes.',
+      },
+    ],
+  },
+  help: {
+    title: 'Help Center',
+    lead: 'Quick answers to the most common questions about using Salmy.',
+    items: [
+      {
+        heading: 'How do I link a new device?',
+        body: 'Open Settings on your phone, choose Linked Devices, then sign in with the same number or password.',
+      },
+      {
+        heading: 'Is the app free?',
+        body: 'Yes, direct and group messaging and core file sharing are free for everyone.',
+      },
+      {
+        heading: 'Contact support',
+        body: 'You can reach our support team anytime at support@salmy.app.',
+      },
+    ],
+  },
+  download: {
+    title: 'Download Salmy',
+    lead: 'Use Salmy across all your devices with instant sync and one consistent interface.',
+    items: [
+      {
+        heading: 'Mobile',
+        body: 'Available for iOS 16+ and Android 11+ with a lightweight footprint and battery-friendly performance.',
+      },
+      {
+        heading: 'Desktop',
+        body: 'Native app for macOS and Windows with keyboard shortcuts and quiet notifications.',
+      },
+      {
+        heading: 'Web',
+        body: 'Start chatting straight from any modern browser right after signing in.',
+      },
+    ],
+  },
+};
+

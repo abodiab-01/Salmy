@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Ban, Copy, Download, Pin, PinOff, Trash2 } from 'lucide-react';
 import type { ApiMessage } from '../lib/api';
 import { getAttachmentPreviewLabel } from './MessageAttachment';
+import { useLanguage } from '../lib/i18n';
 
 interface MessageContextMenuProps {
   message: ApiMessage | null;
@@ -26,6 +27,7 @@ export function MessageContextMenu({
   onTogglePin,
   onDelete,
 }: MessageContextMenuProps) {
+  const { tx } = useLanguage();
   useEffect(() => {
     if (!message) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -44,7 +46,7 @@ export function MessageContextMenu({
   const canPin = !isDeleted;
 
   const previewText = isDeleted
-    ? 'تم حذف هذه الرسالة'
+    ? tx('تم حذف هذه الرسالة', 'This message was deleted')
     : hasText
       ? message.text
       : message.attachment
@@ -56,7 +58,7 @@ export function MessageContextMenu({
       className="fixed inset-0 z-[65] flex items-center justify-center bg-[#0D1117]/40 px-4 py-6 backdrop-blur-[3px]"
       role="dialog"
       aria-modal="true"
-      aria-label="خيارات الرسالة"
+      aria-label={tx('خيارات الرسالة', 'Message options')}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -74,13 +76,13 @@ export function MessageContextMenu({
               isDeleted
                 ? 'border border-dashed border-[#CBD5E1] bg-[#F8FAFC] italic text-[#64748B]'
                 : message.sender === 'me'
-                  ? 'rounded-tr-sm bg-[#1D63ED] text-white'
-                  : 'rounded-tl-sm border border-[#E5E9F0] bg-white text-[#0D1117]'
+                  ? 'rounded-ss-sm bg-[#1D63ED] text-white'
+                  : 'rounded-se-sm border border-[#E5E9F0] bg-white text-[#0D1117]'
             }`}
           >
             <p className="line-clamp-3 break-words">
               {isDeleted && (
-                <Ban className="ml-1.5 inline h-3.5 w-3.5 align-text-bottom" aria-hidden="true" />
+                <Ban className="me-1.5 inline h-3.5 w-3.5 align-text-bottom" aria-hidden="true" />
               )}
               {previewText}
             </p>
@@ -100,10 +102,10 @@ export function MessageContextMenu({
             <button
               type="button"
               onClick={() => onCopy(message)}
-              className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF]"
+              className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF]"
             >
               <Copy className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
-              <span>نسخ</span>
+              <span>{tx('نسخ', 'Copy')}</span>
             </button>
           )}
 
@@ -112,10 +114,10 @@ export function MessageContextMenu({
               type="button"
               disabled={saving}
               onClick={() => onSave(message)}
-              className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF] disabled:opacity-60"
+              className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF] disabled:opacity-60"
             >
               <Download className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
-              <span>{saving ? 'جاري الحفظ...' : 'حفظ'}</span>
+              <span>{saving ? tx('جاري الحفظ...', 'Saving...') : tx('حفظ', 'Save')}</span>
             </button>
           )}
 
@@ -124,24 +126,24 @@ export function MessageContextMenu({
               type="button"
               disabled={pinBusy}
               onClick={() => onTogglePin(message)}
-              className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF] disabled:opacity-60"
+              className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF] disabled:opacity-60"
             >
               {isPinned ? (
                 <PinOff className="h-4 w-4 shrink-0 text-[#1D63ED]" aria-hidden="true" />
               ) : (
                 <Pin className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
               )}
-              <span>{isPinned ? 'إلغاء التثبيت' : 'تثبيت'}</span>
+              <span>{isPinned ? tx('إلغاء التثبيت', 'Unpin') : tx('تثبيت', 'Pin')}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => onDelete(message)}
-            className="flex w-full items-center gap-3 px-4 py-3 text-right text-[13.5px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF5F4] active:bg-[#FEECEC]"
+            className="flex w-full items-center gap-3 px-4 py-3 text-start text-[13.5px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF5F4] active:bg-[#FEECEC]"
           >
             <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>حذف</span>
+            <span>{tx('حذف', 'Delete')}</span>
           </button>
         </div>
       </div>

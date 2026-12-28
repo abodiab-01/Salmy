@@ -38,6 +38,7 @@ import {
   toggleAdminShardDrain,
   validateAdminShardingConfig,
 } from '../lib/api';
+import { useLanguage } from '../lib/i18n';
 import { ConsistencyRebalanceTab } from './sharding/ConsistencyRebalanceTab';
 import { NodeDetailModal } from './sharding/NodeDetailModal';
 import { RegistryExplorerTab } from './sharding/RegistryExplorerTab';
@@ -59,14 +60,15 @@ interface AdminShardingSectionProps {
 type ShardingSubTab = 'nodes' | 'schema' | 'consistency' | 'registry';
 type NodeViewMode = 'cards' | 'table';
 
-const SUB_TABS: Array<{ id: ShardingSubTab; label: string; icon: typeof Server }> = [
-  { id: 'nodes', label: 'العقد والمجموعات', icon: Server },
-  { id: 'schema', label: 'البنية والترحيلات', icon: ShieldCheck },
-  { id: 'consistency', label: 'الاتساق وإعادة التوزيع', icon: Scale },
-  { id: 'registry', label: 'مستكشف السجل', icon: Activity },
+const SUB_TABS: Array<{ id: ShardingSubTab; label: string; labelEn: string; icon: typeof Server }> = [
+  { id: 'nodes', label: 'العقد والمجموعات', labelEn: 'Nodes & Pools', icon: Server },
+  { id: 'schema', label: 'البنية والترحيلات', labelEn: 'Schema & Migrations', icon: ShieldCheck },
+  { id: 'consistency', label: 'الاتساق وإعادة التوزيع', labelEn: 'Consistency & Rebalance', icon: Scale },
+  { id: 'registry', label: 'مستكشف السجل', labelEn: 'Registry Explorer', icon: Activity },
 ];
 
 export function AdminShardingSection({ authToken, onToast }: AdminShardingSectionProps) {
+  const { isEn, tx } = useLanguage();
   const [activeSubTab, setActiveSubTab] = useState<ShardingSubTab>('nodes');
   const [viewMode, setViewMode] = useState<NodeViewMode>('cards');
   const [nodeSearch, setNodeSearch] = useState('');
@@ -104,13 +106,16 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
       if (data.recentSchemaReport) setSchemaReport(data.recentSchemaReport);
       if (data.recentConsistencyReport) setConsistencyReport(data.recentConsistencyReport);
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'تعذر جلب بيانات منظومة قواعد البيانات والتخزين.';
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر جلب بيانات منظومة قواعد البيانات والتخزين.', 'Could not load database & storage cluster data.');
       setLoadError(msg);
       onToast(msg, 'err');
     } finally {
       setLoading(false);
     }
-  }, [authToken, onToast]);
+  }, [authToken, onToast, tx]);
 
   useEffect(() => {
     void loadOverview();
@@ -177,12 +182,23 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
       setDiagnosticsExpanded(true);
       onToast(
         result.valid
-          ? `إعدادات STORAGE_CONFIG صالحة (${result.totalEndpoints} مورد نشط).`
-          : 'توجد أخطاء أو تحذيرات في STORAGE_CONFIG — راجع التفاصيل.',
+          ? tx(
+              `إعدادات STORAGE_CONFIG صالحة (${result.totalEndpoints} مورد نشط).`,
+              `STORAGE_CONFIG is valid (${result.totalEndpoints} active endpoints).`
+            )
+          : tx(
+              'توجد أخطاء أو تحذيرات في STORAGE_CONFIG — راجع التفاصيل.',
+              'STORAGE_CONFIG has errors or warnings — review details below.'
+            ),
         result.valid ? 'ok' : 'err'
       );
     } catch (err) {
-      onToast(err instanceof ApiError ? err.message : 'تعذر التحقق من إعدادات STORAGE_CONFIG.', 'err');
+      onToast(
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر التحقق من إعدادات STORAGE_CONFIG.', 'Could not validate STORAGE_CONFIG.'),
+        'err'
+      );
     } finally {
       setValidatingConfig(false);
     }
@@ -193,9 +209,19 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
     try {
       const res = await probeAdminShardingNodes(authToken);
       setOverview(res.snapshot);
-      onToast(`تم فحص اتصال ${res.nodes.length} عقدة بنجاح.`);
+      onToast(
+        tx(
+          `تم فحص اتصال ${res.nodes.length} عقدة بنجاح.`,
+          `Successfully probed ${res.nodes.length} nodes.`
+        )
+      );
     } catch (err) {
-      onToast(err instanceof ApiError ? err.message : 'فشل فحص الاتصال بالعقد.', 'err');
+      onToast(
+        err instanceof ApiError
+          ? err.message
+          : tx('فشل فحص الاتصال بالعقد.', 'Failed to probe nodes.'),
+        'err'
+      );
     } finally {
       setProbingAll(false);
     }
@@ -209,11 +235,19 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
       const probed = res.nodes[0];
       onToast(
         probed
-          ? `تم فحص ${probed.config.envKey}: ${STATUS_META[probed.status].shortLabel}`
-          : 'تم فحص العقدة بنجاح.'
+          ? tx(
+              `تم فحص ${probed.config.envKey}: ${STATUS_META[probed.status].shortLabel}`,
+              `Probed ${probed.config.envKey}: ${STATUS_META[probed.status].shortLabelEn}`
+            )
+          : tx('تم فحص العقدة بنجاح.', 'Node probed successfully.')
       );
     } catch (err) {
-      onToast(err instanceof ApiError ? err.message : 'فشل فحص اتصال العقدة.', 'err');
+      onToast(
+        err instanceof ApiError
+          ? err.message
+          : tx('فشل فحص اتصال العقدة.', 'Failed to probe node.'),
+        'err'
+      );
     } finally {
       setProbingNodeId(null);
     }
@@ -227,11 +261,22 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
       await loadOverview();
       onToast(
         applyMissing
-          ? `اكتمل التحديث الآمن: أُنشئ ${report.totalCreated} عنصر مفقود.`
-          : `اكتمل الفحص التجريبي: ${report.totalMissing} عنصر ناقص، ${report.totalWarnings} تحذير.`
+          ? tx(
+              `اكتمل التحديث الآمن: أُنشئ ${report.totalCreated} عنصر مفقود.`,
+              `Safe update complete: created ${report.totalCreated} missing items.`
+            )
+          : tx(
+              `اكتمل الفحص التجريبي: ${report.totalMissing} عنصر ناقص، ${report.totalWarnings} تحذير.`,
+              `Dry-run complete: ${report.totalMissing} missing, ${report.totalWarnings} warnings.`
+            )
       );
     } catch (err) {
-      onToast(err instanceof ApiError ? err.message : 'تعذر فحص بنية قواعد البيانات.', 'err');
+      onToast(
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر فحص بنية قواعد البيانات.', 'Could not inspect database schemas.'),
+        'err'
+      );
     } finally {
       setInspecting(false);
     }
@@ -245,12 +290,23 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
       await loadOverview();
       onToast(
         report.healthy
-          ? `سجل المواقع متسق بالكامل (${report.recordsScanned} سجل).`
-          : `تم رصد ${report.issueCount} اختلاف اتساق يحتاج مراجعة.`,
+          ? tx(
+              `سجل المواقع متسق بالكامل (${report.recordsScanned} سجل).`,
+              `Shard registry is fully consistent (${report.recordsScanned} entries).`
+            )
+          : tx(
+              `تم رصد ${report.issueCount} اختلاف اتساق يحتاج مراجعة.`,
+              `Found ${report.issueCount} consistency issues to review.`
+            ),
         report.healthy ? 'ok' : 'err'
       );
     } catch (err) {
-      onToast(err instanceof ApiError ? err.message : 'تعذر فحص اتساق سجل المواقع.', 'err');
+      onToast(
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر فحص اتساق سجل المواقع.', 'Could not run consistency check.'),
+        'err'
+      );
     } finally {
       setCheckingConsistency(false);
     }
@@ -261,9 +317,19 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
     try {
       const plan = await planAdminShardingRebalance(authToken, poolGroup, maxMoves);
       setRebalancePlan(plan);
-      onToast(`تم إنشاء خطة توزيع تجريبية آمنة (${plan.proposedMoves.length} سجل مقترح).`);
+      onToast(
+        tx(
+          `تم إنشاء خطة توزيع تجريبية آمنة (${plan.proposedMoves.length} سجل مقترح).`,
+          `Created safe dry-run plan (${plan.proposedMoves.length} proposed moves).`
+        )
+      );
     } catch (err) {
-      onToast(err instanceof ApiError ? err.message : 'تعذر إنشاء خطة إعادة التوزيع.', 'err');
+      onToast(
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر إنشاء خطة إعادة التوزيع.', 'Could not create rebalance plan.'),
+        'err'
+      );
     } finally {
       setPlanningPool(null);
     }
@@ -274,9 +340,19 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
     try {
       await rollbackAdminRebalanceJob(authToken, jobId);
       await loadOverview();
-      onToast('تم التراجع عن مؤشرات السجلات وإعادتها إلى العقد المصدرية.');
+      onToast(
+        tx(
+          'تم التراجع عن مؤشرات السجلات وإعادتها إلى العقد المصدرية.',
+          'Registry pointers rolled back to source shards.'
+        )
+      );
     } catch (err) {
-      onToast(err instanceof ApiError ? err.message : 'تعذر التراجع عن المهمة.', 'err');
+      onToast(
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر التراجع عن المهمة.', 'Could not roll back job.'),
+        'err'
+      );
     } finally {
       setRollingBackJobId(null);
     }
@@ -289,11 +365,22 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
       await loadOverview();
       onToast(
         nextDraining
-          ? `تم تفعيل وضع التفريغ لـ ${node.config.envKey} (توقفت الكتابة الجديدة).`
-          : `تمت إعادة تفعيل الكتابة لـ ${node.config.envKey}.`
+          ? tx(
+              `تم تفعيل وضع التفريغ لـ ${node.config.envKey} (توقفت الكتابة الجديدة).`,
+              `Drain mode enabled for ${node.config.envKey} (new writes paused).`
+            )
+          : tx(
+              `تمت إعادة تفعيل الكتابة لـ ${node.config.envKey}.`,
+              `Writes resumed for ${node.config.envKey}.`
+            )
       );
     } catch (err) {
-      onToast(err instanceof ApiError ? err.message : 'تعذر تحديث حالة العقدة.', 'err');
+      onToast(
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر تحديث حالة العقدة.', 'Could not update node status.'),
+        'err'
+      );
     } finally {
       setDrainingNodeId(null);
     }
@@ -310,16 +397,16 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
   const modeMeta =
     overview?.architectureMode === 'sharded'
       ? {
-          label: 'وضع التوزيع الأفقي نشط',
+          label: tx('وضع التوزيع الأفقي نشط', 'Sharding active'),
           className: 'border-[#C6E3D0] bg-[#EEF6F0] text-[#17693E]',
         }
       : overview?.architectureMode === 'invalid_config'
         ? {
-            label: 'خطأ في بنية STORAGE_CONFIG',
+            label: tx('خطأ في بنية STORAGE_CONFIG', 'Invalid STORAGE_CONFIG'),
             className: 'border-[#F5C7C2] bg-[#FFF2F0] text-[#B42318]',
           }
         : {
-            label: 'STORAGE_CONFIG غير مضبوط',
+            label: tx('STORAGE_CONFIG غير مضبوط', 'STORAGE_CONFIG not set'),
             className: 'border-[#E4E8EE] bg-[#F5F7FA] text-[#525D6A]',
           };
 
@@ -373,14 +460,14 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
             className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold ${meta.badgeClass}`}
           >
             <StatusIcon className="h-3 w-3" />
-            {meta.shortLabel}
+            {isEn ? meta.shortLabelEn : meta.shortLabel}
           </span>
         </div>
 
         {/* Distribution bar */}
         <div className="mt-3">
           <div className="flex items-center justify-between text-[11px] text-[#525D6A]">
-            <span>نسبة التوزيع</span>
+            <span>{tx('نسبة التوزيع', 'Distribution')}</span>
             <span className="font-semibold text-[#0D1117] tabular-nums">
               {node.metrics.distributionPercent.toFixed(1)}%
             </span>
@@ -398,25 +485,25 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
           {isPg ? (
             <>
               <div>
-                <span className="block text-[#687382]">السجلات</span>
+                <span className="block text-[#687382]">{tx('السجلات', 'Records')}</span>
                 <span className="font-semibold text-[#0D1117] tabular-nums">
                   {node.metrics.recordCount.toLocaleString('en-US')}
                 </span>
               </div>
               <div>
-                <span className="block text-[#687382]">الحجم</span>
+                <span className="block text-[#687382]">{tx('الحجم', 'Size')}</span>
                 <span className="font-semibold text-[#0D1117] tabular-nums">
                   {node.metrics.storageSizeBytes > 0 ? formatBytes(node.metrics.storageSizeBytes) : '—'}
                 </span>
               </div>
               <div>
-                <span className="block text-[#687382]">الاستجابة</span>
+                <span className="block text-[#687382]">{tx('الاستجابة', 'Latency')}</span>
                 <span className="font-semibold text-[#0D1117] tabular-nums">
                   {node.metrics.avgLatencyMs > 0 ? `${node.metrics.avgLatencyMs}ms` : '—'}
                 </span>
               </div>
               <div>
-                <span className="block text-[#687382]">قراءة / كتابة</span>
+                <span className="block text-[#687382]">{tx('قراءة / كتابة', 'R / W')}</span>
                 <span className="font-semibold text-[#0D1117] tabular-nums">
                   {node.metrics.reads}/{node.metrics.writes}
                 </span>
@@ -428,7 +515,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                 </span>
               </div>
               <div>
-                <span className="block text-[#687382]">المخطط</span>
+                <span className="block text-[#687382]">{tx('المخطط', 'Schema')}</span>
                 <span className="font-semibold text-[#0D1117] tabular-nums">
                   {node.schemaVersion > 0 ? `v${node.schemaVersion}` : '—'}
                 </span>
@@ -449,13 +536,13 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                 </span>
               </div>
               <div>
-                <span className="block text-[#687382]">الملفات</span>
+                <span className="block text-[#687382]">{tx('الملفات', 'Files')}</span>
                 <span className="font-semibold text-[#0D1117] tabular-nums">
                   {node.metrics.recordCount.toLocaleString('en-US')}
                 </span>
               </div>
               <div>
-                <span className="block text-[#687382]">الحجم</span>
+                <span className="block text-[#687382]">{tx('الحجم', 'Size')}</span>
                 <span className="font-semibold text-[#0D1117] tabular-nums">
                   {node.metrics.storageSizeBytes > 0 ? formatBytes(node.metrics.storageSizeBytes) : '—'}
                 </span>
@@ -479,60 +566,60 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
         {/* Footer actions */}
         <div className="mt-auto pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EEF1F5] pt-2.5">
-          <div className="flex items-center gap-1.5 text-[10.5px] text-[#687382]">
-            <span
-              className={`rounded border px-1.5 py-0.5 font-medium ${CIRCUIT_STATE_META[node.circuitBreaker.state].className}`}
-            >
-              {node.circuitBreaker.state === 'closed'
-                ? 'قاطع مغلق'
-                : node.circuitBreaker.state === 'open'
-                  ? 'قاطع مفتوح'
-                  : 'تعافي تجريبي'}
-            </span>
-          </div>
+            <div className="flex items-center gap-1.5 text-[10.5px] text-[#687382]">
+              <span
+                className={`rounded border px-1.5 py-0.5 font-medium ${CIRCUIT_STATE_META[node.circuitBreaker.state].className}`}
+              >
+                {node.circuitBreaker.state === 'closed'
+                  ? tx('قاطع مغلق', 'Breaker closed')
+                  : node.circuitBreaker.state === 'open'
+                    ? tx('قاطع مفتوح', 'Breaker open')
+                    : tx('تعافي تجريبي', 'Half-open')}
+              </span>
+            </div>
 
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              disabled={isProbingThis}
-              onClick={() => void handleProbeSingle(node.config.id)}
-              title="فحص اتصال هذه العقدة"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#E4E8EE] bg-white text-[#525D6A] transition hover:bg-[#F5F7FA] hover:text-[#0D1117] disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isProbingThis ? 'animate-spin' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedNodeId(node.config.id)}
-              title="عرض كافة المؤشرات"
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-[#E4E8EE] bg-white px-2 text-[10.5px] font-semibold text-[#0D1117] transition hover:bg-[#F5F7FA]"
-            >
-              <Eye className="h-3 w-3" />
-              التفاصيل
-            </button>
-            <button
-              type="button"
-              disabled={isDrainingThis}
-              onClick={() => handleRequestToggleDrain(node)}
-              className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-[10.5px] font-semibold transition disabled:opacity-50 ${
-                node.draining
-                  ? 'bg-[#1D63ED] text-white hover:bg-[#1652C9]'
-                  : 'text-[#1D63ED] hover:bg-[#EEF4FF]'
-              }`}
-            >
-              {node.draining ? (
-                <>
-                  <PlayCircle className="h-3 w-3" />
-                  تفعيل
-                </>
-              ) : (
-                <>
-                  <PauseCircle className="h-3 w-3" />
-                  تفريغ
-                </>
-              )}
-            </button>
-          </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={isProbingThis}
+                onClick={() => void handleProbeSingle(node.config.id)}
+                title={tx('فحص اتصال هذه العقدة', 'Probe this node')}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#E4E8EE] bg-white text-[#525D6A] transition hover:bg-[#F5F7FA] hover:text-[#0D1117] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isProbingThis ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedNodeId(node.config.id)}
+                title={tx('عرض كافة المؤشرات', 'View all metrics')}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-[#E4E8EE] bg-white px-2 text-[10.5px] font-semibold text-[#0D1117] transition hover:bg-[#F5F7FA]"
+              >
+                <Eye className="h-3 w-3" />
+                {tx('التفاصيل', 'Details')}
+              </button>
+              <button
+                type="button"
+                disabled={isDrainingThis}
+                onClick={() => handleRequestToggleDrain(node)}
+                className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-[10.5px] font-semibold transition disabled:opacity-50 ${
+                  node.draining
+                    ? 'bg-[#1D63ED] text-white hover:bg-[#1652C9]'
+                    : 'text-[#1D63ED] hover:bg-[#EEF4FF]'
+                }`}
+              >
+                {node.draining ? (
+                  <>
+                    <PlayCircle className="h-3 w-3" />
+                    {tx('تفعيل', 'Resume')}
+                  </>
+                ) : (
+                  <>
+                    <PauseCircle className="h-3 w-3" />
+                    {tx('تفريغ', 'Drain')}
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -543,17 +630,21 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
     const isPg = kind === 'postgres';
     return (
       <div className="mt-3 overflow-x-auto rounded-xl border border-[#E4E8EE]">
-        <table className="w-full min-w-[780px] text-right text-[12px]">
+        <table className="w-full min-w-[780px] text-start text-[12px]">
           <thead className="bg-[#F8FAFC] text-[#687382]">
             <tr className="border-b border-[#EEF1F5]">
-              <th className="py-2.5 pr-3 font-medium">العقدة</th>
-              <th className="py-2.5 font-medium">الحالة</th>
-              <th className="py-2.5 font-medium">{isPg ? 'السجلات' : 'الملفات'}</th>
-              <th className="py-2.5 font-medium">الحجم</th>
-              <th className="py-2.5 font-medium">التوزيع</th>
-              <th className="py-2.5 font-medium">{isPg ? 'الاستجابة (متوسط/P95)' : 'Bucket / Region'}</th>
-              <th className="py-2.5 font-medium">القاطع</th>
-              <th className="py-2.5 pl-3 font-medium">إجراءات</th>
+              <th className="py-2.5 ps-3 text-start font-medium">{tx('العقدة', 'Node')}</th>
+              <th className="py-2.5 text-start font-medium">{tx('الحالة', 'Status')}</th>
+              <th className="py-2.5 text-start font-medium">
+                {isPg ? tx('السجلات', 'Records') : tx('الملفات', 'Files')}
+              </th>
+              <th className="py-2.5 text-start font-medium">{tx('الحجم', 'Size')}</th>
+              <th className="py-2.5 text-start font-medium">{tx('التوزيع', 'Distribution')}</th>
+              <th className="py-2.5 text-start font-medium">
+                {isPg ? tx('الاستجابة (متوسط/P95)', 'Latency (Avg/P95)') : 'Bucket / Region'}
+              </th>
+              <th className="py-2.5 text-start font-medium">{tx('القاطع', 'Breaker')}</th>
+              <th className="py-2.5 pe-3 text-start font-medium">{tx('إجراءات', 'Actions')}</th>
             </tr>
           </thead>
           <tbody className="bg-white">
@@ -564,7 +655,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
               const isDrainingThis = drainingNodeId === node.config.id;
               return (
                 <tr key={node.config.id} className="border-b border-[#F5F7FA] last:border-b-0 hover:bg-[#F8FAFC]">
-                  <td className="py-2.5 pr-3">
+                  <td className="py-2.5 ps-3">
                     <div className="flex items-center gap-1.5">
                       <span className="rounded bg-[#EEF4FF] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1D63ED]">
                         #{node.config.envSlot ?? node.config.slotIndex}
@@ -578,7 +669,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                   <td className="py-2.5">
                     <span className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold ${meta.badgeClass}`}>
                       <StatusIcon className="h-3 w-3" />
-                      {meta.shortLabel}
+                      {isEn ? meta.shortLabelEn : meta.shortLabel}
                     </span>
                   </td>
                   <td className="py-2.5 font-semibold text-[#0D1117] tabular-nums">
@@ -610,19 +701,19 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                   <td className="py-2.5">
                     <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${CIRCUIT_STATE_META[node.circuitBreaker.state].className}`}>
                       {node.circuitBreaker.state === 'closed'
-                        ? 'مغلق'
+                        ? tx('مغلق', 'Closed')
                         : node.circuitBreaker.state === 'open'
-                          ? 'مفتوح'
-                          : 'تعافي'}
+                          ? tx('مفتوح', 'Open')
+                          : tx('تعافي', 'Probing')}
                     </span>
                   </td>
-                  <td className="py-2.5 pl-3">
+                  <td className="py-2.5 pe-3">
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
                         disabled={isProbingThis}
                         onClick={() => void handleProbeSingle(node.config.id)}
-                        title="فحص الاتصال"
+                        title={tx('فحص الاتصال', 'Probe connection')}
                         className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#E4E8EE] bg-white text-[#525D6A] hover:bg-[#F5F7FA] disabled:opacity-50"
                       >
                         <RefreshCw className={`h-3.5 w-3.5 ${isProbingThis ? 'animate-spin' : ''}`} />
@@ -632,7 +723,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                         onClick={() => setSelectedNodeId(node.config.id)}
                         className="inline-flex h-7 items-center gap-1 rounded-md border border-[#E4E8EE] bg-white px-2 text-[10.5px] font-semibold text-[#0D1117] hover:bg-[#F5F7FA]"
                       >
-                        تفاصيل
+                        {tx('تفاصيل', 'Details')}
                       </button>
                       <button
                         type="button"
@@ -644,7 +735,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                             : 'text-[#1D63ED] hover:bg-[#EEF4FF]'
                         }`}
                       >
-                        {node.draining ? 'تفعيل' : 'تفريغ'}
+                        {node.draining ? tx('تفعيل', 'Resume') : tx('تفريغ', 'Drain')}
                       </button>
                     </div>
                   </td>
@@ -668,24 +759,36 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                 <Database className="h-4 w-4" />
               </span>
               <h2 className="text-[15px] font-bold text-[#0D1117]">
-                إدارة قواعد البيانات والتوزيع الأفقي
+                {tx('إدارة قواعد البيانات والتوزيع الأفقي', 'Database & Sharding Management')}
               </h2>
               <span className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${modeMeta.className}`}>
-                {loading && !overview ? 'جاري التحقق...' : modeMeta.label}
+                {loading && !overview ? tx('جاري التحقق...', 'Checking...') : modeMeta.label}
               </span>
               {overview && (
                 <span className="rounded-md border border-[#C8DAFC] bg-[#EEF4FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#1D63ED]">
-                  {overview.configSource === 'storage_config' ? 'STORAGE_CONFIG (JSON)' : 'غير مُعد'}
+                  {overview.configSource === 'storage_config'
+                    ? 'STORAGE_CONFIG (JSON)'
+                    : tx('غير مُعد', 'Not configured')}
                 </span>
               )}
             </div>
             <p className="mt-1.5 text-[12px] text-[#525D6A]">
-              مراقبة موحّدة لجميع قواعد PostgreSQL ومستودعات Object Storage المقروءة حصرياً من{' '}
-              <span className="font-mono font-semibold text-[#0D1117]">STORAGE_CONFIG</span>{' '}
-              دون عرض أي كلمات مرور أو مفاتيح سرية.
+              {isEn ? (
+                <>
+                  Unified monitoring for all PostgreSQL databases and Object Storage buckets loaded from{' '}
+                  <span className="font-mono font-semibold text-[#0D1117]">STORAGE_CONFIG</span>{' '}
+                  without exposing credentials.
+                </>
+              ) : (
+                <>
+                  مراقبة موحّدة لجميع قواعد PostgreSQL ومستودعات Object Storage المقروءة حصرياً من{' '}
+                  <span className="font-mono font-semibold text-[#0D1117]">STORAGE_CONFIG</span>{' '}
+                  دون عرض أي كلمات مرور أو مفاتيح سرية.
+                </>
+              )}
               {overview?.generatedAt && (
-                <span className="mr-2 text-[11px] text-[#687382]">
-                  (آخر تحديث: {formatTime(overview.generatedAt)})
+                <span className="ms-2 text-[11px] text-[#687382]">
+                  ({tx('آخر تحديث:', 'Updated:')} {formatTime(overview.generatedAt)})
                 </span>
               )}
             </p>
@@ -699,7 +802,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E8EE] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0D1117] transition hover:bg-[#F5F7FA] disabled:opacity-50"
             >
               <ShieldCheck className={`h-3.5 w-3.5 text-[#1D63ED] ${validatingConfig ? 'animate-pulse' : ''}`} />
-              التحقق من الإعدادات
+              {tx('التحقق من الإعدادات', 'Validate config')}
             </button>
             <button
               type="button"
@@ -708,13 +811,13 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D63ED] px-3 py-1.5 text-[12px] font-semibold text-white transition hover:bg-[#1652C9] disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${probingAll ? 'animate-spin' : ''}`} />
-              فحص الاتصال الشامل
+              {tx('فحص الاتصال الشامل', 'Probe all nodes')}
             </button>
             <button
               type="button"
               onClick={() => void loadOverview()}
               disabled={loading}
-              aria-label="تحديث البيانات"
+              aria-label={tx('تحديث البيانات', 'Refresh data')}
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E4E8EE] bg-white text-[#525D6A] transition hover:bg-[#F5F7FA] hover:text-[#0D1117] disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -734,7 +837,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
               onClick={() => void loadOverview()}
               className="rounded-md border border-[#E5B8B3] bg-white px-2.5 py-1 text-[11.5px] font-semibold hover:bg-[#FFF8F7]"
             >
-              إعادة المحاولة
+              {tx('إعادة المحاولة', 'Retry')}
             </button>
           </div>
         )}
@@ -743,7 +846,9 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
         <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <div className="rounded-xl border border-[#EEF1F5] bg-[#F8FAFC] p-3">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-medium text-[#525D6A]">قواعد PostgreSQL</span>
+              <span className="text-[11px] font-medium text-[#525D6A]">
+                {tx('قواعد PostgreSQL', 'PostgreSQL DBs')}
+              </span>
               <GitBranch className="h-3.5 w-3.5 text-[#1D63ED]" />
             </div>
             <p className="mt-1 text-[20px] font-bold text-[#0D1117] tabular-nums">
@@ -751,7 +856,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
               <span className="text-[13px] font-medium text-[#687382]"> / {pgNodes.length}</span>
             </p>
             <p className="mt-0.5 text-[10.5px] text-[#687382] tabular-nums">
-              {formatBytes(pgTotalBytes)} · {pgTotalRecords.toLocaleString('en-US')} سجل
+              {formatBytes(pgTotalBytes)} · {pgTotalRecords.toLocaleString('en-US')} {tx('سجل', 'records')}
             </p>
           </div>
 
@@ -765,26 +870,31 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
               <span className="text-[13px] font-medium text-[#687382]"> / {osNodes.length}</span>
             </p>
             <p className="mt-0.5 text-[10.5px] text-[#687382] tabular-nums">
-              {formatBytes(osTotalBytes)} · {osTotalFiles.toLocaleString('en-US')} ملف
+              {formatBytes(osTotalBytes)} · {osTotalFiles.toLocaleString('en-US')} {tx('ملف', 'files')}
             </p>
           </div>
 
           <div className="rounded-xl border border-[#EEF1F5] bg-[#F8FAFC] p-3">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-medium text-[#525D6A]">سجل المواقع (Registry)</span>
+              <span className="text-[11px] font-medium text-[#525D6A]">
+                {tx('سجل المواقع (Registry)', 'Shard Registry')}
+              </span>
               <Activity className="h-3.5 w-3.5 text-[#1D63ED]" />
             </div>
             <p className="mt-1 text-[20px] font-bold text-[#0D1117] tabular-nums">
               {(overview?.registryStats.cachedEntries ?? 0).toLocaleString('en-US')}
             </p>
             <p className="mt-0.5 text-[10.5px] text-[#687382] tabular-nums">
-              نسخ: {overview?.registryStats.replicationFactor ?? 0} · عقد: {overview?.registryStats.persistentBackendNodes ?? 0}
+              {tx('نسخ:', 'Replicas:')} {overview?.registryStats.replicationFactor ?? 0} ·{' '}
+              {tx('عقد:', 'Nodes:')} {overview?.registryStats.persistentBackendNodes ?? 0}
             </p>
           </div>
 
           <div className="rounded-xl border border-[#EEF1F5] bg-[#F8FAFC] p-3">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-medium text-[#525D6A]">صحة التشغيل</span>
+              <span className="text-[11px] font-medium text-[#525D6A]">
+                {tx('صحة التشغيل', 'Runtime health')}
+              </span>
               <ShieldAlert
                 className={`h-3.5 w-3.5 ${
                   openCircuitCount > 0 || (overview?.pendingJournalOps ?? 0) > 0
@@ -795,11 +905,15 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
             </div>
             <p className="mt-1 text-[20px] font-bold text-[#0D1117] tabular-nums">
               {openCircuitCount === 0 && (overview?.pendingJournalOps ?? 0) === 0
-                ? 'مستقرة'
-                : `${openCircuitCount + (overview?.pendingJournalOps ?? 0)} تنبيه`}
+                ? tx('مستقرة', 'Healthy')
+                : tx(
+                    `${openCircuitCount + (overview?.pendingJournalOps ?? 0)} تنبيه`,
+                    `${openCircuitCount + (overview?.pendingJournalOps ?? 0)} alerts`
+                  )}
             </p>
             <p className="mt-0.5 text-[10.5px] text-[#687382] tabular-nums">
-              Journal معلق: {overview?.pendingJournalOps ?? 0} · قواطع مفتوحة: {openCircuitCount}
+              {tx('Journal معلق:', 'Pending journal:')} {overview?.pendingJournalOps ?? 0} ·{' '}
+              {tx('قواطع مفتوحة:', 'Open breakers:')} {openCircuitCount}
             </p>
           </div>
         </div>
@@ -820,18 +934,27 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
             <button
               type="button"
               onClick={() => setDiagnosticsExpanded(!showDiagnostics)}
-              className="flex w-full flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-right font-semibold"
+              className="flex w-full flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-start font-semibold"
             >
               <div className="flex items-center gap-2">
                 <Info className="h-3.5 w-3.5 shrink-0" />
                 <span>
                   {!activeConfigStatus.present
-                    ? 'STORAGE_CONFIG غير مضبوط بعد'
+                    ? tx('STORAGE_CONFIG غير مضبوط بعد', 'STORAGE_CONFIG is not configured yet')
                     : activeConfigStatus.valid
-                      ? `التحقق من STORAGE_CONFIG: صالح (${activeConfigStatus.totalEndpoints} مورد نشط)`
-                      : 'التحقق من STORAGE_CONFIG: توجد أخطاء أو إعدادات ناقصة'}
+                      ? tx(
+                          `التحقق من STORAGE_CONFIG: صالح (${activeConfigStatus.totalEndpoints} مورد نشط)`,
+                          `STORAGE_CONFIG validation: valid (${activeConfigStatus.totalEndpoints} active endpoints)`
+                        )
+                      : tx(
+                          'التحقق من STORAGE_CONFIG: توجد أخطاء أو إعدادات ناقصة',
+                          'STORAGE_CONFIG validation: errors or missing settings found'
+                        )}
                   {activeConfigStatus.diagnostics.length > 0 &&
-                    ` · ${activeConfigStatus.diagnostics.length} ملاحظة`}
+                    tx(
+                      ` · ${activeConfigStatus.diagnostics.length} ملاحظة`,
+                      ` · ${activeConfigStatus.diagnostics.length} notes`
+                    )}
                 </span>
               </div>
               <div className="flex items-center gap-2 font-mono text-[10.5px]">
@@ -868,7 +991,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
       {/* 2. Clean Sub-Tab Navigation */}
       <nav
         className="flex items-center gap-1 overflow-x-auto rounded-xl border border-[#E4E8EE] bg-white p-1.5"
-        aria-label="أقسام إدارة قواعد البيانات"
+        aria-label={tx('أقسام إدارة قواعد البيانات', 'Database management sections')}
       >
         {SUB_TABS.map((tab) => {
           const Icon = tab.icon;
@@ -885,7 +1008,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
-              <span>{tab.label}</span>
+              <span>{isEn ? tab.labelEn : tab.label}</span>
               {tab.id === 'nodes' && (
                 <span
                   className={`rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
@@ -933,14 +1056,16 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[12px] font-bold text-[#0D1117]">
-                        {meta?.label ?? pool.spec.labelAr}
+                        {meta ? (isEn ? meta.labelEn : meta.label) : pool.spec.labelAr}
                       </span>
                       <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#525D6A]">
-                        {pool.healthyNodes}/{pool.totalConfiguredNodes} صحية
+                        {pool.healthyNodes}/{pool.totalConfiguredNodes} {tx('صحية', 'healthy')}
                       </span>
                     </div>
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#687382] tabular-nums">
-                      <span>{pool.totalRecords.toLocaleString('en-US')} سجل</span>
+                      <span>
+                        {pool.totalRecords.toLocaleString('en-US')} {tx('سجل', 'records')}
+                      </span>
                       <span>{formatBytes(pool.totalBytes)}</span>
                       <span>VNodes: {pool.virtualShardsTotal}</span>
                     </div>
@@ -954,13 +1079,13 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E4E8EE] bg-white px-3.5 py-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
-                <Search className="pointer-events-none absolute right-2.5 top-2 h-3.5 w-3.5 text-[#687382]" />
+                <Search className="pointer-events-none absolute start-2.5 top-2 h-3.5 w-3.5 text-[#687382]" />
                 <input
                   type="text"
                   value={nodeSearch}
                   onChange={(e) => setNodeSearch(e.target.value)}
-                  placeholder="بحث باسم العقدة أو النطاق أو Bucket..."
-                  className="w-60 rounded-lg border border-[#E4E8EE] bg-white py-1.5 pr-8 pl-2.5 text-[12px] text-[#0D1117]"
+                  placeholder={tx('بحث باسم العقدة أو النطاق أو Bucket...', 'Search by node, host, or bucket...')}
+                  className="w-60 rounded-lg border border-[#E4E8EE] bg-white py-1.5 pe-2.5 ps-8 text-[12px] text-[#0D1117]"
                 />
               </div>
               <select
@@ -970,11 +1095,11 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                 }
                 className="rounded-lg border border-[#E4E8EE] bg-white px-2.5 py-1.5 text-[12px] text-[#0D1117]"
               >
-                <option value="all">جميع الحالات</option>
-                <option value="healthy">صحية ومتاحة</option>
-                <option value="degraded">أداء متراجع</option>
-                <option value="draining">وضع التفريغ</option>
-                <option value="offline">متوقفة / قاطع مفتوح</option>
+                <option value="all">{tx('جميع الحالات', 'All statuses')}</option>
+                <option value="healthy">{tx('صحية ومتاحة', 'Healthy & online')}</option>
+                <option value="degraded">{tx('أداء متراجع', 'Degraded')}</option>
+                <option value="draining">{tx('وضع التفريغ', 'Draining')}</option>
+                <option value="offline">{tx('متوقفة / قاطع مفتوح', 'Offline / Breaker open')}</option>
               </select>
             </div>
 
@@ -989,7 +1114,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                 }`}
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
-                بطاقات
+                {tx('بطاقات', 'Cards')}
               </button>
               <button
                 type="button"
@@ -1001,7 +1126,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                 }`}
               >
                 <List className="h-3.5 w-3.5" />
-                جدول
+                {tx('جدول', 'Table')}
               </button>
             </div>
           </div>
@@ -1016,17 +1141,20 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-[14px] font-bold text-[#0D1117]">
-                      قواعد بيانات PostgreSQL
+                      {tx('قواعد بيانات PostgreSQL', 'PostgreSQL Databases')}
                     </h3>
                     <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 font-mono text-[10.5px] text-[#525D6A]">
                       STORAGE_CONFIG.database
                     </span>
                     <span className="text-[11px] text-[#687382] tabular-nums">
-                      {pgWritableCount} متاحة للكتابة
+                      {tx(`${pgWritableCount} متاحة للكتابة`, `${pgWritableCount} writable`)}
                     </span>
                   </div>
                   <p className="text-[11.5px] text-[#687382]">
-                    تشارك أفقياً في حفظ بيانات الموقع ولوحة التحكم مع عزل النطاقات عبر Shard Registry.
+                    {tx(
+                      'تشارك أفقياً في حفظ بيانات الموقع ولوحة التحكم مع عزل النطاقات عبر Shard Registry.',
+                      'Horizontally shards site and admin panel data with domain isolation via Shard Registry.'
+                    )}
                   </p>
                 </div>
               </div>
@@ -1040,7 +1168,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E8EE] bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-[#0D1117] transition hover:bg-[#F5F7FA] disabled:opacity-50"
               >
                 <Scale className="h-3.5 w-3.5 text-[#1D63ED]" />
-                خطة توزيع تجريبية
+                {tx('خطة توزيع تجريبية', 'Dry-run rebalance')}
               </button>
             </div>
 
@@ -1055,8 +1183,14 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
             ) : (
               <div className="mt-3 rounded-lg border border-dashed border-[#D7DEE8] bg-[#F8FAFC] p-6 text-center text-[12px] text-[#687382]">
                 {pgNodes.length > 0
-                  ? 'لا توجد قواعد PostgreSQL مطابقة لعوامل التصفية الحالية.'
-                  : 'لم يتم اكتشاف أي قاعدة PostgreSQL نشطة داخل STORAGE_CONFIG.database. أضف DATABASE_URL1 وDATABASE_URL2 داخل JSON ثم أعد التشغيل.'}
+                  ? tx(
+                      'لا توجد قواعد PostgreSQL مطابقة لعوامل التصفية الحالية.',
+                      'No PostgreSQL nodes match the current filters.'
+                    )
+                  : tx(
+                      'لم يتم اكتشاف أي قاعدة PostgreSQL نشطة داخل STORAGE_CONFIG.database. أضف DATABASE_URL1 وDATABASE_URL2 داخل JSON ثم أعد التشغيل.',
+                      'No active PostgreSQL database found in STORAGE_CONFIG.database. Add DATABASE_URL1 / DATABASE_URL2 and restart.'
+                    )}
               </div>
             )}
 
@@ -1064,7 +1198,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
               <div className="mt-3 space-y-1.5 rounded-lg border border-[#F5C7C2] bg-[#FFF8F7] p-3 text-[11px] text-[#B42318]">
                 {inactivePgSlots.map((slot) => (
                   <p key={slot.envKey}>
-                    • <strong>#{slot.slot} ({slot.envKey})</strong>: {slot.errorAr ?? 'غير صالح'}
+                    • <strong>#{slot.slot} ({slot.envKey})</strong>: {slot.errorAr ?? tx('غير صالح', 'Invalid')}
                   </p>
                 ))}
               </div>
@@ -1081,17 +1215,20 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-[14px] font-bold text-[#0D1117]">
-                      مستودعات Object Storage
+                      {tx('مستودعات Object Storage', 'Object Storage Buckets')}
                     </h3>
                     <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 font-mono text-[10.5px] text-[#525D6A]">
                       STORAGE_CONFIG.object_storage
                     </span>
                     <span className="text-[11px] text-[#687382] tabular-nums">
-                      {osWritableCount} متاحة للرفع
+                      {tx(`${osWritableCount} متاحة للرفع`, `${osWritableCount} writable`)}
                     </span>
                   </div>
                   <p className="text-[11.5px] text-[#687382]">
-                    كل مستودع مستقل بحقوله الخمسة ويتم تتبع موقع كل ملف مع إزالة التكرار ببصمة SHA-256.
+                    {tx(
+                      'كل مستودع مستقل بحقوله الخمسة ويتم تتبع موقع كل ملف مع إزالة التكرار ببصمة SHA-256.',
+                      'Each bucket is configured independently with SHA-256 deduplication and location tracking.'
+                    )}
                   </p>
                 </div>
               </div>
@@ -1105,7 +1242,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E8EE] bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-[#0D1117] transition hover:bg-[#F5F7FA] disabled:opacity-50"
               >
                 <Scale className="h-3.5 w-3.5 text-[#1D63ED]" />
-                خطة توزيع تجريبية
+                {tx('خطة توزيع تجريبية', 'Dry-run rebalance')}
               </button>
             </div>
 
@@ -1120,8 +1257,14 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
             ) : (
               <div className="mt-3 rounded-lg border border-dashed border-[#D7DEE8] bg-[#F8FAFC] p-6 text-center text-[12px] text-[#687382]">
                 {osNodes.length > 0
-                  ? 'لا توجد مستودعات Object Storage مطابقة لعوامل التصفية الحالية.'
-                  : 'لم يتم اكتشاف أي مستودع Object Storage نشط داخل STORAGE_CONFIG.object_storage. أضف OBJECT_STORAGE1 بحقوله الخمسة داخل JSON ثم أعد التشغيل.'}
+                  ? tx(
+                      'لا توجد مستودعات Object Storage مطابقة لعوامل التصفية الحالية.',
+                      'No Object Storage buckets match the current filters.'
+                    )
+                  : tx(
+                      'لم يتم اكتشاف أي مستودع Object Storage نشط داخل STORAGE_CONFIG.object_storage. أضف OBJECT_STORAGE1 بحقوله الخمسة داخل JSON ثم أعد التشغيل.',
+                      'No active Object Storage bucket found in STORAGE_CONFIG.object_storage. Add OBJECT_STORAGE1 and restart.'
+                    )}
               </div>
             )}
 
@@ -1130,7 +1273,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                 {inactiveOsSlots.map((slot) => (
                   <p key={slot.envKey}>
                     • <strong>#{slot.slot} ({slot.envKey})</strong>:{' '}
-                    {slot.errorAr ?? (slot.enabled ? 'غير مكتمل' : 'معطّل يدوياً (false)')}
+                    {slot.errorAr ?? (slot.enabled ? tx('غير مكتمل', 'Incomplete') : tx('معطّل يدوياً (false)', 'Manually disabled (false)'))}
                   </p>
                 ))}
               </div>
@@ -1200,12 +1343,26 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
               </span>
               <div>
                 <h4 className="text-[14.5px] font-bold text-[#0D1117]">
-                  تحذير: آخر عقدة متاحة للكتابة
+                  {tx('تحذير: آخر عقدة متاحة للكتابة', 'Warning: last writable node')}
                 </h4>
                 <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#525D6A]">
-                  العقدة <span className="font-mono font-bold text-[#0D1117]">{pendingDrainNode.config.envKey}</span> هي آخر عقدة متاحة حالياً لاستقبال{' '}
-                  {pendingDrainNode.config.backendKind === 'postgres' ? 'الكتابة في قواعد PostgreSQL' : 'رفع الملفات إلى Object Storage'}.
-                  تفعيل وضع التفريغ سيوقف عمليات الكتابة الجديدة مؤقتاً حتى إعادة تفعيلها أو إضافة عقدة أخرى.
+                  {isEn ? (
+                    <>
+                      Node <span className="font-mono font-bold text-[#0D1117]">{pendingDrainNode.config.envKey}</span> is the last available node for{' '}
+                      {pendingDrainNode.config.backendKind === 'postgres'
+                        ? 'PostgreSQL writes'
+                        : 'Object Storage uploads'}
+                      . Enabling drain mode will pause new writes until it is resumed or another node is added.
+                    </>
+                  ) : (
+                    <>
+                      العقدة <span className="font-mono font-bold text-[#0D1117]">{pendingDrainNode.config.envKey}</span> هي آخر عقدة متاحة حالياً لاستقبال{' '}
+                      {pendingDrainNode.config.backendKind === 'postgres'
+                        ? 'الكتابة في قواعد PostgreSQL'
+                        : 'رفع الملفات إلى Object Storage'}
+                      . تفعيل وضع التفريغ سيوقف عمليات الكتابة الجديدة مؤقتاً حتى إعادة تفعيلها أو إضافة عقدة أخرى.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -1215,7 +1372,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                 onClick={() => setPendingDrainNode(null)}
                 className="rounded-lg border border-[#E4E8EE] bg-white px-3.5 py-1.5 text-[12px] font-semibold text-[#525D6A] hover:bg-[#F5F7FA]"
               >
-                إلغاء
+                {tx('إلغاء', 'Cancel')}
               </button>
               <button
                 type="button"
@@ -1226,7 +1383,7 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
                 }}
                 className="rounded-lg bg-[#B45309] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[#92400E]"
               >
-                متابعة وتفعيل التفريغ
+                {tx('متابعة وتفعيل التفريغ', 'Continue & drain')}
               </button>
             </div>
           </div>

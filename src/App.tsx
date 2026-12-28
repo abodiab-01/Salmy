@@ -12,41 +12,79 @@ import {
 } from './data/numioData';
 import { ApiUser, SiteConfig, fetchSiteConfig, logoutWithApi, restoreSession } from './lib/api';
 import { clearAttachmentBlobCache } from './components/MessageAttachment';
+import { useLanguage } from './lib/i18n';
 
 const NUMBER_SEGMENTS = [
   {
     id: 'prefix',
     digits: '011',
     label: 'البادئة الرقمية',
+    labelEn: 'Network prefix',
     detail: 'تميّز شبكة Salmy وتمنحك هوية منظّمة بدلاً من كشف رقم هاتفك الشخصي.',
+    detailEn: 'Identifies the Salmy network and gives you a structured ID instead of exposing your personal phone number.',
   },
   {
     id: 'routing',
     digits: '8826',
     label: 'معرّف التوجيه',
+    labelEn: 'Routing ID',
     detail: 'يوصل رسائلك ومكالماتك الصوتية والمرئية مباشرة إلى أجهزتك المتصلة لحظياً.',
+    detailEn: 'Routes your messages and voice/video calls straight to your connected devices in real time.',
   },
   {
     id: 'signature',
     digits: '5411',
     label: 'البصمة الفريدة',
+    labelEn: 'Unique signature',
     detail: 'يضمن فرادة رقمك بالكامل ويسمح بإضافتك فوراً عبر مسح رمز QR أو لوحة الأرقام.',
+    detailEn: 'Guarantees your number is unique and lets others add you instantly via QR scan or dialpad.',
   },
 ] as const;
 
 const SECURITY_LINES = [
-  { title: 'كلمة مرور اختيارية', meta: 'أضفها أثناء التسجيل أو لاحقاً من حسابك' },
-  { title: 'تحقق ثنائي TOTP', meta: 'حماية إضافية متوافقة مع تطبيقات المصادقة' },
-  { title: 'حظر وتحكم فوري', meta: 'إدارة كاملة لمن يستطيع مراسلتك أو الاتصال بك' },
+  {
+    title: 'كلمة مرور اختيارية',
+    titleEn: 'Optional password',
+    meta: 'أضفها أثناء التسجيل أو لاحقاً من حسابك',
+    metaEn: 'Add it during signup or later from your account',
+  },
+  {
+    title: 'تحقق ثنائي TOTP',
+    titleEn: 'TOTP two-factor auth',
+    meta: 'حماية إضافية متوافقة مع تطبيقات المصادقة',
+    metaEn: 'Extra protection compatible with authenticator apps',
+  },
+  {
+    title: 'حظر وتحكم فوري',
+    titleEn: 'Instant block & control',
+    meta: 'إدارة كاملة لمن يستطيع مراسلتك أو الاتصال بك',
+    metaEn: 'Full control over who can message or call you',
+  },
 ];
 
 const COMPARISON_ROWS = [
-  { label: 'الهوية', value: 'رقم Salmy من 11 رقماً بدون شريحة SIM' },
-  { label: 'البداية', value: 'حساب فارغ تماماً بلا محادثات تجريبية أو إعلانات' },
-  { label: 'الوصول', value: 'الويب · الهاتف · سطح المكتب بمزامنة مباشرة' },
+  {
+    label: 'الهوية',
+    labelEn: 'Identity',
+    value: 'رقم Salmy من 11 رقماً بدون شريحة SIM',
+    valueEn: '11-digit Salmy number with no SIM card',
+  },
+  {
+    label: 'البداية',
+    labelEn: 'Fresh start',
+    value: 'حساب فارغ تماماً بلا محادثات تجريبية أو إعلانات',
+    valueEn: 'A clean account with no demo chats or ads',
+  },
+  {
+    label: 'الوصول',
+    labelEn: 'Access',
+    value: 'الويب · الهاتف · سطح المكتب بمزامنة مباشرة',
+    valueEn: 'Web · Mobile · Desktop with live sync',
+  },
 ];
 
 export default function App() {
+  const { isEn, tx } = useLanguage();
   const [authOpen, setAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<AuthMode>('signup');
   const [infoModal, setInfoModal] = useState<InfoModalType | null>(null);
@@ -158,7 +196,7 @@ export default function App() {
     return (
       <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center gap-3 bg-[#080B12] text-white">
         <NumioLogo variant="light" />
-        <p className="text-[12.5px] text-white/60">جاري استعادة جلستك...</p>
+        <p className="text-[12.5px] text-white/60">{tx('جاري استعادة جلستك...', 'Restoring your session...')}</p>
       </div>
     );
   }
@@ -197,10 +235,15 @@ export default function App() {
           <div className="mt-5 flex justify-center">
             <NumioLogo size="sm" variant="light" />
           </div>
-          <h1 className="mt-4 text-[20px] font-bold text-white">الموقع قيد الصيانة مؤقتاً</h1>
+          <h1 className="mt-4 text-[20px] font-bold text-white">
+            {tx('الموقع قيد الصيانة مؤقتاً', 'Temporarily under maintenance')}
+          </h1>
           <p className="mt-2 text-[13.5px] leading-[1.7] text-white/70">
             {siteConfig.siteNotice?.trim() ||
-              'نجري حالياً تحسينات سريعة على الخدمة. يرجى العودة خلال لحظات.'}
+              tx(
+                'نجري حالياً تحسينات سريعة على الخدمة. يرجى العودة خلال لحظات.',
+                'We are making quick improvements to the service. Please check back shortly.'
+              )}
           </p>
           <div className="mt-6 flex items-center justify-center gap-2.5">
             {activeUser ? (
@@ -209,7 +252,7 @@ export default function App() {
                 onClick={() => void handleLogout()}
                 className="h-10 rounded-lg border border-white/20 px-5 text-[13px] font-medium text-white hover:bg-white/10"
               >
-                تسجيل الخروج
+                {tx('تسجيل الخروج', 'Sign out')}
               </button>
             ) : (
               <button
@@ -217,7 +260,7 @@ export default function App() {
                 onClick={() => openAuth('login')}
                 className="h-10 rounded-lg bg-[#1D63ED] px-5 text-[13px] font-semibold text-white hover:bg-[#1652C9]"
               >
-                تسجيل الدخول
+                {tx('تسجيل الدخول', 'Sign in')}
               </button>
             )}
           </div>
@@ -254,7 +297,7 @@ export default function App() {
           <a
             href="#top"
             className="shrink-0 whitespace-nowrap focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4"
-            aria-label="Salmy الرئيسية"
+            aria-label={tx('Salmy الرئيسية', 'Salmy Home')}
           >
             <NumioLogo size="sm" variant="light" />
           </a>
@@ -262,32 +305,32 @@ export default function App() {
           {/* Zone 2: Concise single-line navigation links with crisp underline hover */}
           <nav
             className="hidden items-center gap-6 text-[12.5px] font-medium text-white/70 md:flex"
-            aria-label="التنقل الرئيسي"
+            aria-label={tx('التنقل الرئيسي', 'Main navigation')}
           >
             <a
               href="#identity"
               className="relative shrink-0 whitespace-nowrap py-1 transition-colors hover:text-white after:absolute after:inset-x-0 after:-bottom-0.5 after:h-px after:origin-center after:scale-x-0 after:bg-[#3B82FF] after:transition-transform after:duration-150 hover:after:scale-x-100"
             >
-              الهوية
+              {tx('الهوية', 'Identity')}
             </a>
             <a
               href="#capabilities"
               className="relative shrink-0 whitespace-nowrap py-1 transition-colors hover:text-white after:absolute after:inset-x-0 after:-bottom-0.5 after:h-px after:origin-center after:scale-x-0 after:bg-[#3B82FF] after:transition-transform after:duration-150 hover:after:scale-x-100"
             >
-              القدرات
+              {tx('القدرات', 'Features')}
             </a>
             <a
               href="#privacy"
               className="relative shrink-0 whitespace-nowrap py-1 transition-colors hover:text-white after:absolute after:inset-x-0 after:-bottom-0.5 after:h-px after:origin-center after:scale-x-0 after:bg-[#3B82FF] after:transition-transform after:duration-150 hover:after:scale-x-100"
             >
-              الخصوصية
+              {tx('الخصوصية', 'Privacy')}
             </a>
             <button
               type="button"
               onClick={() => setInfoModal('download')}
               className="relative shrink-0 whitespace-nowrap py-1 transition-colors hover:text-white after:absolute after:inset-x-0 after:-bottom-0.5 after:h-px after:origin-center after:scale-x-0 after:bg-[#3B82FF] after:transition-transform after:duration-150 hover:after:scale-x-100"
             >
-              التحميل
+              {tx('التحميل', 'Download')}
             </button>
           </nav>
 
@@ -298,14 +341,14 @@ export default function App() {
               onClick={() => openAuth('login')}
               className="hidden h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-white/14 px-3 text-[12px] font-medium text-white/88 transition-colors duration-150 hover:border-white/32 hover:bg-white/[0.08] hover:text-white sm:inline-flex"
             >
-              دخول
+              {tx('دخول', 'Sign in')}
             </button>
             <button
               type="button"
               onClick={() => openAuth('signup')}
               className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-[#1D63ED] px-3.5 text-[12px] font-semibold text-white transition-colors duration-150 hover:bg-[#1652C9]"
             >
-              ابدأ الآن
+              {tx('ابدأ الآن', 'Get started')}
             </button>
           </div>
         </div>
@@ -317,15 +360,15 @@ export default function App() {
           {!heroImgFailed && (
             <img
               src={HERO_MONOLITH_IMAGE}
-              alt="هاتف Salmy على حجر بازلتي داكن بإضاءة زرقاء هادئة"
+              alt={tx('هاتف Salmy على حجر بازلتي داكن بإضاءة زرقاء هادئة', 'Salmy phone resting on dark basalt stone with soft blue lighting')}
               referrerPolicy="no-referrer"
               onError={() => setHeroImgFailed(true)}
-              className="absolute inset-0 h-full w-full object-cover object-left opacity-80 sm:opacity-90"
+              className={`absolute inset-0 h-full w-full object-cover opacity-80 sm:opacity-90 ${isEn ? 'object-right' : 'object-left'}`}
             />
           )}
-          {/* Measured directional scrim ensuring sharp legibility on RTL right side */}
+          {/* Measured directional scrim ensuring sharp legibility on start side */}
           <div
-            className="absolute inset-0 bg-gradient-to-l from-[#080B12] via-[#080B12]/88 to-[#080B12]/30"
+            className={`absolute inset-0 ${isEn ? 'bg-gradient-to-r' : 'bg-gradient-to-l'} from-[#080B12] via-[#080B12]/88 to-[#080B12]/30`}
             aria-hidden="true"
           />
           <div
@@ -337,16 +380,18 @@ export default function App() {
           <div className="relative z-10 w-full px-4 py-12 sm:px-6 lg:px-10 lg:py-16 xl:px-12">
             <div className="max-w-[580px]">
               <p className="text-[12px] font-medium text-[#60A5FA]">
-                تواصل فوري بدون رقم هاتف حقيقي
+                {tx('تواصل فوري بدون رقم هاتف حقيقي', 'Instant messaging with no real phone number')}
               </p>
 
               <h1 className="mt-3 max-w-[16ch] text-balance text-[clamp(1.9rem,4vw,3.35rem)] font-bold leading-[1.12] tracking-[-0.025em] text-white">
-                تواصلك بهوية واحدة من 11 رقماً.
+                {tx('تواصلك بهوية واحدة من 11 رقماً.', 'One 11-digit identity for every conversation.')}
               </h1>
 
               <p className="mt-4 max-w-[46ch] text-[13.5px] leading-[1.7] text-white/74 sm:text-[14.5px]">
-                رسائل لحظية، مكالمات صوتية ومرئية، وإضافة جهات الاتصال عبر مسح QR — بدون شريحة
-                SIM وبدون إعلانات أو محادثات افتراضية.
+                {tx(
+                  'رسائل لحظية، مكالمات صوتية ومرئية، وإضافة جهات الاتصال عبر مسح QR — بدون شريحة SIM وبدون إعلانات أو محادثات افتراضية.',
+                  'Real-time messages, voice and video calls, and instant QR contact adding — no SIM card, no ads, and no demo chats.'
+                )}
               </p>
 
               <div className="mt-6 flex flex-wrap items-center gap-2.5">
@@ -355,15 +400,15 @@ export default function App() {
                   onClick={() => openAuth('signup')}
                   className="inline-flex h-10 min-w-[148px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#1D63ED] px-4.5 text-[13px] font-semibold text-white transition-colors duration-150 hover:bg-[#1652C9]"
                 >
-                  <span>أنشئ رقمك مجاناً</span>
-                  <ArrowUpLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tx('أنشئ رقمك مجاناً', 'Claim your free number')}</span>
+                  <ArrowUpLeft className={`h-3.5 w-3.5 ${isEn ? 'rotate-90' : ''}`} aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   onClick={() => openAuth('login')}
                   className="inline-flex h-10 min-w-[126px] shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-white/22 bg-white/[0.04] px-4.5 text-[13px] font-medium text-white transition-colors duration-150 hover:border-white/40 hover:bg-white/[0.1]"
                 >
-                  تسجيل الدخول
+                  {tx('تسجيل الدخول', 'Sign in')}
                 </button>
               </div>
             </div>
@@ -378,18 +423,20 @@ export default function App() {
         >
           <div className="grid w-full grid-cols-1 lg:grid-cols-12">
             {/* Large Primary Anatomy Panel */}
-            <div className="flex flex-col justify-between border-b border-[#DCE0E7] px-4 py-8 sm:px-6 lg:col-span-7 lg:border-b-0 lg:border-l lg:px-10 lg:py-10 xl:px-12">
+            <div className="flex flex-col justify-between border-b border-[#DCE0E7] px-4 py-8 sm:px-6 lg:col-span-7 lg:border-b-0 lg:border-e lg:px-10 lg:py-10 xl:px-12">
               <div>
                 <p className="font-id text-[11.5px] font-medium text-[#1D63ED]">01.</p>
                 <h2
                   id="identity-heading"
                   className="mt-2 max-w-[22ch] text-balance text-[clamp(1.35rem,2.3vw,1.95rem)] font-bold leading-[1.22] tracking-[-0.02em] text-[#080B12]"
                 >
-                  هوية رقمية صُممت لتحل مكان شريحة الهاتف.
+                  {tx('هوية رقمية صُممت لتحل مكان شريحة الهاتف.', 'A digital identity built to replace your SIM card.')}
                 </h2>
                 <p className="mt-2 max-w-[50ch] text-[13px] leading-[1.7] text-[#525D6A]">
-                  كل رقم Salmy يتكون من ثلاثة مقاطع واضحة يسهل قراءتها ومشاركتها. اضغط على أي
-                  مقطع لاستكشاف دوره.
+                  {tx(
+                    'كل رقم Salmy يتكون من ثلاثة مقاطع واضحة يسهل قراءتها ومشاركتها. اضغط على أي مقطع لاستكشاف دوره.',
+                    'Every Salmy number has three clear segments that are easy to read and share. Tap any segment to explore its role.'
+                  )}
                 </p>
               </div>
 
@@ -399,7 +446,7 @@ export default function App() {
                   dir="ltr"
                   className="grid grid-cols-3 gap-2"
                   role="tablist"
-                  aria-label="أقسام رقم Salmy"
+                  aria-label={tx('أقسام رقم Salmy', 'Salmy number segments')}
                 >
                   {NUMBER_SEGMENTS.map((seg) => {
                     const active = seg.id === activeSegment;
@@ -430,10 +477,10 @@ export default function App() {
 
                 <div className="mt-3.5 flex flex-col gap-1 border-t border-[#E6EAF0] pt-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
                   <p className="shrink-0 text-[12.5px] font-bold text-[#080B12]">
-                    {selectedSegment.label}
+                    {isEn ? selectedSegment.labelEn : selectedSegment.label}
                   </p>
                   <p className="text-[12px] leading-[1.6] text-[#525D6A]">
-                    {selectedSegment.detail}
+                    {isEn ? selectedSegment.detailEn : selectedSegment.detail}
                   </p>
                 </div>
               </div>
@@ -448,11 +495,13 @@ export default function App() {
                 <div>
                   <p className="font-id text-[11.5px] font-medium text-[#1D63ED]">02.</p>
                   <h3 className="mt-2 text-[17px] font-bold leading-[1.3] text-[#080B12]">
-                    رسائل ومكالمات صوتية وفيديو
+                    {tx('رسائل ومكالمات صوتية وفيديو', 'Messaging, voice & video calls')}
                   </h3>
                   <p className="mt-1.5 max-w-[40ch] text-[12.5px] leading-[1.65] text-[#525D6A]">
-                    ابدأ محادثة نصية أو مكالمة مباشرة من نفس الواجهة، مع مزامنة فورية للرسائل
-                    وحالة التواجد بين أجهزتك.
+                    {tx(
+                      'ابدأ محادثة نصية أو مكالمة مباشرة من نفس الواجهة، مع مزامنة فورية للرسائل وحالة التواجد بين أجهزتك.',
+                      'Start a chat or direct call from the same screen, with real-time sync for messages and presence across devices.'
+                    )}
                   </p>
                 </div>
 
@@ -479,11 +528,13 @@ export default function App() {
                 <div>
                   <p className="font-id text-[11.5px] font-medium text-[#1D63ED]">03.</p>
                   <h3 className="mt-2 text-[17px] font-bold leading-[1.3] text-[#080B12]">
-                    لوحة أرقام ذكية ورمز QR
+                    {tx('لوحة أرقام ذكية ورمز QR', 'Smart dialpad & QR code')}
                   </h3>
                   <p className="mt-1.5 max-w-[40ch] text-[12.5px] leading-[1.65] text-[#525D6A]">
-                    أدخل أي رقم من 11 رقماً أو امسح رمز QR للاتصال المباشر أو المراسلة الفورية أو
-                    الحفظ في جهات اتصالك.
+                    {tx(
+                      'أدخل أي رقم من 11 رقماً أو امسح رمز QR للاتصال المباشر أو المراسلة الفورية أو الحفظ في جهات اتصالك.',
+                      'Dial any 11-digit number or scan a QR code to call, message immediately, or save to your contacts.'
+                    )}
                   </p>
                 </div>
 
@@ -512,16 +563,18 @@ export default function App() {
 
           {/* Full-width bottom unboxed comparison strip */}
           <div className="grid w-full grid-cols-1 border-t border-[#DCE0E7] bg-white lg:grid-cols-12">
-            <div className="border-b border-[#DCE0E7] px-4 py-5 sm:px-6 lg:col-span-4 lg:border-b-0 lg:border-l lg:px-10 xl:px-12">
+            <div className="border-b border-[#DCE0E7] px-4 py-5 sm:px-6 lg:col-span-4 lg:border-b-0 lg:border-e lg:px-10 xl:px-12">
               <p className="font-id text-[11.5px] font-medium text-[#1D63ED]">04.</p>
-              <h3 className="mt-1.5 text-[15.5px] font-bold text-[#080B12]">صفر ضوضاء منذ اللحظة الأولى</h3>
+              <h3 className="mt-1.5 text-[15.5px] font-bold text-[#080B12]">
+                {tx('صفر ضوضاء منذ اللحظة الأولى', 'Zero noise from day one')}
+              </h3>
             </div>
-            <div className="grid grid-cols-1 divide-y divide-[#E6EAF0] sm:grid-cols-3 sm:divide-x sm:divide-x-reverse sm:divide-y-0 lg:col-span-8">
+            <div className={`grid grid-cols-1 divide-y divide-[#E6EAF0] sm:grid-cols-3 sm:divide-x sm:divide-y-0 lg:col-span-8 ${isEn ? '' : 'sm:divide-x-reverse'}`}>
               {COMPARISON_ROWS.map((row) => (
                 <div key={row.label} className="px-4 py-4.5 sm:px-5">
-                  <p className="text-[11px] font-semibold text-[#687382]">{row.label}</p>
+                  <p className="text-[11px] font-semibold text-[#687382]">{isEn ? row.labelEn : row.label}</p>
                   <p className="mt-1 text-[12.5px] font-medium leading-[1.55] text-[#080B12]">
-                    {row.value}
+                    {isEn ? row.valueEn : row.value}
                   </p>
                 </div>
               ))}
@@ -538,12 +591,12 @@ export default function App() {
             {lifestyleFailed ? (
               <div className="flex aspect-[4/3] h-full w-full flex-col items-center justify-center gap-2.5 bg-[#EDEFF3] p-6 text-center lg:aspect-auto">
                 <Smartphone className="h-6 w-6 text-[#1D63ED]" aria-hidden="true" />
-                <p className="text-[13px] font-medium text-[#080B12]">Salmy على جميع أجهزتك</p>
+                <p className="text-[13px] font-medium text-[#080B12]">{tx('Salmy على جميع أجهزتك', 'Salmy on all your devices')}</p>
               </div>
             ) : (
               <img
                 src={LIFESTYLE_IMAGE}
-                alt="استخدام هادئ لتطبيق Salmy في مساحة معمارية مضاءة بنور النهار"
+                alt={tx('استخدام هادئ لتطبيق Salmy في مساحة معمارية مضاءة بنور النهار', 'Using Salmy calmly in a sunlit architectural space')}
                 referrerPolicy="no-referrer"
                 onError={() => setLifestyleFailed(true)}
                 className="aspect-[4/3] h-full w-full object-cover lg:aspect-auto"
@@ -551,13 +604,15 @@ export default function App() {
             )}
           </div>
 
-          <div className="flex flex-col justify-center px-4 py-9 sm:px-6 lg:col-span-6 lg:border-r lg:border-[#E2E6EC] lg:px-10 lg:py-12 xl:px-14">
+          <div className="flex flex-col justify-center px-4 py-9 sm:px-6 lg:col-span-6 lg:border-s lg:border-[#E2E6EC] lg:px-10 lg:py-12 xl:px-14">
             <h2 className="max-w-[20ch] text-balance text-[clamp(1.4rem,2.3vw,2rem)] font-bold leading-[1.2] tracking-[-0.02em] text-[#080B12]">
-              مساحة تواصل صُممت لتكون هادئة.
+              {tx('مساحة تواصل صُممت لتكون هادئة.', 'A communication space built to stay calm.')}
             </h2>
             <p className="mt-2.5 max-w-[46ch] text-[13px] leading-[1.7] text-[#525D6A]">
-              أدوات حماية واضحة تتحكم فيها بالكامل من إعدادات حسابك دون تعقيد أو جمع بيانات غير
-              لازمة.
+              {tx(
+                'أدوات حماية واضحة تتحكم فيها بالكامل من إعدادات حسابك دون تعقيد أو جمع بيانات غير لازمة.',
+                'Clear protection tools you control directly from your account settings, with zero clutter or unnecessary tracking.'
+              )}
             </p>
 
             <div className="mt-5 divide-y divide-[#E6EAF0] border-y border-[#E6EAF0]">
@@ -566,22 +621,27 @@ export default function App() {
                   key={item.title}
                   className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                 >
-                  <span className="text-[12.5px] font-semibold text-[#080B12]">{item.title}</span>
-                  <span className="text-[12px] text-[#525D6A]">{item.meta}</span>
+                  <span className="text-[12.5px] font-semibold text-[#080B12]">{isEn ? item.titleEn : item.title}</span>
+                  <span className="text-[12px] text-[#525D6A]">{isEn ? item.metaEn : item.meta}</span>
                 </div>
               ))}
             </div>
 
             <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2">
-              {(['iOS', 'Android', 'سطح المكتب', 'الويب'] as const).map((platform) => (
+              {([
+                { ar: 'iOS', en: 'iOS' },
+                { ar: 'Android', en: 'Android' },
+                { ar: 'سطح المكتب', en: 'Desktop' },
+                { ar: 'الويب', en: 'Web' },
+              ] as const).map((platform) => (
                 <button
-                  key={platform}
+                  key={platform.en}
                   type="button"
                   onClick={() => setInfoModal('download')}
                   className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[12.5px] font-semibold text-[#080B12] transition-colors hover:text-[#1D63ED]"
                 >
-                  <span>{platform}</span>
-                  <ArrowUpLeft className="h-3 w-3 text-[#687382]" aria-hidden="true" />
+                  <span>{isEn ? platform.en : platform.ar}</span>
+                  <ArrowUpLeft className={`h-3 w-3 text-[#687382] ${isEn ? 'rotate-90' : ''}`} aria-hidden="true" />
                 </button>
               ))}
             </div>
@@ -593,10 +653,13 @@ export default function App() {
           <div className="flex w-full flex-col items-start justify-between gap-5 px-4 py-10 sm:px-6 lg:flex-row lg:items-end lg:px-10 lg:py-12 xl:px-12">
             <div>
               <h2 className="text-balance text-[clamp(1.5rem,3vw,2.45rem)] font-bold leading-[1.15] tracking-[-0.025em] text-white">
-                رقمك الجديد بانتظارك.
+                {tx('رقمك الجديد بانتظارك.', 'Your new number is waiting.')}
               </h2>
               <p className="mt-2 max-w-[46ch] text-[13.5px] leading-[1.65] text-white/65">
-                احصل على رقم فريد وابدأ تواصلك الخاص خلال أقل من دقيقة.
+                {tx(
+                  'احصل على رقم فريد وابدأ تواصلك الخاص خلال أقل من دقيقة.',
+                  'Get a unique number and start private conversations in under a minute.'
+                )}
               </p>
             </div>
 
@@ -606,8 +669,8 @@ export default function App() {
                 onClick={() => openAuth('signup')}
                 className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#1D63ED] px-5 text-[13px] font-semibold text-white transition-colors duration-150 hover:bg-[#1652C9]"
               >
-                <span>إنشاء حساب مجاني</span>
-                <ArrowUpLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{tx('إنشاء حساب مجاني', 'Create free account')}</span>
+                <ArrowUpLeft className={`h-3.5 w-3.5 ${isEn ? 'rotate-90' : ''}`} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -628,21 +691,21 @@ export default function App() {
               onClick={() => setInfoModal('privacy')}
               className="whitespace-nowrap transition-colors hover:text-white"
             >
-              الخصوصية
+              {tx('الخصوصية', 'Privacy')}
             </button>
             <button
               type="button"
               onClick={() => setInfoModal('terms')}
               className="whitespace-nowrap transition-colors hover:text-white"
             >
-              الشروط
+              {tx('الشروط', 'Terms')}
             </button>
             <button
               type="button"
               onClick={() => setInfoModal('help')}
               className="whitespace-nowrap transition-colors hover:text-white"
             >
-              المساعدة
+              {tx('المساعدة', 'Help')}
             </button>
           </div>
         </div>

@@ -12,6 +12,7 @@ import {
 import { ApiContact, ApiError, ContactLookupResult } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
 import { VerifiedBadge } from './VerifiedBadge';
+import { useLanguage } from '../lib/i18n';
 
 interface DialpadModalProps {
   isOpen: boolean;
@@ -59,6 +60,7 @@ export function DialpadModal({
   onDirectMessage,
   onCall,
 }: DialpadModalProps) {
+  const { tx } = useLanguage();
   const [digits, setDigits] = useState('');
   const [saveExpanded, setSaveExpanded] = useState(false);
   const [nickname, setNickname] = useState('');
@@ -271,7 +273,7 @@ export function DialpadModal({
       setNickname('');
       setSavedNotice(true);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'تعذر حفظ الحساب.');
+      setError(err instanceof ApiError ? err.message : tx('تعذر حفظ الحساب.', 'Could not save account.'));
     } finally {
       setBusyAction(null);
     }
@@ -288,7 +290,7 @@ export function DialpadModal({
       setNickname('');
       setSavedNotice(true);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'تعذر حفظ جهة الاتصال.');
+      setError(err instanceof ApiError ? err.message : tx('تعذر حفظ جهة الاتصال.', 'Could not save contact.'));
     } finally {
       setBusyAction(null);
     }
@@ -304,7 +306,7 @@ export function DialpadModal({
       setNickname('');
       setSaveExpanded(false);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'تعذر فتح المحادثة.');
+      setError(err instanceof ApiError ? err.message : tx('تعذر فتح المحادثة.', 'Could not open chat.'));
     } finally {
       setBusyAction(null);
     }
@@ -320,7 +322,7 @@ export function DialpadModal({
       setNickname('');
       setSaveExpanded(false);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'تعذر بدء المكالمة.');
+      setError(err instanceof ApiError ? err.message : tx('تعذر بدء المكالمة.', 'Could not start call.'));
     } finally {
       setBusyAction(null);
     }
@@ -354,7 +356,7 @@ export function DialpadModal({
               id="dialpad-modal-title"
               className="text-[15.5px] font-bold text-white"
             >
-              لوحة الأرقام
+              {tx('لوحة الأرقام', 'Dialpad')}
             </h2>
             <div className="flex items-center gap-1.5">
               {digits.length > 0 && (
@@ -364,14 +366,14 @@ export function DialpadModal({
                   disabled={busyAction !== null}
                   className="inline-flex h-8 items-center justify-center rounded-lg px-2.5 text-[12px] font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
                 >
-                  مسح
+                  {tx('مسح', 'Clear')}
                 </button>
               )}
               <button
                 type="button"
                 onClick={onClose}
                 disabled={busyAction !== null}
-                aria-label="إغلاق لوحة الأرقام"
+                aria-label={tx('إغلاق لوحة الأرقام', 'Close dialpad')}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/14 text-white/80 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -392,10 +394,10 @@ export function DialpadModal({
                       : 'font-id text-[28px] font-medium text-white sm:text-[30px]'
                 }`}
                 aria-live="polite"
-                aria-label="رقم Salmy المدخل"
+                aria-label={tx('رقم Salmy المدخل', 'Entered Salmy number')}
               >
                 {digits.length === 0 ? (
-                  'أدخل رقم Salmy (0-9)'
+                  tx('أدخل رقم Salmy (0-9)', 'Enter Salmy number (0-9)')
                 ) : digits.length === 11 ? (
                   <span>
                     <span className="text-[#60A5FA]">{formatDialDisplay(digits).slice(0, 3)}</span>
@@ -431,7 +433,7 @@ export function DialpadModal({
                   dir="ltr"
                   className="font-id shrink-0 text-[11px] font-medium text-white/60"
                 >
-                  {digits.length > 0 ? `${digits.length} خانة` : '0-9'}
+                  {digits.length > 0 ? tx(`${digits.length} خانة`, `${digits.length} digits`) : '0-9'}
                 </span>
               </div>
             </div>
@@ -445,11 +447,11 @@ export function DialpadModal({
               ) : savedNotice ? (
                 <p className="flex items-center gap-1 text-[12px] font-medium text-[#6EE7B7]">
                   <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>تم حفظ الرقم في جهات اتصالك</span>
+                  <span>{tx('تم حفظ الرقم في جهات اتصالك', 'Number saved to your contacts')}</span>
                 </p>
               ) : isOwnNumber ? (
                 <p className="text-[12px] font-medium text-[#FCA5A5]">
-                  هذا رقمك الشخصي في Salmy
+                  {tx('هذا رقمك الشخصي في Salmy', 'This is your own Salmy number')}
                 </p>
               ) : matchedContact ? (
                 <p className="flex items-center gap-1.5 text-[12px] font-medium text-[#6EE7B7]">
@@ -458,7 +460,7 @@ export function DialpadModal({
                   )}
                   <span className="inline-flex items-center gap-1">
                     <span>
-                      محفوظ:{' '}
+                      {tx('محفوظ:', 'Saved:')}{' '}
                       <strong className="font-semibold text-white">
                         {matchedContact.nickname === matchedContact.numioNumber
                           ? formatDialDisplay(matchedContact.numioNumber)
@@ -474,7 +476,7 @@ export function DialpadModal({
                 <p className="flex items-center gap-1.5 text-[12.5px] font-medium text-[#93C5FD]">
                   <span className="inline-flex items-center gap-1">
                     <span>
-                      حساب بالاسم:{' '}
+                      {tx('حساب بالاسم:', 'Named account:')}{' '}
                       <strong className="font-semibold text-white">
                         {lookupResult?.officialName}
                       </strong>
@@ -484,13 +486,13 @@ export function DialpadModal({
                 </p>
               ) : isComplete ? (
                 <p className="text-[12px] text-white/75">
-                  جاهز للمراسلة المباشرة أو الاتصال أو الحفظ
+                  {tx('جاهز للمراسلة المباشرة أو الاتصال أو الحفظ', 'Ready to message, call, or save')}
                 </p>
               ) : (
                 <p className="text-[11.5px] text-white/50">
                   {digits.length === 0
-                    ? 'اضغط مطولاً على زر الحذف لمسح الرقم بالكامل'
-                    : `تبقى ${MAX_DIGITS - digits.length} أرقام`}
+                    ? tx('اضغط مطولاً على زر الحذف لمسح الرقم بالكامل', 'Hold backspace to clear the entire number')
+                    : tx(`تبقى ${MAX_DIGITS - digits.length} أرقام`, `${MAX_DIGITS - digits.length} digits remaining`)}
                 </p>
               )}
             </div>
@@ -508,7 +510,7 @@ export function DialpadModal({
               htmlFor="dialpad-contact-name"
               className="mb-1.5 block text-[12px] font-medium text-[#0D1117]"
             >
-              اسم جهة الاتصال (اختياري)
+              {tx('اسم جهة الاتصال (اختياري)', 'Contact name (optional)')}
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -518,7 +520,7 @@ export function DialpadModal({
                 maxLength={50}
                 value={nickname}
                 onChange={(e) => setNickname(e.target.value)}
-                placeholder="مثال: أحمد"
+                placeholder={tx('مثال: أحمد', 'e.g. Alex')}
                 className="h-10 min-w-0 flex-1 rounded-xl border border-[#DCE2EA] bg-white px-3 text-[13.5px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
               />
               <button
@@ -531,7 +533,7 @@ export function DialpadModal({
                 ) : (
                   <Check className="h-4 w-4" aria-hidden="true" />
                 )}
-                <span>حفظ</span>
+                <span>{tx('حفظ', 'Save')}</span>
               </button>
             </div>
           </form>
@@ -541,7 +543,7 @@ export function DialpadModal({
         <div
           dir="ltr"
           className="grid grid-cols-3 gap-2.5 px-5 pb-3"
-          aria-label="أزرار الأرقام"
+          aria-label={tx('أزرار الأرقام', 'Numeric keypad')}
         >
           {KEYPAD_DIGITS.map((digit) => (
             <button
@@ -563,8 +565,8 @@ export function DialpadModal({
               onOpenQrScanner();
             }}
             disabled={busyAction !== null}
-            aria-label="مسح رمز QR"
-            title="مسح رمز QR"
+            aria-label={tx('مسح رمز QR', 'Scan QR code')}
+            title={tx('مسح رمز QR', 'Scan QR code')}
             className="flex h-[56px] flex-col items-center justify-center gap-0.5 rounded-2xl bg-[#F0F5FF] text-[#1D63ED] transition-all duration-100 hover:bg-[#E2ECFF] active:scale-[0.95] disabled:opacity-45 sm:h-[58px]"
           >
             <ScanLine className="h-5 w-5" aria-hidden="true" />
@@ -590,8 +592,8 @@ export function DialpadModal({
             onPointerLeave={stopBackspaceHold}
             onPointerCancel={stopBackspaceHold}
             disabled={busyAction !== null || digits.length === 0}
-            aria-label="حذف آخر رقم"
-            title="حذف (ضغط مطول لمسح الكل)"
+            aria-label={tx('حذف آخر رقم', 'Delete last digit')}
+            title={tx('حذف (ضغط مطول لمسح الكل)', 'Delete (hold to clear all)')}
             className="flex h-[56px] items-center justify-center rounded-2xl bg-[#F6F8FB] text-[#475569] transition-all duration-100 hover:bg-[#EDF1F7] hover:text-[#0D1117] active:scale-[0.95] active:bg-[#FEE2E2] active:text-[#DC2626] disabled:opacity-35 sm:h-[58px]"
           >
             <Delete className="h-5.5 w-5.5" aria-hidden="true" />
@@ -613,7 +615,7 @@ export function DialpadModal({
               ) : (
                 <Phone className="h-4.5 w-4.5" aria-hidden="true" />
               )}
-              <span className="whitespace-nowrap text-[11.5px] font-semibold">اتصال</span>
+              <span className="whitespace-nowrap text-[11.5px] font-semibold">{tx('اتصال', 'Call')}</span>
             </button>
 
             {/* Direct Message */}
@@ -628,7 +630,7 @@ export function DialpadModal({
               ) : (
                 <MessageSquare className="h-4.5 w-4.5" aria-hidden="true" />
               )}
-              <span className="whitespace-nowrap text-[11.5px] font-semibold">رسالة مباشرة</span>
+              <span className="whitespace-nowrap text-[11.5px] font-semibold">{tx('رسالة مباشرة', 'Message')}</span>
             </button>
 
             {/* Save Contact */}
@@ -650,7 +652,7 @@ export function DialpadModal({
                 <UserPlus className="h-4.5 w-4.5" aria-hidden="true" />
               )}
               <span className="whitespace-nowrap text-[11.5px] font-semibold">
-                {matchedContact ? 'محفوظ' : 'حفظ'}
+                {matchedContact ? tx('محفوظ', 'Saved') : tx('حفظ', 'Save')}
               </span>
             </button>
           </div>

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { ApiBlockedUser, ApiContact, ApiError } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
+import { Language, useLanguage } from '../lib/i18n';
 import { formatLastSeen } from '../lib/presence';
 import { CallType } from '../lib/useRealtime';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -79,12 +80,12 @@ function formatNumioNumber(num: string): string {
   return `${digits.slice(0, 3)} ${digits.slice(3, 7)} ${digits.slice(7)}`;
 }
 
-function formatShortArabicDate(iso: string): string | null {
+function formatShortDate(iso: string, lang: Language): string | null {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
   try {
-    return date.toLocaleDateString('ar-EG', {
+    return date.toLocaleDateString(lang === 'en' ? 'en-US' : 'ar-EG', {
       day: 'numeric',
       month: 'short',
     });
@@ -113,6 +114,7 @@ export function ContactsView({
   onRequestDeleteContact,
   onNotify,
 }: ContactsViewProps) {
+  const { lang, locale, tx } = useLanguage();
   const [filter, setFilter] = useState<ContactsFilter>('all');
   const [search, setSearch] = useState('');
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -168,9 +170,9 @@ export function ContactsView({
         const bOnline = Boolean(b.peerUserId && onlineUserIds.has(b.peerUserId));
         if (aOnline !== bOnline) return aOnline ? -1 : 1;
         if (a.registered !== b.registered) return a.registered ? -1 : 1;
-        return a.nickname.localeCompare(b.nickname, 'ar');
+        return a.nickname.localeCompare(b.nickname, locale);
       });
-  }, [contacts, blockedNumbersSet, onlineUserIds]);
+  }, [contacts, blockedNumbersSet, onlineUserIds, locale]);
 
   const onlineContacts = useMemo(
     () =>
@@ -232,15 +234,15 @@ export function ContactsView({
     }
     const groups: Array<{ id: string; title: string | null; items: ApiContact[] }> = [];
     if (online.length > 0) {
-      groups.push({ id: 'online', title: 'متصلون الآن', items: online });
+      groups.push({ id: 'online', title: tx('متصلون الآن', 'Online now'), items: online });
     }
     if (registered.length > 0) {
-      groups.push({ id: 'registered', title: 'جهات مسجلة', items: registered });
+      groups.push({ id: 'registered', title: tx('جهات مسجلة', 'Registered contacts'), items: registered });
     }
     if (unregistered.length > 0) {
       groups.push({
         id: 'unregistered',
-        title: 'أرقام غير مسجلة بعد',
+        title: tx('أرقام غير مسجلة بعد', 'Not registered yet'),
         items: unregistered,
       });
     }
@@ -248,18 +250,18 @@ export function ContactsView({
       return [{ ...groups[0], title: null }];
     }
     return groups;
-  }, [filter, normalizedQuery, visibleContacts, onlineUserIds]);
+  }, [filter, normalizedQuery, visibleContacts, onlineUserIds, lang]);
 
   const handleCopyNumber = async (numioNumber: string, id: string) => {
     try {
       await navigator.clipboard.writeText(numioNumber);
       setCopiedId(id);
-      onNotify('تم نسخ الرقم');
+      onNotify(tx('تم نسخ الرقم', 'Copied'));
       window.setTimeout(() => {
         setCopiedId((curr) => (curr === id ? null : curr));
       }, 1500);
     } catch {
-      onNotify('تعذر نسخ الرقم');
+      onNotify(tx('تعذر نسخ الرقم', 'Could not copy'));
     }
   };
 
@@ -268,7 +270,7 @@ export function ContactsView({
     if (blockingManual) return;
     const clean = toEnglishDigits(blockNumberInput).replace(/\D/g, '');
     if (!/^\d{1,20}$/.test(clean)) {
-      setBlockError('أدخل رقم Salmy صحيحاً (أرقام 0-9).');
+      setBlockError(tx('أدخل رقم Salmy صحيحاً (أرقام 0-9).', 'Enter a valid Salmy number (digits 0-9).'));
       return;
     }
     setBlockError('');
@@ -278,9 +280,9 @@ export function ContactsView({
       await onBlockNumber(clean, matched?.nickname);
       setBlockNumberInput('');
       setBlockFormOpen(false);
-      onNotify('تم حظر الرقم بنجاح');
+      onNotify(tx('تم حظر الرقم بنجاح', 'Number blocked'));
     } catch (err) {
-      setBlockError(err instanceof ApiError ? err.message : 'تعذر حظر الرقم.');
+      setBlockError(err instanceof ApiError ? err.message : tx('تعذر حظر الرقم.', 'Could not block number.'));
     } finally {
       setBlockingManual(false);
     }
@@ -291,9 +293,9 @@ export function ContactsView({
     setBlockError('');
     try {
       await onUnblockNumber(numioNumber);
-      onNotify('تم إلغاء الحظر');
+      onNotify(tx('تم إلغاء الحظر', 'Unblocked'));
     } catch (err) {
-      setBlockError(err instanceof ApiError ? err.message : 'تعذر إلغاء الحظر.');
+      setBlockError(err instanceof ApiError ? err.message : tx('تعذر إلغاء الحظر.', 'Could not unblock.'));
     } finally {
       setUnblockingNum(null);
     }
@@ -305,12 +307,12 @@ export function ContactsView({
     count: number;
     danger?: boolean;
   }> = [
-    { id: 'all', label: 'الكل', count: activeContacts.length },
-    { id: 'online', label: 'متصل الآن', count: onlineContacts.length },
-    { id: 'registered', label: 'مسجلون', count: registeredContactsCount },
+    { id: 'all', label: tx('الكل', 'All'), count: activeContacts.length },
+    { id: 'online', label: tx('متصل الآن', 'Online'), count: onlineContacts.length },
+    { id: 'registered', label: tx('مسجلون', 'Registered'), count: registeredContactsCount },
     {
       id: 'blocked',
-      label: 'المحظورون',
+      label: tx('المحظورون', 'Blocked'),
       count: blockedUsers.length,
       danger: true,
     },
@@ -325,7 +327,7 @@ export function ContactsView({
     );
     const lastSeenText =
       !isOnline && contact.peerUserId
-        ? formatLastSeen(lastSeenMap?.[contact.peerUserId], presenceNowMs)
+        ? formatLastSeen(lastSeenMap?.[contact.peerUserId], presenceNowMs, lang)
         : null;
     const initials = getContactInitials(contact);
     const isNumberAsName = contact.nickname === contact.numioNumber;
@@ -342,7 +344,7 @@ export function ContactsView({
           type="button"
           onClick={() => onMessageContact(contact.id)}
           disabled={openingChatId === contact.id}
-          className="flex min-w-0 flex-1 items-center gap-2.5 text-right focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D63ED]/30 rounded-lg disabled:opacity-60"
+          className="flex min-w-0 flex-1 items-center gap-2.5 text-start focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D63ED]/30 rounded-lg disabled:opacity-60"
         >
           <span className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full">
             <span
@@ -354,8 +356,8 @@ export function ContactsView({
             </span>
             {isOnline && (
               <span
-                className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]"
-                aria-label="متصل الآن"
+                className="absolute bottom-0 end-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]"
+                aria-label={tx('متصل الآن', 'Online')}
               />
             )}
           </span>
@@ -378,7 +380,7 @@ export function ContactsView({
               {contact.isNamedAccount ? (
                 <>
                   <span className="rounded bg-[#F5F3FF] px-1 py-px text-[10px] font-medium text-[#6D28D9]">
-                    حساب بالاسم
+                    {tx('حساب بالاسم', 'Named account')}
                   </span>
                   {(isTyping || isOnline || lastSeenText) && <span aria-hidden="true">·</span>}
                 </>
@@ -408,14 +410,14 @@ export function ContactsView({
                 }
               >
                 {isTyping
-                  ? 'يكتب الآن...'
+                  ? tx('يكتب الآن...', 'Typing...')
                   : isOnline
-                    ? 'متصل الآن'
+                    ? tx('متصل الآن', 'Online')
                     : lastSeenText
                       ? lastSeenText
                       : contact.registered
-                        ? 'مسجل'
-                        : 'غير مسجل'}
+                        ? tx('مسجل', 'Registered')
+                        : tx('غير مسجل', 'Not registered')}
               </span>
             </div>
           </div>
@@ -435,8 +437,8 @@ export function ContactsView({
                     initials,
                   })
                 }
-                aria-label={`اتصال صوتي مع ${contact.nickname}`}
-                title="مكالمة صوتية"
+                aria-label={tx(`اتصال صوتي مع ${contact.nickname}`, `Voice call ${contact.nickname}`)}
+                title={tx('مكالمة صوتية', 'Voice call')}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#1D63ED] transition-colors hover:bg-[#EFF4FF] active:bg-[#DCE9FF]"
               >
                 <Phone className="h-4 w-4" aria-hidden="true" />
@@ -451,8 +453,8 @@ export function ContactsView({
                     initials,
                   })
                 }
-                aria-label={`مكالمة فيديو مع ${contact.nickname}`}
-                title="مكالمة فيديو"
+                aria-label={tx(`مكالمة فيديو مع ${contact.nickname}`, `Video call ${contact.nickname}`)}
+                title={tx('مكالمة فيديو', 'Video call')}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#1D63ED] transition-colors hover:bg-[#EFF4FF] active:bg-[#DCE9FF]"
               >
                 <Video className="h-4 w-4" aria-hidden="true" />
@@ -464,12 +466,12 @@ export function ContactsView({
             type="button"
             onClick={() => onMessageContact(contact.id)}
             disabled={openingChatId === contact.id}
-            aria-label={`مراسلة ${contact.nickname}`}
-            title="مراسلة"
+            aria-label={tx(`مراسلة ${contact.nickname}`, `Message ${contact.nickname}`)}
+            title={tx('مراسلة', 'Message')}
             className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#475569] transition-colors hover:bg-[#EFF4FF] hover:text-[#1D63ED] disabled:opacity-50 sm:w-auto sm:gap-1 sm:px-2 sm:text-[11.5px] sm:font-medium"
           >
             <MessageSquare className="h-4 w-4" aria-hidden="true" />
-            <span className="hidden whitespace-nowrap sm:inline">مراسلة</span>
+            <span className="hidden whitespace-nowrap sm:inline">{tx('مراسلة', 'Message')}</span>
           </button>
 
           {/* Compact Overflow Menu */}
@@ -477,7 +479,7 @@ export function ContactsView({
             <button
               type="button"
               onClick={() => setOpenMenuId((curr) => (curr === contact.id ? null : contact.id))}
-              aria-label={`خيارات ${contact.nickname}`}
+              aria-label={tx(`خيارات ${contact.nickname}`, `Options for ${contact.nickname}`)}
               aria-expanded={isMenuOpen}
               aria-haspopup="menu"
               className="inline-flex h-8 w-7 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117]"
@@ -488,7 +490,7 @@ export function ContactsView({
             {isMenuOpen && (
               <div
                 role="menu"
-                className="animate-modal-enter absolute left-0 top-full z-30 mt-1 w-44 overflow-hidden rounded-xl border border-[#E5E9F0] bg-white py-1 shadow-[0_14px_32px_-12px_rgba(13,17,23,0.2)]"
+                className="animate-modal-enter absolute end-0 top-full z-30 mt-1 w-44 overflow-hidden rounded-xl border border-[#E5E9F0] bg-white py-1 shadow-[0_14px_32px_-12px_rgba(13,17,23,0.2)]"
               >
                 <button
                   type="button"
@@ -500,7 +502,7 @@ export function ContactsView({
                       contact.id
                     );
                   }}
-                  className="flex w-full items-center gap-2.5 px-3 py-2.5 text-right text-[12.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F8FAFC]"
+                  className="flex w-full items-center gap-2.5 px-3 py-2.5 text-start text-[12.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F8FAFC]"
                 >
                   {isCopied ? (
                     <Check className="h-4 w-4 text-[#059669]" aria-hidden="true" />
@@ -508,7 +510,11 @@ export function ContactsView({
                     <Copy className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
                   )}
                   <span>
-                    {isCopied ? 'تم النسخ' : contact.isNamedAccount ? 'نسخ الاسم' : 'نسخ الرقم'}
+                    {isCopied
+                      ? tx('تم النسخ', 'Copied')
+                      : contact.isNamedAccount
+                        ? tx('نسخ الاسم', 'Copy name')
+                        : tx('نسخ الرقم', 'Copy number')}
                   </span>
                 </button>
                 <button
@@ -521,10 +527,10 @@ export function ContactsView({
                       label: contact.nickname,
                     });
                   }}
-                  className="flex w-full items-center gap-2.5 px-3 py-2.5 text-right text-[12.5px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF5F4]"
+                  className="flex w-full items-center gap-2.5 px-3 py-2.5 text-start text-[12.5px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF5F4]"
                 >
                   <Ban className="h-4 w-4" aria-hidden="true" />
-                  <span>حظر جهة الاتصال</span>
+                  <span>{tx('حظر جهة الاتصال', 'Block contact')}</span>
                 </button>
                 <button
                   type="button"
@@ -533,10 +539,10 @@ export function ContactsView({
                     setOpenMenuId(null);
                     onRequestDeleteContact(contact);
                   }}
-                  className="flex w-full items-center gap-2.5 border-t border-[#F1F5F9] px-3 py-2.5 text-right text-[12.5px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF5F4]"
+                  className="flex w-full items-center gap-2.5 border-t border-[#F1F5F9] px-3 py-2.5 text-start text-[12.5px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF5F4]"
                 >
                   <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  <span>حذف جهة الاتصال</span>
+                  <span>{tx('حذف جهة الاتصال', 'Delete contact')}</span>
                 </button>
               </div>
             )}
@@ -553,7 +559,7 @@ export function ContactsView({
         <div className="mx-auto w-full max-w-[1040px] px-3 pt-2.5 sm:px-5 lg:px-6">
           <div className="relative min-w-0 flex-1">
             <Search
-              className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
+              className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
               aria-hidden="true"
             />
             <input
@@ -562,18 +568,18 @@ export function ContactsView({
               onChange={(e) => setSearch(e.target.value)}
               placeholder={
                 filter === 'blocked'
-                  ? 'ابحث في المحظورين...'
-                  : 'ابحث بالاسم أو رقم Salmy...'
+                  ? tx('ابحث في المحظورين...', 'Search blocked...')
+                  : tx('ابحث بالاسم أو رقم Salmy...', 'Search by name or Salmy number...')
               }
-              aria-label="ابحث في جهات إتصالك"
-              className="h-9 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pl-8 pr-8 text-[12.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
+              aria-label={tx('ابحث في جهات إتصالك', 'Search your contacts')}
+              className="h-9 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pe-8 ps-8 text-[12.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch('')}
-                aria-label="مسح البحث"
-                className="absolute left-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] hover:bg-[#E2E6EC] hover:text-[#080B12]"
+                aria-label={tx('مسح البحث', 'Clear search')}
+                className="absolute end-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] hover:bg-[#E2E6EC] hover:text-[#080B12]"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -584,7 +590,7 @@ export function ContactsView({
           <div
             className="mt-1 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             role="tablist"
-            aria-label="تصفية جهات الاتصال"
+            aria-label={tx('تصفية جهات الاتصال', 'Filter contacts')}
           >
             {tabs.map((tab) => {
               const active = filter === tab.id;
@@ -652,10 +658,13 @@ export function ContactsView({
                   id="blocked-contacts-heading"
                   className="text-[14px] font-semibold text-[#0D1117]"
                 >
-                  جهات الاتصال المحظورة
+                  {tx('جهات الاتصال المحظورة', 'Blocked contacts')}
                 </h2>
                 <p className="mt-0.5 text-[11.5px] text-[#64748B]">
-                  لن يتمكن الأشخاص في هذه القائمة من مراسلتك أو الاتصال بك حتى تلغي حظرهم.
+                  {tx(
+                    'لن يتمكن الأشخاص في هذه القائمة من مراسلتك أو الاتصال بك حتى تلغي حظرهم.',
+                    'People on this list cannot message or call you until you unblock them.'
+                  )}
                 </p>
               </div>
 
@@ -668,7 +677,7 @@ export function ContactsView({
                 className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#F3D3CF] bg-white px-2.5 text-[12px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF5F4]"
               >
                 <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{blockFormOpen ? 'إغلاق' : 'حظر رقم'}</span>
+                <span>{blockFormOpen ? tx('إغلاق', 'Close') : tx('حظر رقم', 'Block number')}</span>
               </button>
             </div>
 
@@ -692,7 +701,7 @@ export function ContactsView({
                     setBlockError('');
                   }}
                   placeholder="01188265411"
-                  aria-label="رقم Salmy المراد حظره"
+                  aria-label={tx('رقم Salmy المراد حظره', 'Salmy number to block')}
                   className="h-10 flex-1 rounded-xl border border-[#DCE2EA] bg-white px-3.5 text-left text-[13.5px] font-medium tracking-[0.04em] text-[#0D1117] tabular-nums focus:border-[#DC2626] focus:outline-none focus:ring-2 focus:ring-[#DC2626]/20"
                 />
                 <button
@@ -701,7 +710,7 @@ export function ContactsView({
                   className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#DC2626] px-5 text-[13px] font-medium text-white transition-colors hover:bg-[#B91C1C] disabled:opacity-60"
                 >
                   <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{blockingManual ? 'جاري الحظر...' : 'تأكيد الحظر'}</span>
+                  <span>{blockingManual ? tx('جاري الحظر...', 'Blocking...') : tx('تأكيد الحظر', 'Confirm block')}</span>
                 </button>
               </form>
             )}
@@ -714,7 +723,7 @@ export function ContactsView({
 
             {loadingBlocks ? (
               <div className="py-16 text-center text-[13px] text-[#64748B]">
-                جاري تحميل قائمة المحظورين...
+                {tx('جاري تحميل قائمة المحظورين...', 'Loading blocked list...')}
               </div>
             ) : visibleBlocked.length === 0 ? (
               <div className="px-4 py-16 text-center">
@@ -723,13 +732,16 @@ export function ContactsView({
                 </span>
                 <p className="mt-3 text-[15px] font-semibold text-[#0D1117]">
                   {blockedUsers.length === 0
-                    ? 'قائمة المحظورين فارغة'
-                    : 'لا توجد نتائج مطابقة'}
+                    ? tx('قائمة المحظورين فارغة', 'No blocked contacts')
+                    : tx('لا توجد نتائج مطابقة', 'No matching results')}
                 </p>
                 <p className="mx-auto mt-1 max-w-[38ch] text-[13px] text-[#64748B]">
                   {blockedUsers.length === 0
-                    ? 'عند حظر أي رقم أو جهة اتصال ستظهر هنا مع إمكانية فك الحظر في أي وقت.'
-                    : 'جرّب البحث باسم أو رقم آخر.'}
+                    ? tx(
+                        'عند حظر أي رقم أو جهة اتصال ستظهر هنا مع إمكانية فك الحظر في أي وقت.',
+                        'Any blocked number or contact will appear here so you can unblock it anytime.'
+                      )
+                    : tx('جرّب البحث باسم أو رقم آخر.', 'Try searching for another name or number.')}
                 </p>
               </div>
             ) : (
@@ -738,7 +750,7 @@ export function ContactsView({
                   const savedContact = contactByNumber.get(item.numioNumber);
                   const displayName = savedContact?.nickname || item.label;
                   const showSubtitleNumber = displayName !== item.numioNumber;
-                  const dateText = formatShortArabicDate(item.createdAt);
+                  const dateText = formatShortDate(item.createdAt, lang);
 
                   return (
                     <div
@@ -769,7 +781,9 @@ export function ContactsView({
                             {showSubtitleNumber && dateText && (
                               <span aria-hidden="true">·</span>
                             )}
-                            {dateText && <span>محظور منذ {dateText}</span>}
+                            {dateText && (
+                              <span>{tx(`محظور منذ ${dateText}`, `Blocked ${dateText}`)}</span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -781,8 +795,8 @@ export function ContactsView({
                         className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-[#DCE2EA] bg-white px-3 text-[11.5px] font-medium text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EFF4FF] hover:text-[#1D63ED] disabled:opacity-60"
                       >
                         {unblockingNum === item.numioNumber
-                          ? 'جاري...'
-                          : 'إلغاء الحظر'}
+                          ? tx('جاري...', 'Working...')
+                          : tx('إلغاء الحظر', 'Unblock')}
                       </button>
                     </div>
                   );
@@ -795,12 +809,12 @@ export function ContactsView({
           <>
             {/* Quick-Reach Online Strip */}
             {filter === 'all' && !normalizedQuery && onlineContacts.length > 0 && (
-              <section className="mb-3 border-b border-[#EEF1F5] pb-2.5" aria-label="متصلون الآن">
+              <section className="mb-3 border-b border-[#EEF1F5] pb-2.5" aria-label={tx('متصلون الآن', 'Online now')}>
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <h2 className="text-[11.5px] font-semibold text-[#525D6A]">
-                    وصول سريع <span aria-hidden="true">·</span>{' '}
+                    {tx('وصول سريع', 'Quick reach')} <span aria-hidden="true">·</span>{' '}
                     <span className="text-[#059669] tabular-nums">
-                      {onlineContacts.length} متصل
+                      {tx(`${onlineContacts.length} متصل`, `${onlineContacts.length} online`)}
                     </span>
                   </h2>
                 </div>
@@ -827,7 +841,7 @@ export function ContactsView({
                           >
                             {initials}
                           </span>
-                          <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]" />
+                          <span className="absolute bottom-0 end-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]" />
                         </span>
                         <span className="w-full truncate text-center text-[10.5px] font-medium text-[#0D1117]">
                           {firstName}
@@ -841,7 +855,7 @@ export function ContactsView({
 
             {loadingContacts ? (
               <div className="py-16 text-center text-[13px] text-[#64748B]">
-                جاري تحميل جهات الاتصال...
+                {tx('جاري تحميل جهات الاتصال...', 'Loading contacts...')}
               </div>
             ) : visibleContacts.length === 0 ? (
               <div className="px-4 py-12 text-center">
@@ -850,17 +864,23 @@ export function ContactsView({
                 </span>
                 <p className="mt-2.5 text-[13px] font-semibold text-[#0D1117]">
                   {contacts.length === 0
-                    ? 'لا توجد جهات اتصال بعد'
+                    ? tx('لا توجد جهات اتصال بعد', 'No contacts yet')
                     : filter === 'online' && !normalizedQuery
-                      ? 'لا توجد جهات متصلة حالياً'
-                      : 'لا توجد نتائج مطابقة'}
+                      ? tx('لا توجد جهات متصلة حالياً', 'No contacts online right now')
+                      : tx('لا توجد نتائج مطابقة', 'No matching results')}
                 </p>
                 <p className="mx-auto mt-1 max-w-[36ch] text-[12px] text-[#64748B]">
                   {contacts.length === 0
-                    ? 'اضغط زر + بالأسفل لإدخال رقم Salmy أو مسح رمز QR للتواصل السريع والمكالمات.'
+                    ? tx(
+                        'اضغط زر + بالأسفل لإدخال رقم Salmy أو مسح رمز QR للتواصل السريع والمكالمات.',
+                        'Tap the + button below to enter a Salmy number or scan a QR code for quick messaging and calls.'
+                      )
                     : filter === 'online' && !normalizedQuery
-                      ? 'ستظهر هنا الجهات المتصلة فور دخولها إلى Salmy.'
-                      : 'جرّب البحث باسم أو رقم آخر.'}
+                      ? tx(
+                          'ستظهر هنا الجهات المتصلة فور دخولها إلى Salmy.',
+                          'Contacts will appear here as soon as they come online on Salmy.'
+                        )
+                      : tx('جرّب البحث باسم أو رقم آخر.', 'Try searching for another name or number.')}
                 </p>
               </div>
             ) : (
@@ -894,9 +914,9 @@ export function ContactsView({
         <button
           type="button"
           onClick={onOpenAddContact}
-          aria-label="إضافة جهة اتصال"
-          title="لوحة الأرقام وإضافة جهة اتصال"
-          className="absolute bottom-3 left-3 z-30 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#080B12] text-white shadow-[0_12px_24px_-8px_rgba(8,11,18,0.45)] transition-all duration-150 hover:scale-[1.04] hover:bg-[#1D63ED] active:scale-95 sm:bottom-5 sm:left-6"
+          aria-label={tx('إضافة جهة اتصال', 'Add contact')}
+          title={tx('لوحة الأرقام وإضافة جهة اتصال', 'Dialpad & add contact')}
+          className="absolute bottom-3 end-3 z-30 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#080B12] text-white shadow-[0_12px_24px_-8px_rgba(8,11,18,0.45)] transition-all duration-150 hover:scale-[1.04] hover:bg-[#1D63ED] active:scale-95 sm:bottom-5 sm:end-6"
         >
           <Plus className="h-5 w-5" strokeWidth={2.25} aria-hidden="true" />
         </button>

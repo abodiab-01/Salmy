@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   AtSign,
   Ban,
@@ -83,6 +84,7 @@ import {
   updateAdminUser,
 } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
+import { getLanguage, tx as txGlobal, useLanguage } from '../lib/i18n';
 import { AdminShardingSection } from './AdminShardingSection';
 import { AdminTrashSection } from './AdminTrashSection';
 import { NumioLogo } from './NumioLogo';
@@ -114,17 +116,17 @@ interface ConfirmDialogState {
   onConfirm: () => Promise<void>;
 }
 
-const NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: typeof LayoutDashboard }> = [
-  { id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard },
-  { id: 'users', label: 'المستخدمون', icon: Users },
-  { id: 'moderation', label: 'المحادثات والرسائل', icon: MessageSquare },
-  { id: 'storage', label: 'المرفقات والتخزين', icon: HardDrive },
-  { id: 'sharding', label: 'قواعد البيانات والتوزيع', icon: Database },
-  { id: 'calls', label: 'المكالمات والحظر', icon: PhoneCall },
-  { id: 'sessions', label: 'الجلسات النشطة', icon: Activity },
-  { id: 'settings', label: 'الأرقام والإعدادات', icon: Settings },
-  { id: 'trash', label: 'المهملات', icon: Trash2 },
-  { id: 'logs', label: 'سجل العمليات', icon: Shield },
+const NAV_ITEMS: Array<{ id: AdminTab; label: string; labelEn: string; icon: typeof LayoutDashboard }> = [
+  { id: 'overview', label: 'نظرة عامة', labelEn: 'Overview', icon: LayoutDashboard },
+  { id: 'users', label: 'المستخدمون', labelEn: 'Users', icon: Users },
+  { id: 'moderation', label: 'المحادثات والرسائل', labelEn: 'Chats & Messages', icon: MessageSquare },
+  { id: 'storage', label: 'المرفقات والتخزين', labelEn: 'Attachments & Storage', icon: HardDrive },
+  { id: 'sharding', label: 'قواعد البيانات والتوزيع', labelEn: 'Databases & Sharding', icon: Database },
+  { id: 'calls', label: 'المكالمات والحظر', labelEn: 'Calls & Blocks', icon: PhoneCall },
+  { id: 'sessions', label: 'الجلسات النشطة', labelEn: 'Active Sessions', icon: Activity },
+  { id: 'settings', label: 'الأرقام والإعدادات', labelEn: 'Numbers & Settings', icon: Settings },
+  { id: 'trash', label: 'المهملات', labelEn: 'Trash', icon: Trash2 },
+  { id: 'logs', label: 'سجل العمليات', labelEn: 'Audit Logs', icon: Shield },
 ];
 
 const USERS_PAGE_SIZE = 20;
@@ -148,7 +150,7 @@ function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString('ar-EG', {
+  return d.toLocaleString(getLanguage() === 'en' ? 'en-US' : 'ar-EG', {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
@@ -165,37 +167,38 @@ function formatShortDay(dayStr: string): string {
 function callStatusLabel(status: string): { text: string; tone: string } {
   switch (status) {
     case 'completed':
-      return { text: 'مكتملة', tone: 'bg-[#EEF6F0] text-[#17693E]' };
+      return { text: txGlobal('مكتملة', 'Completed'), tone: 'bg-[#EEF6F0] text-[#17693E]' };
     case 'missed':
-      return { text: 'فائتة', tone: 'bg-[#FFF5E8] text-[#9A5800]' };
+      return { text: txGlobal('فائتة', 'Missed'), tone: 'bg-[#FFF5E8] text-[#9A5800]' };
     case 'rejected':
-      return { text: 'مرفوضة', tone: 'bg-[#FFF2F0] text-[#B42318]' };
+      return { text: txGlobal('مرفوضة', 'Rejected'), tone: 'bg-[#FFF2F0] text-[#B42318]' };
     case 'busy':
-      return { text: 'مشغول', tone: 'bg-[#F3F5F8] text-[#525D6A]' };
+      return { text: txGlobal('مشغول', 'Busy'), tone: 'bg-[#F3F5F8] text-[#525D6A]' };
     default:
       return { text: status, tone: 'bg-[#F3F5F8] text-[#525D6A]' };
   }
 }
 
 function actionLabel(action: string): string {
-  const map: Record<string, string> = {
-    'user.ban': 'حظر مستخدم',
-    'user.unban': 'رفع حظر',
-    'user.update': 'تعديل مستخدم',
-    'user.delete': 'حذف مستخدم',
-    'user.reset_password': 'تصفير كلمة المرور',
-    'user.disable_2fa': 'تعطيل 2FA',
-    'user.revoke_sessions': 'إنهاء جلسات مستخدم',
-    'message.delete': 'حذف رسالة',
-    'thread.delete': 'حذف محادثة',
-    'attachment.delete': 'حذف مرفق',
-    'block.delete': 'رفع حظر بين مستخدمين',
-    'session.revoke': 'إنهاء جلسة',
-    'sessions.revoke_all': 'إنهاء جميع الجلسات',
-    'prefixes.update': 'تحديث البدايات',
-    'settings.update': 'تحديث الإعدادات',
+  const map: Record<string, [string, string]> = {
+    'user.ban': ['حظر مستخدم', 'User banned'],
+    'user.unban': ['رفع حظر', 'User unbanned'],
+    'user.update': ['تعديل مستخدم', 'User updated'],
+    'user.delete': ['حذف مستخدم', 'User deleted'],
+    'user.reset_password': ['تصفير كلمة المرور', 'Password reset'],
+    'user.disable_2fa': ['تعطيل 2FA', '2FA disabled'],
+    'user.revoke_sessions': ['إنهاء جلسات مستخدم', 'User sessions revoked'],
+    'message.delete': ['حذف رسالة', 'Message deleted'],
+    'thread.delete': ['حذف محادثة', 'Chat deleted'],
+    'attachment.delete': ['حذف مرفق', 'Attachment deleted'],
+    'block.delete': ['رفع حظر بين مستخدمين', 'Block removed'],
+    'session.revoke': ['إنهاء جلسة', 'Session revoked'],
+    'sessions.revoke_all': ['إنهاء جميع الجلسات', 'All sessions revoked'],
+    'prefixes.update': ['تحديث البدايات', 'Prefixes updated'],
+    'settings.update': ['تحديث الإعدادات', 'Settings updated'],
   };
-  return map[action] ?? action;
+  const pair = map[action];
+  return pair ? txGlobal(pair[0], pair[1]) : action;
 }
 
 function generatePreviewNumber(prefixes: string[]): string {
@@ -215,11 +218,13 @@ function ToggleSwitch({
   onChange,
   disabled,
   label,
+  isEn = false,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   disabled?: boolean;
   label: string;
+  isEn?: boolean;
 }) {
   return (
     <button
@@ -235,7 +240,9 @@ function ToggleSwitch({
     >
       <span
         className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-xs transition-transform duration-150 ${
-          checked ? '-translate-x-1' : '-translate-x-5.5'
+          isEn
+            ? checked ? 'translate-x-5.5' : 'translate-x-1'
+            : checked ? '-translate-x-1' : '-translate-x-5.5'
         }`}
       />
     </button>
@@ -246,6 +253,7 @@ export function AdminDashboard({
   onBackToApp,
   authToken = '',
 }: AdminDashboardProps) {
+  const { isEn, dir, tx } = useLanguage();
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
@@ -365,11 +373,11 @@ export function AdminDashboard({
       setConfigDraft(data.siteConfig);
       setPreviewNumber(generatePreviewNumber(data.allowedPrefixes));
     } catch (err) {
-      setGlobalError(err instanceof ApiError ? err.message : 'تعذر تحميل بيانات لوحة التحكم.');
+      setGlobalError(err instanceof ApiError ? err.message : tx('تعذر تحميل بيانات لوحة التحكم.', 'Could not load admin dashboard data.'));
     } finally {
       setLoadingOverview(false);
     }
-  }, [authToken]);
+  }, [authToken, tx]);
 
   const loadUsers = useCallback(async () => {
     setUsersLoading(true);
@@ -383,11 +391,11 @@ export function AdminDashboard({
       setUsers(data.users);
       setUsersTotal(data.total);
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'تعذر جلب المستخدمين.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('تعذر جلب المستخدمين.', 'Could not load users.'), 'err');
     } finally {
       setUsersLoading(false);
     }
-  }, [authToken, userSearch, userStatusFilter, usersPage, showToast]);
+  }, [authToken, userSearch, userStatusFilter, usersPage, showToast, tx]);
 
   const loadModeration = useCallback(async () => {
     setModLoading(true);
@@ -403,11 +411,11 @@ export function AdminDashboard({
         setThreads(list);
       }
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'تعذر جلب بيانات المحادثات.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('تعذر جلب بيانات المحادثات.', 'Could not load chats data.'), 'err');
     } finally {
       setModLoading(false);
     }
-  }, [authToken, modSubTab, msgSearch, msgKind, threadSearch, showToast]);
+  }, [authToken, modSubTab, msgSearch, msgKind, threadSearch, showToast, tx]);
 
   const loadStorage = useCallback(async () => {
     setStorageLoading(true);
@@ -415,11 +423,11 @@ export function AdminDashboard({
       const list = await fetchAdminAttachments(authToken);
       setAttachments(list);
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'تعذر جلب المرفقات.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('تعذر جلب المرفقات.', 'Could not load attachments.'), 'err');
     } finally {
       setStorageLoading(false);
     }
-  }, [authToken, showToast]);
+  }, [authToken, showToast, tx]);
 
   const loadCallsAndBlocks = useCallback(async () => {
     setCallsLoading(true);
@@ -432,11 +440,11 @@ export function AdminDashboard({
         setBlocks(list);
       }
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'تعذر جلب السجل.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('تعذر جلب السجل.', 'Could not load records.'), 'err');
     } finally {
       setCallsLoading(false);
     }
-  }, [authToken, callsSubTab, showToast]);
+  }, [authToken, callsSubTab, showToast, tx]);
 
   const loadSessions = useCallback(async () => {
     setSessionsLoading(true);
@@ -444,11 +452,11 @@ export function AdminDashboard({
       const list = await fetchAdminSessions(authToken);
       setSessions(list);
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'تعذر جلب الجلسات.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('تعذر جلب الجلسات.', 'Could not load sessions.'), 'err');
     } finally {
       setSessionsLoading(false);
     }
-  }, [authToken, showToast]);
+  }, [authToken, showToast, tx]);
 
   const loadLogs = useCallback(async () => {
     setLogsLoading(true);
@@ -456,11 +464,11 @@ export function AdminDashboard({
       const list = await fetchAdminLogs(authToken);
       setLogs(list);
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'تعذر جلب سجل العمليات.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('تعذر جلب سجل العمليات.', 'Could not load audit logs.'), 'err');
     } finally {
       setLogsLoading(false);
     }
-  }, [authToken, showToast]);
+  }, [authToken, showToast, tx]);
 
   const loadTrash = useCallback(async () => {
     setTrashLoading(true);
@@ -480,11 +488,11 @@ export function AdminDashboard({
         setTrashOwnerFilter('all');
       }
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'تعذر جلب قسم المهملات.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('تعذر جلب قسم المهملات.', 'Could not load trash.'), 'err');
     } finally {
       setTrashLoading(false);
     }
-  }, [authToken, trashOwnerFilter, trashTypeFilter, trashSearch, showToast]);
+  }, [authToken, trashOwnerFilter, trashTypeFilter, trashSearch, showToast, tx]);
 
   useEffect(() => {
     void loadOverview();
@@ -534,7 +542,7 @@ export function AdminDashboard({
       const res = await generateAdminRandomNumber(authToken);
       setCreateNumber(res.numioNumber);
     } catch (err) {
-      setCreateError(err instanceof ApiError ? err.message : 'تعذر توليد رقم عشوائي.');
+      setCreateError(err instanceof ApiError ? err.message : tx('تعذر توليد رقم عشوائي.', 'Could not generate a random number.'));
     } finally {
       setGeneratingCreateNum(false);
     }
@@ -560,23 +568,23 @@ export function AdminDashboard({
 
     const cleanNum = toEnglishDigits(createNumber).replace(/\D/g, '');
     if (createMode === 'custom' && !/^\d{1,20}$/.test(cleanNum)) {
-      setCreateError('يرجى إدخال رقم يحتوي على أرقام (0-9) فقط — خانة واحدة على الأقل.');
+      setCreateError(tx('يرجى إدخال رقم يحتوي على أرقام (0-9) فقط — خانة واحدة على الأقل.', 'Enter digits (0-9) only — at least 1 digit.'));
       return;
     }
     if (cleanNum && !/^\d{1,20}$/.test(cleanNum)) {
-      setCreateError('الرقم يجب أن يحتوي على أرقام (0-9) فقط بحد أقصى 20 خانة.');
+      setCreateError(tx('الرقم يجب أن يحتوي على أرقام (0-9) فقط بحد أقصى 20 خانة.', 'The number must contain digits (0-9) only, up to 20 digits.'));
       return;
     }
     if (createIsNamed && createDisplayName.trim().length < 2) {
-      setCreateError('يرجى إدخال الاسم الرسمي للحساب (حرفين على الأقل).');
+      setCreateError(tx('يرجى إدخال الاسم الرسمي للحساب (حرفين على الأقل).', 'Please enter the official account name (at least 2 characters).'));
       return;
     }
     if (createPassword.length < 6) {
-      setCreateError('كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.');
+      setCreateError(tx('كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.', 'Password must be at least 6 characters.'));
       return;
     }
     if (!createIsNamed && createDisplayName.trim() && createDisplayName.trim().length < 2) {
-      setCreateError('الاسم الظاهر يجب أن يتكون من حرفين على الأقل.');
+      setCreateError(tx('الاسم الظاهر يجب أن يتكون من حرفين على الأقل.', 'Display name must be at least 2 characters.'));
       return;
     }
 
@@ -594,13 +602,13 @@ export function AdminDashboard({
       setCreateModalOpen(false);
       showToast(
         created.isNamedAccount
-          ? `تم إنشاء الحساب بالاسم «${created.displayName}» بنجاح.`
-          : `تم إنشاء الحساب ${created.numioNumber} بنجاح.`
+          ? tx(`تم إنشاء الحساب بالاسم «${created.displayName}» بنجاح.`, `Named account "${created.displayName}" created successfully.`)
+          : tx(`تم إنشاء الحساب ${created.numioNumber} بنجاح.`, `Account ${created.numioNumber} created successfully.`)
       );
       void loadUsers();
       void loadOverview();
     } catch (err) {
-      setCreateError(err instanceof ApiError ? err.message : 'تعذر إنشاء الحساب.');
+      setCreateError(err instanceof ApiError ? err.message : tx('تعذر إنشاء الحساب.', 'Could not create account.'));
     } finally {
       setCreatingUser(false);
     }
@@ -612,7 +620,7 @@ export function AdminDashboard({
       const res = await generateAdminRandomNumber(authToken);
       setEditNumioNumber(res.numioNumber);
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'تعذر توليد رقم عشوائي.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('تعذر توليد رقم عشوائي.', 'Could not generate a random number.'), 'err');
     } finally {
       setGeneratingEditNum(false);
     }
@@ -631,7 +639,7 @@ export function AdminDashboard({
   const handleSaveUserProfile = async () => {
     if (!selectedUser || userActionBusy) return;
     if (editIsNamedAccount && editDisplayName.trim().length < 2) {
-      showToast('يجب إدخال اسم رسمي لا يقل عن حرفين للحساب بالاسم.', 'err');
+      showToast(tx('يجب إدخال اسم رسمي لا يقل عن حرفين للحساب بالاسم.', 'Official name must be at least 2 characters for named accounts.'), 'err');
       return;
     }
     setUserActionBusy(true);
@@ -647,7 +655,7 @@ export function AdminDashboard({
 
       if (wantsNumberChange) {
         if (!/^\d{1,20}$/.test(cleanNewNumber)) {
-          showToast('رقم Salmy الجديد يجب أن يحتوي على أرقام (0-9) فقط (خانة واحدة على الأقل).', 'err');
+          showToast(tx('رقم Salmy الجديد يجب أن يحتوي على أرقام (0-9) فقط (خانة واحدة على الأقل).', 'New Salmy number must contain digits (0-9) only (at least 1 digit).'), 'err');
           setUserActionBusy(false);
           return;
         }
@@ -656,7 +664,7 @@ export function AdminDashboard({
 
       if (editNewPassword.trim()) {
         if (editNewPassword.trim().length < 6) {
-          showToast('كلمة المرور يجب أن لا تقل عن 6 أحرف.', 'err');
+          showToast(tx('كلمة المرور يجب أن لا تقل عن 6 أحرف.', 'Password must be at least 6 characters.'), 'err');
           setUserActionBusy(false);
           return;
         }
@@ -669,8 +677,8 @@ export function AdminDashboard({
       const oldNum = selectedUser.numioNumber;
       showToast(
         wantsNumberChange
-          ? `تم تغيير رقم المستخدم إلى ${updatedNumber} بنجاح.`
-          : 'تم تحديث بيانات المستخدم بنجاح.'
+          ? tx(`تم تغيير رقم المستخدم إلى ${updatedNumber} بنجاح.`, `User number changed to ${updatedNumber} successfully.`)
+          : tx('تم تحديث بيانات المستخدم بنجاح.', 'User details updated successfully.')
       );
       setEditNewPassword('');
       setEditNumioNumber(updatedNumber);
@@ -699,7 +707,7 @@ export function AdminDashboard({
       void loadUsers();
       void loadOverview();
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'تعذر تحديث المستخدم.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('تعذر تحديث المستخدم.', 'Could not update user.'), 'err');
     } finally {
       setUserActionBusy(false);
     }
@@ -710,18 +718,18 @@ export function AdminDashboard({
     try {
       await updateAdminUser(authToken, u.id, {
         isBanned: nextBanned,
-        banReason: nextBanned ? (reason?.trim() || 'إيقاف من قبل الإدارة') : null,
+        banReason: nextBanned ? (reason?.trim() || tx('إيقاف من قبل الإدارة', 'Suspended by admin')) : null,
       });
-      showToast(nextBanned ? 'تم حظر المستخدم وإنهاء جلساته.' : 'تم رفع الحظر عن المستخدم.');
+      showToast(nextBanned ? tx('تم حظر المستخدم وإنهاء جلساته.', 'User banned and sessions revoked.') : tx('تم رفع الحظر عن المستخدم.', 'User unbanned.'));
       setSelectedUser((prev) =>
         prev && prev.id === u.id
-          ? { ...prev, isBanned: nextBanned, banReason: nextBanned ? (reason?.trim() || 'إيقاف من قبل الإدارة') : null, onlineNow: nextBanned ? false : prev.onlineNow }
+          ? { ...prev, isBanned: nextBanned, banReason: nextBanned ? (reason?.trim() || tx('إيقاف من قبل الإدارة', 'Suspended by admin')) : null, onlineNow: nextBanned ? false : prev.onlineNow }
           : prev
       );
       void loadUsers();
       void loadOverview();
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'تعذر تغيير حالة الحظر.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('تعذر تغيير حالة الحظر.', 'Could not update ban status.'), 'err');
     } finally {
       setUserActionBusy(false);
     }
@@ -731,12 +739,12 @@ export function AdminDashboard({
     setUserActionBusy(true);
     try {
       await updateAdminUser(authToken, u.id, { disableTwoFactor: true });
-      showToast('تم تعطيل المصادقة الثنائية للمستخدم.');
+      showToast(tx('تم تعطيل المصادقة الثنائية للمستخدم.', 'Two-factor authentication disabled for user.'));
       setSelectedUser((prev) => (prev && prev.id === u.id ? { ...prev, totpEnabled: false } : prev));
       void loadUsers();
       void loadOverview();
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'تعذر تعطيل 2FA.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('تعذر تعطيل 2FA.', 'Could not disable 2FA.'), 'err');
     } finally {
       setUserActionBusy(false);
     }
@@ -746,12 +754,12 @@ export function AdminDashboard({
     setUserActionBusy(true);
     try {
       await revokeAdminUserSessions(authToken, u.id);
-      showToast('تم إنهاء جميع جلسات المستخدم.');
+      showToast(tx('تم إنهاء جميع جلسات المستخدم.', 'All user sessions revoked.'));
       setSelectedUser((prev) => (prev && prev.id === u.id ? { ...prev, activeSessions: 0, onlineNow: false } : prev));
       void loadUsers();
       void loadOverview();
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'تعذر إنهاء الجلسات.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('تعذر إنهاء الجلسات.', 'Could not revoke sessions.'), 'err');
     } finally {
       setUserActionBusy(false);
     }
@@ -761,11 +769,11 @@ export function AdminDashboard({
     e.preventDefault();
     const clean = toEnglishDigits(newPrefix).replace(/\D/g, '');
     if (!/^\d{1,3}$/.test(clean)) {
-      showToast('أدخل من رقم واحد إلى 3 أرقام فقط (مثل 5 أو 05 أو 550).', 'err');
+      showToast(tx('أدخل من رقم واحد إلى 3 أرقام فقط (مثل 5 أو 05 أو 550).', 'Enter 1 to 3 digits only (e.g. 5, 05, or 550).'), 'err');
       return;
     }
     if (prefixesDraft.includes(clean)) {
-      showToast(`البداية ${clean} مضافة بالفعل.`, 'err');
+      showToast(tx(`البداية ${clean} مضافة بالفعل.`, `Prefix ${clean} is already added.`), 'err');
       return;
     }
     const next = [...prefixesDraft, clean].sort((a, b) => a.length - b.length || a.localeCompare(b));
@@ -776,7 +784,7 @@ export function AdminDashboard({
 
   const handleRemovePrefix = (p: string) => {
     if (prefixesDraft.length <= 1) {
-      showToast('يجب الإبقاء على بداية واحدة على الأقل.', 'err');
+      showToast(tx('يجب الإبقاء على بداية واحدة على الأقل.', 'At least one prefix must remain.'), 'err');
       return;
     }
     const next = prefixesDraft.filter((item) => item !== p);
@@ -790,10 +798,10 @@ export function AdminDashboard({
       const saved = await saveAdminPrefixes(authToken, prefixesDraft);
       setPrefixesDraft(saved);
       setPreviewNumber(generatePreviewNumber(saved));
-      showToast('تم حفظ بدايات الأرقام بنجاح.');
+      showToast(tx('تم حفظ بدايات الأرقام بنجاح.', 'Number prefixes saved successfully.'));
       void loadOverview();
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'تعذر حفظ البدايات.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('تعذر حفظ البدايات.', 'Could not save prefixes.'), 'err');
     } finally {
       setSavingPrefixes(false);
     }
@@ -805,9 +813,9 @@ export function AdminDashboard({
       const saved = await saveAdminSiteConfig(authToken, configDraft);
       setConfigDraft(saved);
       setOverview((prev) => (prev ? { ...prev, siteConfig: saved } : prev));
-      showToast('تم حفظ إعدادات الموقع بنجاح.');
+      showToast(tx('تم حفظ إعدادات الموقع بنجاح.', 'Site settings saved successfully.'));
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'تعذر حفظ الإعدادات.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('تعذر حفظ الإعدادات.', 'Could not save settings.'), 'err');
     } finally {
       setSavingConfig(false);
     }
@@ -820,7 +828,7 @@ export function AdminDashboard({
       await confirmState.onConfirm();
       setConfirmState(null);
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'فشل تنفيذ العملية.', 'err');
+      showToast(err instanceof ApiError ? err.message : tx('فشل تنفيذ العملية.', 'Action failed.'), 'err');
     } finally {
       setConfirmBusy(false);
     }
@@ -850,21 +858,21 @@ export function AdminDashboard({
             <Shield className="h-3.5 w-3.5" aria-hidden="true" />
           </span>
           <div className="leading-tight">
-            <p className="text-[12.5px] font-bold text-white">إدارة Salmy</p>
-            <p className="text-[10px] text-[#94A3B8]">لوحة التحكم التنفيذية</p>
+            <p className="text-[12.5px] font-bold text-white">{tx('إدارة Salmy', 'Salmy Admin')}</p>
+            <p className="text-[10px] text-[#94A3B8]">{tx('لوحة التحكم التنفيذية', 'Control Panel')}</p>
           </div>
         </div>
         <button
           type="button"
           onClick={() => setMobileSidebarOpen(false)}
-          aria-label="إغلاق القائمة"
+          aria-label={tx('إغلاق القائمة', 'Close menu')}
           className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#94A3B8] hover:bg-white/10 hover:text-white lg:hidden"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      <nav className="flex-1 space-y-0.5 overflow-y-auto p-2" aria-label="أقسام لوحة التحكم">
+      <nav className="flex-1 space-y-0.5 overflow-y-auto p-2" aria-label={tx('أقسام لوحة التحكم', 'Admin sections')}>
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -883,14 +891,14 @@ export function AdminDashboard({
               }`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{item.label}</span>
+              <span className="truncate">{isEn ? item.labelEn : item.label}</span>
               {item.id === 'users' && stats && stats.bannedUsers > 0 && (
-                <span className="mr-auto rounded-md bg-[#EF4444]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#FCA5A5] tabular-nums">
+                <span className="ms-auto rounded-md bg-[#EF4444]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#FCA5A5] tabular-nums">
                   {stats.bannedUsers}
                 </span>
               )}
               {item.id === 'sessions' && stats && stats.onlineNow > 0 && (
-                <span className="mr-auto inline-flex items-center gap-1 text-[10px] font-semibold text-[#6EE7B7] tabular-nums">
+                <span className="ms-auto inline-flex items-center gap-1 text-[10px] font-semibold text-[#6EE7B7] tabular-nums">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
                   {stats.onlineNow}
                 </span>
@@ -904,7 +912,7 @@ export function AdminDashboard({
         {configDraft.maintenanceMode && (
           <div className="flex items-center gap-2 rounded-lg bg-[#F59E0B]/15 px-2.5 py-1 text-[11px] font-medium text-[#FCD34D]">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            <span>وضع الصيانة مفعّل</span>
+            <span>{tx('وضع الصيانة مفعّل', 'Maintenance mode on')}</span>
           </div>
         )}
         <button
@@ -912,15 +920,15 @@ export function AdminDashboard({
           onClick={onBackToApp}
           className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-white/12"
         >
-          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>العودة إلى التطبيق</span>
+          {isEn ? <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> : <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />}
+          <span>{tx('العودة إلى التطبيق', 'Back to App')}</span>
         </button>
       </div>
     </div>
   );
 
   return (
-    <div className="flex min-h-[100dvh] w-full bg-[#F5F7FA] text-[#0D1117]" dir="rtl">
+    <div className="flex min-h-[100dvh] w-full bg-[#F5F7FA] text-[#0D1117]" dir={dir}>
       {/* Desktop Sidebar */}
       <aside className="hidden w-[212px] shrink-0 lg:sticky lg:top-0 lg:block lg:h-[100dvh]">
         {renderSidebarContent()}
@@ -948,18 +956,18 @@ export function AdminDashboard({
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
-              aria-label="فتح القائمة"
+              aria-label={tx('فتح القائمة', 'Open menu')}
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E4E8EE] text-[#525D6A] hover:bg-[#F5F7FA] lg:hidden"
             >
               <Menu className="h-4 w-4" />
             </button>
             <h1 className="truncate text-[13.5px] font-bold text-[#0D1117]">
-              {currentTabMeta.label}
+              {isEn ? currentTabMeta.labelEn : currentTabMeta.label}
             </h1>
             {stats && (
               <span className="hidden items-center gap-1 rounded-md bg-[#EEF6F0] px-1.5 py-0.5 text-[11px] font-medium text-[#17693E] tabular-nums sm:inline-flex">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#22C55E]" />
-                {stats.onlineNow} متصل الآن
+                {tx(`${stats.onlineNow} متصل الآن`, `${stats.onlineNow} online`)}
               </span>
             )}
           </div>
@@ -974,7 +982,7 @@ export function AdminDashboard({
                 className={`h-3.5 w-3.5 text-[#525D6A] ${loadingOverview ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              <span className="hidden sm:inline">تحديث</span>
+              <span className="hidden sm:inline">{tx('تحديث', 'Refresh')}</span>
             </button>
             <div className="hidden h-5 w-px bg-[#E4E8EE] sm:block" />
             <div className="hidden sm:block">
@@ -985,7 +993,7 @@ export function AdminDashboard({
 
         {/* Global Toast */}
         {toast && (
-          <div className="fixed bottom-5 left-5 z-50">
+          <div className="fixed bottom-5 end-5 z-50">
             <div
               role="status"
               className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-[13px] font-medium shadow-lg ${
@@ -1016,7 +1024,7 @@ export function AdminDashboard({
                 onClick={() => void loadOverview()}
                 className="shrink-0 rounded-lg border border-[#E5B8B3] bg-white px-3 py-1 text-[12px] font-medium hover:bg-[#FFF0EE]"
               >
-                إعادة المحاولة
+                {tx('إعادة المحاولة', 'Retry')}
               </button>
             </div>
           )}
@@ -1028,59 +1036,59 @@ export function AdminDashboard({
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {[
                   {
-                    label: 'إجمالي المستخدمين',
+                    label: tx('إجمالي المستخدمين', 'Total Users'),
                     value: stats?.totalUsers ?? 0,
-                    sub: `+${stats?.newUsersLast7d ?? 0} آخر 7 أيام`,
+                    sub: tx(`+${stats?.newUsersLast7d ?? 0} آخر 7 أيام`, `+${stats?.newUsersLast7d ?? 0} last 7d`),
                     icon: Users,
                     accent: 'text-[#1D63ED] bg-[#EEF4FF]',
                   },
                   {
-                    label: 'متصلون الآن',
+                    label: tx('متصلون الآن', 'Online Now'),
                     value: stats?.onlineNow ?? 0,
-                    sub: `${stats?.activeSessions ?? 0} جلسة نشطة`,
+                    sub: tx(`${stats?.activeSessions ?? 0} جلسة نشطة`, `${stats?.activeSessions ?? 0} active sessions`),
                     icon: Activity,
                     accent: 'text-[#17693E] bg-[#EEF6F0]',
                   },
                   {
-                    label: 'إجمالي الرسائل',
+                    label: tx('إجمالي الرسائل', 'Total Messages'),
                     value: stats?.totalMessages ?? 0,
-                    sub: `+${stats?.newMessagesLast7d ?? 0} آخر 7 أيام`,
+                    sub: tx(`+${stats?.newMessagesLast7d ?? 0} آخر 7 أيام`, `+${stats?.newMessagesLast7d ?? 0} last 7d`),
                     icon: MessageSquare,
                     accent: 'text-[#1D63ED] bg-[#EEF4FF]',
                   },
                   {
-                    label: 'المكالمات المسجلة',
+                    label: tx('المكالمات المسجلة', 'Recorded Calls'),
                     value: stats?.totalCalls ?? 0,
-                    sub: `${stats?.completedCalls ?? 0} مكتملة · ${formatDuration(stats?.totalCallDurationSec ?? 0)}`,
+                    sub: tx(`${stats?.completedCalls ?? 0} مكتملة · ${formatDuration(stats?.totalCallDurationSec ?? 0)}`, `${stats?.completedCalls ?? 0} completed · ${formatDuration(stats?.totalCallDurationSec ?? 0)}`),
                     icon: PhoneCall,
                     accent: 'text-[#0F766E] bg-[#ECFDF5]',
                   },
                   {
-                    label: 'حجم المرفقات',
+                    label: tx('حجم المرفقات', 'Attachments Size'),
                     value: formatBytes(stats?.totalAttachmentBytes ?? 0),
-                    sub: `${stats?.totalAttachments ?? 0} مرفق`,
+                    sub: tx(`${stats?.totalAttachments ?? 0} مرفق`, `${stats?.totalAttachments ?? 0} files`),
                     icon: HardDrive,
                     accent: 'text-[#5B21B6] bg-[#F5F3FF]',
                     raw: true,
                   },
                   {
-                    label: 'المصادقة الثنائية (2FA)',
+                    label: tx('المصادقة الثنائية (2FA)', 'Two-Factor Auth (2FA)'),
                     value: stats?.usersWith2FA ?? 0,
-                    sub: `${stats?.usersWithEmail ?? 0} بريد مربوط`,
+                    sub: tx(`${stats?.usersWithEmail ?? 0} بريد مربوط`, `${stats?.usersWithEmail ?? 0} linked emails`),
                     icon: ShieldCheck,
                     accent: 'text-[#1D63ED] bg-[#EEF4FF]',
                   },
                   {
-                    label: 'الحسابات المحظورة',
+                    label: tx('الحسابات المحظورة', 'Banned Accounts'),
                     value: stats?.bannedUsers ?? 0,
-                    sub: `${stats?.deletedMessages ?? 0} رسالة محذوفة`,
+                    sub: tx(`${stats?.deletedMessages ?? 0} رسالة محذوفة`, `${stats?.deletedMessages ?? 0} deleted messages`),
                     icon: Ban,
                     accent: 'text-[#B42318] bg-[#FFF2F0]',
                   },
                   {
-                    label: 'عمليات الحظر',
+                    label: tx('عمليات الحظر', 'User Blocks'),
                     value: stats?.totalBlocks ?? 0,
-                    sub: `${stats?.totalContacts ?? 0} جهة اتصال`,
+                    sub: tx(`${stats?.totalContacts ?? 0} جهة اتصال`, `${stats?.totalContacts ?? 0} contacts`),
                     icon: ShieldOff,
                     accent: 'text-[#9A5800] bg-[#FFF5E8]',
                   },
@@ -1115,17 +1123,17 @@ export function AdminDashboard({
                 <section className="rounded-xl border border-[#E4E8EE] bg-white p-4 xl:col-span-8">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEF1F5] pb-3">
                     <div>
-                      <h2 className="text-[14px] font-bold text-[#0D1117]">نشاط آخر 14 يوماً</h2>
-                      <p className="text-[11.5px] text-[#687382]">عدد الرسائل والمستخدمين الجدد يومياً</p>
+                      <h2 className="text-[14px] font-bold text-[#0D1117]">{tx('نشاط آخر 14 يوماً', 'Last 14 Days Activity')}</h2>
+                      <p className="text-[11.5px] text-[#687382]">{tx('عدد الرسائل والمستخدمين الجدد يومياً', 'Daily messages and new users')}</p>
                     </div>
                     <div className="flex items-center gap-4 text-[11.5px] text-[#525D6A]">
                       <span className="inline-flex items-center gap-1.5">
                         <span className="h-2.5 w-2.5 rounded-xs bg-[#1D63ED]" />
-                        رسائل
+                        {tx('رسائل', 'Messages')}
                       </span>
                       <span className="inline-flex items-center gap-1.5">
                         <span className="h-2.5 w-2.5 rounded-xs bg-[#10B981]" />
-                        مستخدمون جدد
+                        {tx('مستخدمون جدد', 'New users')}
                       </span>
                     </div>
                   </div>
@@ -1133,12 +1141,12 @@ export function AdminDashboard({
                   {hoveredDay ? (
                     <div className="mt-2 flex items-center gap-3 text-[12px] text-[#0D1117] tabular-nums">
                       <span className="font-semibold">{formatShortDay(hoveredDay.day)}</span>
-                      <span className="text-[#1D63ED]">رسائل: {hoveredDay.messages}</span>
-                      <span className="text-[#059669]">مستخدمون: {hoveredDay.users}</span>
+                      <span className="text-[#1D63ED]">{tx('رسائل', 'Messages')}: {hoveredDay.messages}</span>
+                      <span className="text-[#059669]">{tx('مستخدمون', 'Users')}: {hoveredDay.users}</span>
                     </div>
                   ) : (
                     <div className="mt-2 h-[18px] text-[11.5px] text-[#687382]">
-                      مرّر فوق الأعمدة لعرض التفاصيل اليومية
+                      {tx('مرّر فوق الأعمدة لعرض التفاصيل اليومية', 'Hover over bars for daily details')}
                     </div>
                   )}
 
@@ -1157,12 +1165,12 @@ export function AdminDashboard({
                             <div
                               style={{ height: `${msgPct}%` }}
                               className="w-full max-w-[14px] rounded-t-sm bg-[#1D63ED]/85 transition-colors group-hover:bg-[#1D63ED]"
-                              title={`${item.messages} رسالة`}
+                              title={tx(`${item.messages} رسالة`, `${item.messages} messages`)}
                             />
                             <div
                               style={{ height: `${userPct}%` }}
                               className="w-full max-w-[10px] rounded-t-sm bg-[#10B981]/85 transition-colors group-hover:bg-[#059669]"
-                              title={`${item.users} مستخدم`}
+                              title={tx(`${item.users} مستخدم`, `${item.users} users`)}
                             />
                           </div>
                         </div>
@@ -1170,7 +1178,7 @@ export function AdminDashboard({
                     })}
                     {!overview?.dailyActivity?.length && (
                       <div className="flex h-full w-full items-center justify-center text-[12.5px] text-[#687382]">
-                        لا توجد بيانات نشاط بعد
+                        {tx('لا توجد بيانات نشاط بعد', 'No activity data yet')}
                       </div>
                     )}
                   </div>
@@ -1186,15 +1194,15 @@ export function AdminDashboard({
                 <section className="rounded-xl border border-[#E4E8EE] bg-white p-4 xl:col-span-4">
                   <div className="flex items-center justify-between border-b border-[#EEF1F5] pb-3">
                     <div>
-                      <h2 className="text-[14px] font-bold text-[#0D1117]">توزيع بدايات الأرقام</h2>
-                      <p className="text-[11.5px] text-[#687382]">عدد الحسابات لكل بادئة</p>
+                      <h2 className="text-[14px] font-bold text-[#0D1117]">{tx('توزيع بدايات الأرقام', 'Number Prefix Distribution')}</h2>
+                      <p className="text-[11.5px] text-[#687382]">{tx('عدد الحسابات لكل بادئة', 'Accounts per prefix')}</p>
                     </div>
                     <button
                       type="button"
                       onClick={() => setActiveTab('settings')}
                       className="text-[12px] font-medium text-[#1D63ED] hover:underline"
                     >
-                      إدارة
+                      {tx('إدارة', 'Manage')}
                     </button>
                   </div>
 
@@ -1207,7 +1215,7 @@ export function AdminDashboard({
                             <span dir="ltr" className="font-semibold text-[#0D1117]">
                               {row.prefix}{'•'.repeat(Math.max(0, 11 - row.prefix.length))}
                             </span>
-                            <span className="text-[#525D6A]">{row.count} حساب</span>
+                            <span className="text-[#525D6A]">{tx(`${row.count} حساب`, `${row.count} accounts`)}</span>
                           </div>
                           <div className="h-2 w-full overflow-hidden rounded-full bg-[#EEF1F5]">
                             <div
@@ -1219,7 +1227,7 @@ export function AdminDashboard({
                       );
                     })}
                     {!overview?.prefixDistribution?.length && (
-                      <p className="py-8 text-center text-[12.5px] text-[#687382]">لا توجد حسابات بعد</p>
+                      <p className="py-8 text-center text-[12.5px] text-[#687382]">{tx('لا توجد حسابات بعد', 'No accounts yet')}</p>
                     )}
                   </div>
                 </section>
@@ -1229,23 +1237,23 @@ export function AdminDashboard({
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
                 <section className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white xl:col-span-7">
                   <div className="flex items-center justify-between border-b border-[#EEF1F5] px-4 py-3">
-                    <h2 className="text-[14px] font-bold text-[#0D1117]">أحدث المستخدمين</h2>
+                    <h2 className="text-[14px] font-bold text-[#0D1117]">{tx('أحدث المستخدمين', 'Recent Users')}</h2>
                     <button
                       type="button"
                       onClick={() => setActiveTab('users')}
                       className="text-[12px] font-medium text-[#1D63ED] hover:underline"
                     >
-                      عرض الكل
+                      {tx('عرض الكل', 'View all')}
                     </button>
                   </div>
                   <div className="overflow-x-auto">
-                    <table className="w-full text-right text-[12.5px]">
+                    <table className="w-full text-start text-[12.5px]">
                       <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
                         <tr>
-                          <th className="px-4 py-2 font-medium">الرقم</th>
-                          <th className="px-4 py-2 font-medium">الاسم</th>
-                          <th className="px-4 py-2 font-medium">الحماية</th>
-                          <th className="px-4 py-2 font-medium">تاريخ التسجيل</th>
+                          <th className="px-4 py-2 font-medium">{tx('الرقم', 'Number')}</th>
+                          <th className="px-4 py-2 font-medium">{tx('الاسم', 'Name')}</th>
+                          <th className="px-4 py-2 font-medium">{tx('الحماية', 'Security')}</th>
+                          <th className="px-4 py-2 font-medium">{tx('تاريخ التسجيل', 'Joined')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EEF1F5]">
@@ -1257,18 +1265,18 @@ export function AdminDashboard({
                             <td className="px-4 py-2.5">
                               <span className="text-[#0D1117]">{u.displayName}</span>
                               {u.isAdmin && (
-                                <span className="mr-1.5 rounded bg-[#EEF4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D63ED]">
-                                  أدمن
+                                <span className="ms-1.5 rounded bg-[#EEF4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D63ED]">
+                                  {tx('أدمن', 'Admin')}
                                 </span>
                               )}
                               {u.isBanned && (
-                                <span className="mr-1.5 rounded bg-[#FFF2F0] px-1.5 py-0.5 text-[10px] font-semibold text-[#B42318]">
-                                  محظور
+                                <span className="ms-1.5 rounded bg-[#FFF2F0] px-1.5 py-0.5 text-[10px] font-semibold text-[#B42318]">
+                                  {tx('محظور', 'Banned')}
                                 </span>
                               )}
                             </td>
                             <td className="px-4 py-2.5 text-[11.5px] text-[#525D6A]">
-                              {u.totpEnabled ? '2FA مفعّل' : u.hasEmail ? 'بريد مربوط' : u.hasPassword ? 'كلمة مرور' : 'بدون حماية'}
+                              {u.totpEnabled ? tx('2FA مفعّل', '2FA on') : u.hasEmail ? tx('بريد مربوط', 'Email linked') : u.hasPassword ? tx('كلمة مرور', 'Password') : tx('بدون حماية', 'None')}
                             </td>
                             <td className="px-4 py-2.5 text-[#687382] tabular-nums">
                               {formatDateTime(u.createdAt)}
@@ -1278,7 +1286,7 @@ export function AdminDashboard({
                         {!overview?.recentUsers?.length && (
                           <tr>
                             <td colSpan={4} className="px-4 py-8 text-center text-[#687382]">
-                              لا يوجد مستخدمون مسجلون حالياً
+                              {tx('لا يوجد مستخدمون مسجلون حالياً', 'No registered users yet')}
                             </td>
                           </tr>
                         )}
@@ -1289,13 +1297,13 @@ export function AdminDashboard({
 
                 <section className="rounded-xl border border-[#E4E8EE] bg-white xl:col-span-5">
                   <div className="flex items-center justify-between border-b border-[#EEF1F5] px-4 py-3">
-                    <h2 className="text-[14px] font-bold text-[#0D1117]">آخر العمليات الإدارية</h2>
+                    <h2 className="text-[14px] font-bold text-[#0D1117]">{tx('آخر العمليات الإدارية', 'Recent Admin Actions')}</h2>
                     <button
                       type="button"
                       onClick={() => setActiveTab('logs')}
                       className="text-[12px] font-medium text-[#1D63ED] hover:underline"
                     >
-                      السجل الكامل
+                      {tx('السجل الكامل', 'Full log')}
                     </button>
                   </div>
                   <div className="divide-y divide-[#EEF1F5]">
@@ -1317,7 +1325,7 @@ export function AdminDashboard({
                     ))}
                     {!overview?.recentLogs?.length && (
                       <p className="px-4 py-8 text-center text-[12.5px] text-[#687382]">
-                        لا توجد عمليات مسجلة بعد
+                        {tx('لا توجد عمليات مسجلة بعد', 'No logged actions yet')}
                       </p>
                     )}
                   </div>
@@ -1338,25 +1346,25 @@ export function AdminDashboard({
                   }}
                   className="relative w-full max-w-sm"
                 >
-                  <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#687382]" />
+                  <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#687382]" />
                   <input
                     type="text"
                     value={userSearch}
                     onChange={(e) => setUserSearch(e.target.value)}
-                    placeholder="ابحث بالرقم أو الاسم أو البريد..."
-                    className="h-9 w-full rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pl-3 pr-9 text-[13px] text-[#0D1117] focus:border-[#1D63ED] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
+                    placeholder={tx('ابحث بالرقم أو الاسم أو البريد...', 'Search by number, name, or email...')}
+                    className="h-9 w-full rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pe-3 ps-9 text-[13px] text-[#0D1117] focus:border-[#1D63ED] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
                   />
                 </form>
 
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F5F7FA] p-1">
                     {[
-                      { id: 'all', label: 'الكل' },
-                      { id: 'active', label: 'نشط' },
-                      { id: 'verified', label: 'موثّق' },
-                      { id: 'named', label: 'بالاسم' },
-                      { id: 'banned', label: 'محظور' },
-                      { id: 'email', label: 'بريد مربوط' },
+                      { id: 'all', label: tx('الكل', 'All') },
+                      { id: 'active', label: tx('نشط', 'Active') },
+                      { id: 'verified', label: tx('موثّق', 'Verified') },
+                      { id: 'named', label: tx('بالاسم', 'Named') },
+                      { id: 'banned', label: tx('محظور', 'Banned') },
+                      { id: 'email', label: tx('بريد مربوط', 'Email') },
                       { id: '2fa', label: '2FA' },
                     ].map((f) => (
                       <button
@@ -1383,23 +1391,23 @@ export function AdminDashboard({
                     className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#1D63ED] px-3.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1652C9]"
                   >
                     <UserPlus className="h-4 w-4" aria-hidden="true" />
-                    <span>إنشاء حساب</span>
+                    <span>{tx('إنشاء حساب', 'Create account')}</span>
                   </button>
                 </div>
               </div>
 
               <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-right text-[12.5px]">
+                  <table className="w-full text-start text-[12.5px]">
                     <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
                       <tr>
-                        <th className="px-4 py-2.5 font-medium">المستخدم</th>
-                        <th className="px-4 py-2.5 font-medium">البريد</th>
-                        <th className="px-4 py-2.5 font-medium">الحالة</th>
-                        <th className="px-4 py-2.5 font-medium">الرسائل</th>
-                        <th className="px-4 py-2.5 font-medium">الجلسات</th>
-                        <th className="px-4 py-2.5 font-medium">آخر نشاط</th>
-                        <th className="px-4 py-2.5 font-medium text-left">إدارة</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('المستخدم', 'User')}</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('البريد', 'Email')}</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('الحالة', 'Status')}</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('الرسائل', 'Messages')}</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('الجلسات', 'Sessions')}</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('آخر نشاط', 'Last active')}</th>
+                        <th className="px-4 py-2.5 text-end font-medium">{tx('إدارة', 'Manage')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#EEF1F5]">
@@ -1417,14 +1425,14 @@ export function AdminDashboard({
                                   <span>{u.displayName}</span>
                                   {u.isVerified && <VerifiedBadge size="xs" />}
                                   {u.isNamedAccount && (
-                                    <span className="mr-1.5 inline-flex items-center gap-0.5 rounded bg-[#F5F3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#6D28D9]">
+                                    <span className="ms-1.5 inline-flex items-center gap-0.5 rounded bg-[#F5F3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#6D28D9]">
                                       <AtSign className="h-2.5 w-2.5" aria-hidden="true" />
-                                      بالاسم
+                                      {tx('بالاسم', 'Named')}
                                     </span>
                                   )}
                                   {u.isAdmin && (
-                                    <span className="mr-1.5 rounded bg-[#EEF4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D63ED]">
-                                      أدمن
+                                    <span className="ms-1.5 rounded bg-[#EEF4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D63ED]">
+                                      {tx('أدمن', 'Admin')}
                                     </span>
                                   )}
                                 </p>
@@ -1441,11 +1449,11 @@ export function AdminDashboard({
                             <div className="flex flex-wrap items-center gap-1">
                               {u.isBanned ? (
                                 <span className="rounded bg-[#FFF2F0] px-1.5 py-0.5 text-[11px] font-medium text-[#B42318]">
-                                  محظور
+                                  {tx('محظور', 'Banned')}
                                 </span>
                               ) : (
                                 <span className="rounded bg-[#EEF6F0] px-1.5 py-0.5 text-[11px] font-medium text-[#17693E]">
-                                  نشط
+                                  {tx('نشط', 'Active')}
                                 </span>
                               )}
                               {u.totpEnabled && (
@@ -1460,13 +1468,13 @@ export function AdminDashboard({
                           <td className="px-4 py-2.5 text-[#687382] tabular-nums">
                             {formatDateTime(u.lastActiveAt || u.createdAt)}
                           </td>
-                          <td className="px-4 py-2.5 text-left">
+                          <td className="px-4 py-2.5 text-end">
                             <button
                               type="button"
                               onClick={() => openUserInspector(u)}
                               className="inline-flex h-7 items-center rounded-lg border border-[#DCE2EA] bg-white px-2.5 text-[12px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
                             >
-                              إدارة
+                              {tx('إدارة', 'Manage')}
                             </button>
                           </td>
                         </tr>
@@ -1474,7 +1482,7 @@ export function AdminDashboard({
                       {!usersLoading && users.length === 0 && (
                         <tr>
                           <td colSpan={7} className="px-4 py-10 text-center text-[#687382]">
-                            لا يوجد مستخدمون مطابقون للبحث
+                            {tx('لا يوجد مستخدمون مطابقون للبحث', 'No users match your search')}
                           </td>
                         </tr>
                       )}
@@ -1485,7 +1493,7 @@ export function AdminDashboard({
                 {/* Pagination */}
                 <div className="flex items-center justify-between border-t border-[#EEF1F5] bg-[#FAFBFD] px-4 py-2.5 text-[12px] text-[#525D6A]">
                   <span className="tabular-nums">
-                    إجمالي النتائج: <strong className="text-[#0D1117]">{usersTotal}</strong>
+                    {tx('إجمالي النتائج:', 'Total results:')} <strong className="text-[#0D1117]">{usersTotal}</strong>
                   </span>
                   <div className="flex items-center gap-1.5">
                     <button
@@ -1494,16 +1502,16 @@ export function AdminDashboard({
                       onClick={() => setUsersPage((p) => Math.max(0, p - 1))}
                       className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#DCE2EA] bg-white disabled:opacity-40"
                     >
-                      <ChevronRight className="h-4 w-4" />
+                      {isEn ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                     </button>
-                    <span className="px-2 tabular-nums">صفحة {usersPage + 1}</span>
+                    <span className="px-2 tabular-nums">{tx(`صفحة ${usersPage + 1}`, `Page ${usersPage + 1}`)}</span>
                     <button
                       type="button"
                       disabled={(usersPage + 1) * USERS_PAGE_SIZE >= usersTotal}
                       onClick={() => setUsersPage((p) => p + 1)}
                       className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#DCE2EA] bg-white disabled:opacity-40"
                     >
-                      <ChevronLeft className="h-4 w-4" />
+                      {isEn ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
                     </button>
                   </div>
                 </div>
@@ -1523,7 +1531,7 @@ export function AdminDashboard({
                       modSubTab === 'messages' ? 'bg-white text-[#0D1117] shadow-xs' : 'text-[#525D6A]'
                     }`}
                   >
-                    الرسائل
+                    {tx('الرسائل', 'Messages')}
                   </button>
                   <button
                     type="button"
@@ -1532,7 +1540,7 @@ export function AdminDashboard({
                       modSubTab === 'threads' ? 'bg-white text-[#0D1117] shadow-xs' : 'text-[#525D6A]'
                     }`}
                   >
-                    المحادثات
+                    {tx('المحادثات', 'Chats')}
                   </button>
                 </div>
 
@@ -1545,27 +1553,27 @@ export function AdminDashboard({
                       }}
                       className="relative"
                     >
-                      <Search className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#687382]" />
+                      <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#687382]" />
                       <input
                         type="text"
                         value={msgSearch}
                         onChange={(e) => setMsgSearch(e.target.value)}
-                        placeholder="بحث في نص الرسائل أو الرقم..."
-                        className="h-8.5 w-56 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pl-3 pr-8 text-[12.5px] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
+                        placeholder={tx('بحث في نص الرسائل أو الرقم...', 'Search message text or number...')}
+                        className="h-8.5 w-56 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pe-3 ps-8 text-[12.5px] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
                       />
                     </form>
                     <select
                       value={msgKind}
                       onChange={(e) => setMsgKind(e.target.value)}
-                      aria-label="نوع الرسالة"
+                      aria-label={tx('نوع الرسالة', 'Message type')}
                       className="h-8.5 rounded-lg border border-[#DCE2EA] bg-white px-2.5 text-[12.5px] text-[#0D1117]"
                     >
-                      <option value="all">جميع الأنواع</option>
-                      <option value="text">نص فقط</option>
-                      <option value="image">صور</option>
-                      <option value="file">ملفات</option>
-                      <option value="audio">صوتيات</option>
-                      <option value="deleted">محذوفة</option>
+                      <option value="all">{tx('جميع الأنواع', 'All types')}</option>
+                      <option value="text">{tx('نص فقط', 'Text only')}</option>
+                      <option value="image">{tx('صور', 'Images')}</option>
+                      <option value="file">{tx('ملفات', 'Files')}</option>
+                      <option value="audio">{tx('صوتيات', 'Audio')}</option>
+                      <option value="deleted">{tx('محذوفة', 'Deleted')}</option>
                     </select>
                   </div>
                 ) : (
@@ -1576,13 +1584,13 @@ export function AdminDashboard({
                     }}
                     className="relative"
                   >
-                    <Search className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#687382]" />
+                    <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#687382]" />
                     <input
                       type="text"
                       value={threadSearch}
                       onChange={(e) => setThreadSearch(e.target.value)}
-                      placeholder="بحث باسم المحادثة أو الرقم..."
-                      className="h-8.5 w-60 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pl-3 pr-8 text-[12.5px] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
+                      placeholder={tx('بحث باسم المحادثة أو الرقم...', 'Search chat name or number...')}
+                      className="h-8.5 w-60 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pe-3 ps-8 text-[12.5px] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
                     />
                   </form>
                 )}
@@ -1591,14 +1599,14 @@ export function AdminDashboard({
               <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
                 {modSubTab === 'messages' ? (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-right text-[12.5px]">
+                    <table className="w-full text-start text-[12.5px]">
                       <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
                         <tr>
-                          <th className="px-4 py-2.5 font-medium">المرسل / الطرف</th>
-                          <th className="px-4 py-2.5 font-medium">المحتوى</th>
-                          <th className="px-4 py-2.5 font-medium">المرفق</th>
-                          <th className="px-4 py-2.5 font-medium">التاريخ</th>
-                          <th className="px-4 py-2.5 font-medium text-left">إجراء</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('المرسل / الطرف', 'Sender / Peer')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('المحتوى', 'Content')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('المرفق', 'Attachment')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('التاريخ', 'Date')}</th>
+                          <th className="px-4 py-2.5 text-end font-medium">{tx('إجراء', 'Action')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EEF1F5]">
@@ -1612,7 +1620,7 @@ export function AdminDashboard({
                             </td>
                             <td className="max-w-[360px] px-4 py-2.5">
                               {m.deletedForAll ? (
-                                <span className="italic text-[#687382]">تم حذف هذه الرسالة</span>
+                                <span className="italic text-[#687382]">{tx('تم حذف هذه الرسالة', 'This message was deleted')}</span>
                               ) : (
                                 <p className="truncate text-[#0D1117]">{m.body || '—'}</p>
                               )}
@@ -1623,26 +1631,26 @@ export function AdminDashboard({
                             <td className="px-4 py-2.5 text-[#687382] tabular-nums">
                               {formatDateTime(m.createdAt)}
                             </td>
-                            <td className="px-4 py-2.5 text-left">
+                            <td className="px-4 py-2.5 text-end">
                               {!m.deletedForAll && (
                                 <button
                                   type="button"
                                   onClick={() =>
                                     setConfirmState({
-                                      title: 'حذف الرسالة لدى الجميع',
-                                      description: 'سيتم إخفاء محتوى هذه الرسالة لدى جميع الأطراف بشكل دائم.',
-                                      confirmLabel: 'حذف الرسالة',
+                                      title: tx('حذف الرسالة لدى الجميع', 'Delete message for everyone'),
+                                      description: tx('سيتم إخفاء محتوى هذه الرسالة لدى جميع الأطراف بشكل دائم.', 'This message will be permanently hidden for all participants.'),
+                                      confirmLabel: tx('حذف الرسالة', 'Delete message'),
                                       danger: true,
                                       onConfirm: async () => {
                                         await deleteAdminMessage(authToken, m.id);
-                                        showToast('تم حذف الرسالة بنجاح.');
+                                        showToast(tx('تم حذف الرسالة بنجاح.', 'Message deleted successfully.'));
                                         void loadModeration();
                                         void loadOverview();
                                       },
                                     })
                                   }
                                   className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#F0D4D1] text-[#C0362C] hover:bg-[#FFF5F4]"
-                                  title="حذف الرسالة"
+                                  title={tx('حذف الرسالة', 'Delete message')}
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
@@ -1653,7 +1661,7 @@ export function AdminDashboard({
                         {!modLoading && messages.length === 0 && (
                           <tr>
                             <td colSpan={5} className="px-4 py-10 text-center text-[#687382]">
-                              لا توجد رسائل مطابقة
+                              {tx('لا توجد رسائل مطابقة', 'No matching messages')}
                             </td>
                           </tr>
                         )}
@@ -1662,15 +1670,15 @@ export function AdminDashboard({
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-right text-[12.5px]">
+                    <table className="w-full text-start text-[12.5px]">
                       <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
                         <tr>
-                          <th className="px-4 py-2.5 font-medium">المحادثة</th>
-                          <th className="px-4 py-2.5 font-medium">المالك</th>
-                          <th className="px-4 py-2.5 font-medium">الطرف الآخر</th>
-                          <th className="px-4 py-2.5 font-medium">الرسائل</th>
-                          <th className="px-4 py-2.5 font-medium">آخر رسالة</th>
-                          <th className="px-4 py-2.5 font-medium text-left">إجراء</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('المحادثة', 'Chat')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('المالك', 'Owner')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('الطرف الآخر', 'Peer')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('الرسائل', 'Messages')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('آخر رسالة', 'Last message')}</th>
+                          <th className="px-4 py-2.5 text-end font-medium">{tx('إجراء', 'Action')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EEF1F5]">
@@ -1692,18 +1700,18 @@ export function AdminDashboard({
                             <td className="px-4 py-2.5 text-[#687382] tabular-nums">
                               {formatDateTime(t.lastMessageAt || t.createdAt)}
                             </td>
-                            <td className="px-4 py-2.5 text-left">
+                            <td className="px-4 py-2.5 text-end">
                               <button
                                 type="button"
                                 onClick={() =>
                                   setConfirmState({
-                                    title: 'حذف المحادثة نهائياً',
-                                    description: `سيتم حذف المحادثة "${t.name}" وجميع رسائلها لدى مالكها.`,
-                                    confirmLabel: 'حذف المحادثة',
+                                    title: tx('حذف المحادثة نهائياً', 'Delete chat permanently'),
+                                    description: tx(`سيتم حذف المحادثة "${t.name}" وجميع رسائلها لدى مالكها.`, `Chat "${t.name}" and all its messages will be deleted for its owner.`),
+                                    confirmLabel: tx('حذف المحادثة', 'Delete chat'),
                                     danger: true,
                                     onConfirm: async () => {
                                       await deleteAdminThread(authToken, t.id);
-                                      showToast('تم حذف المحادثة.');
+                                      showToast(tx('تم حذف المحادثة.', 'Chat deleted.'));
                                       void loadModeration();
                                       void loadOverview();
                                     },
@@ -1719,7 +1727,7 @@ export function AdminDashboard({
                         {!modLoading && threads.length === 0 && (
                           <tr>
                             <td colSpan={6} className="px-4 py-10 text-center text-[#687382]">
-                              لا توجد محادثات مطابقة
+                              {tx('لا توجد محادثات مطابقة', 'No matching chats')}
                             </td>
                           </tr>
                         )}
@@ -1736,10 +1744,10 @@ export function AdminDashboard({
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {[
-                  { label: 'الصور', value: stats?.imagesCount ?? 0, icon: ImageIcon, tone: 'text-[#1D63ED] bg-[#EEF4FF]' },
-                  { label: 'الملفات', value: stats?.filesCount ?? 0, icon: FileText, tone: 'text-[#0F766E] bg-[#ECFDF5]' },
-                  { label: 'الصوتيات', value: stats?.audioCount ?? 0, icon: FileAudio, tone: 'text-[#5B21B6] bg-[#F5F3FF]' },
-                  { label: 'إجمالي الحجم', value: formatBytes(stats?.totalAttachmentBytes ?? 0), icon: HardDrive, tone: 'text-[#0D1117] bg-[#F1F5F9]', raw: true },
+                  { label: tx('الصور', 'Images'), value: stats?.imagesCount ?? 0, icon: ImageIcon, tone: 'text-[#1D63ED] bg-[#EEF4FF]' },
+                  { label: tx('الملفات', 'Files'), value: stats?.filesCount ?? 0, icon: FileText, tone: 'text-[#0F766E] bg-[#ECFDF5]' },
+                  { label: tx('الصوتيات', 'Audio'), value: stats?.audioCount ?? 0, icon: FileAudio, tone: 'text-[#5B21B6] bg-[#F5F3FF]' },
+                  { label: tx('إجمالي الحجم', 'Total Size'), value: formatBytes(stats?.totalAttachmentBytes ?? 0), icon: HardDrive, tone: 'text-[#0D1117] bg-[#F1F5F9]', raw: true },
                 ].map((c) => {
                   const Icon = c.icon;
                   return (
@@ -1760,15 +1768,15 @@ export function AdminDashboard({
 
               <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-right text-[12.5px]">
+                  <table className="w-full text-start text-[12.5px]">
                     <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
                       <tr>
-                        <th className="px-4 py-2.5 font-medium">الملف</th>
-                        <th className="px-4 py-2.5 font-medium">النوع</th>
-                        <th className="px-4 py-2.5 font-medium">الحجم</th>
-                        <th className="px-4 py-2.5 font-medium">المالك</th>
-                        <th className="px-4 py-2.5 font-medium">التاريخ</th>
-                        <th className="px-4 py-2.5 font-medium text-left">حذف</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('الملف', 'File')}</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('النوع', 'Type')}</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('الحجم', 'Size')}</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('المالك', 'Owner')}</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('التاريخ', 'Date')}</th>
+                        <th className="px-4 py-2.5 text-end font-medium">{tx('حذف', 'Delete')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#EEF1F5]">
@@ -1787,18 +1795,18 @@ export function AdminDashboard({
                           <td className="px-4 py-2.5 text-[#687382] tabular-nums">
                             {formatDateTime(att.createdAt)}
                           </td>
-                          <td className="px-4 py-2.5 text-left">
+                          <td className="px-4 py-2.5 text-end">
                             <button
                               type="button"
                               onClick={() =>
                                 setConfirmState({
-                                  title: 'حذف المرفق نهائياً',
-                                  description: `سيتم حذف "${att.name}" من قاعدة البيانات بشكل دائم.`,
-                                  confirmLabel: 'حذف المرفق',
+                                  title: tx('حذف المرفق نهائياً', 'Delete attachment permanently'),
+                                  description: tx(`سيتم حذف "${att.name}" من قاعدة البيانات بشكل دائم.`, `"${att.name}" will be permanently deleted from the database.`),
+                                  confirmLabel: tx('حذف المرفق', 'Delete attachment'),
                                   danger: true,
                                   onConfirm: async () => {
                                     await deleteAdminAttachment(authToken, att.id);
-                                    showToast('تم حذف المرفق بنجاح.');
+                                    showToast(tx('تم حذف المرفق بنجاح.', 'Attachment deleted successfully.'));
                                     void loadStorage();
                                     void loadOverview();
                                   },
@@ -1814,7 +1822,7 @@ export function AdminDashboard({
                       {!storageLoading && attachments.length === 0 && (
                         <tr>
                           <td colSpan={6} className="px-4 py-10 text-center text-[#687382]">
-                            لا توجد مرفقات مخزنة حالياً
+                            {tx('لا توجد مرفقات مخزنة حالياً', 'No stored attachments yet')}
                           </td>
                         </tr>
                       )}
@@ -1837,7 +1845,7 @@ export function AdminDashboard({
                       callsSubTab === 'calls' ? 'bg-white text-[#0D1117] shadow-xs' : 'text-[#525D6A]'
                     }`}
                   >
-                    سجل المكالمات ({stats?.totalCalls ?? 0})
+                    {tx('سجل المكالمات', 'Call log')} ({stats?.totalCalls ?? 0})
                   </button>
                   <button
                     type="button"
@@ -1846,7 +1854,7 @@ export function AdminDashboard({
                       callsSubTab === 'blocks' ? 'bg-white text-[#0D1117] shadow-xs' : 'text-[#525D6A]'
                     }`}
                   >
-                    عمليات الحظر ({stats?.totalBlocks ?? 0})
+                    {tx('عمليات الحظر', 'Blocks')} ({stats?.totalBlocks ?? 0})
                   </button>
                 </div>
               </div>
@@ -1854,15 +1862,15 @@ export function AdminDashboard({
               <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
                 {callsSubTab === 'calls' ? (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-right text-[12.5px]">
+                    <table className="w-full text-start text-[12.5px]">
                       <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
                         <tr>
-                          <th className="px-4 py-2.5 font-medium">النوع</th>
-                          <th className="px-4 py-2.5 font-medium">المتصل</th>
-                          <th className="px-4 py-2.5 font-medium">المستقبل</th>
-                          <th className="px-4 py-2.5 font-medium">الحالة</th>
-                          <th className="px-4 py-2.5 font-medium">المدة</th>
-                          <th className="px-4 py-2.5 font-medium">التاريخ</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('النوع', 'Type')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('المتصل', 'Caller')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('المستقبل', 'Recipient')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('الحالة', 'Status')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('المدة', 'Duration')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('التاريخ', 'Date')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EEF1F5]">
@@ -1877,7 +1885,7 @@ export function AdminDashboard({
                                   ) : (
                                     <Phone className="h-3.5 w-3.5 text-[#0F766E]" />
                                   )}
-                                  {c.callType === 'video' ? 'فيديو' : 'صوتية'}
+                                  {c.callType === 'video' ? tx('فيديو', 'Video') : tx('صوتية', 'Audio')}
                                 </span>
                               </td>
                               <td className="px-4 py-2.5 font-medium text-[#0D1117] tabular-nums" dir="ltr">
@@ -1903,7 +1911,7 @@ export function AdminDashboard({
                         {!callsLoading && calls.length === 0 && (
                           <tr>
                             <td colSpan={6} className="px-4 py-10 text-center text-[#687382]">
-                              لا توجد مكالمات مسجلة بعد
+                              {tx('لا توجد مكالمات مسجلة بعد', 'No recorded calls yet')}
                             </td>
                           </tr>
                         )}
@@ -1912,14 +1920,14 @@ export function AdminDashboard({
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-right text-[12.5px]">
+                    <table className="w-full text-start text-[12.5px]">
                       <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
                         <tr>
-                          <th className="px-4 py-2.5 font-medium">الحاظر</th>
-                          <th className="px-4 py-2.5 font-medium">المحظور</th>
-                          <th className="px-4 py-2.5 font-medium">ملاحظة</th>
-                          <th className="px-4 py-2.5 font-medium">التاريخ</th>
-                          <th className="px-4 py-2.5 font-medium text-left">إلغاء</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('الحاظر', 'Blocker')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('المحظور', 'Blocked')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('ملاحظة', 'Note')}</th>
+                          <th className="px-4 py-2.5 font-medium">{tx('التاريخ', 'Date')}</th>
+                          <th className="px-4 py-2.5 text-end font-medium">{tx('إلغاء', 'Action')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EEF1F5]">
@@ -1935,17 +1943,17 @@ export function AdminDashboard({
                             <td className="px-4 py-2.5 text-[#687382] tabular-nums">
                               {formatDateTime(b.createdAt)}
                             </td>
-                            <td className="px-4 py-2.5 text-left">
+                            <td className="px-4 py-2.5 text-end">
                               <button
                                 type="button"
                                 onClick={() =>
                                   setConfirmState({
-                                    title: 'إلغاء الحظر',
-                                    description: `إزالة الحظر بين ${b.blockerNumber} و ${b.blockedNumber}؟`,
-                                    confirmLabel: 'إزالة الحظر',
+                                    title: tx('إلغاء الحظر', 'Unblock user'),
+                                    description: tx(`إزالة الحظر بين ${b.blockerNumber} و ${b.blockedNumber}؟`, `Remove block between ${b.blockerNumber} and ${b.blockedNumber}?`),
+                                    confirmLabel: tx('إزالة الحظر', 'Remove block'),
                                     onConfirm: async () => {
                                       await deleteAdminBlock(authToken, b.id);
-                                      showToast('تم رفع الحظر.');
+                                      showToast(tx('تم رفع الحظر.', 'Block removed.'));
                                       void loadCallsAndBlocks();
                                       void loadOverview();
                                     },
@@ -1953,7 +1961,7 @@ export function AdminDashboard({
                                 }
                                 className="rounded-lg border border-[#DCE2EA] px-2.5 py-1 text-[11.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
                               >
-                                رفع الحظر
+                                {tx('رفع الحظر', 'Unblock')}
                               </button>
                             </td>
                           </tr>
@@ -1961,7 +1969,7 @@ export function AdminDashboard({
                         {!callsLoading && blocks.length === 0 && (
                           <tr>
                             <td colSpan={5} className="px-4 py-10 text-center text-[#687382]">
-                              لا توجد عمليات حظر حالياً
+                              {tx('لا توجد عمليات حظر حالياً', 'No blocks currently')}
                             </td>
                           </tr>
                         )}
@@ -1978,19 +1986,19 @@ export function AdminDashboard({
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E4E8EE] bg-white p-3.5">
                 <p className="text-[13px] text-[#525D6A] tabular-nums">
-                  إجمالي الجلسات النشطة: <strong className="text-[#0D1117]">{sessions.length}</strong>
+                  {tx('إجمالي الجلسات النشطة:', 'Total active sessions:')} <strong className="text-[#0D1117]">{sessions.length}</strong>
                 </p>
                 <button
                   type="button"
                   onClick={() =>
                     setConfirmState({
-                      title: 'إنهاء جميع الجلسات الأخرى',
-                      description: 'سيتم تسجيل خروج جميع المستخدمين الآخرين فوراً مع بقاء جلستك الحالية نشطة.',
-                      confirmLabel: 'إنهاء الجلسات',
+                      title: tx('إنهاء جميع الجلسات الأخرى', 'Revoke all other sessions'),
+                      description: tx('سيتم تسجيل خروج جميع المستخدمين الآخرين فوراً مع بقاء جلستك الحالية نشطة.', 'All other users will be signed out immediately while your current session stays active.'),
+                      confirmLabel: tx('إنهاء الجلسات', 'Revoke sessions'),
                       danger: true,
                       onConfirm: async () => {
                         await revokeAllAdminSessions(authToken);
-                        showToast('تم إنهاء جميع الجلسات الأخرى.');
+                        showToast(tx('تم إنهاء جميع الجلسات الأخرى.', 'All other sessions revoked.'));
                         void loadSessions();
                         void loadOverview();
                       },
@@ -1999,20 +2007,20 @@ export function AdminDashboard({
                   className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-[#F0D4D1] bg-[#FFF5F4] px-3 text-[12.5px] font-medium text-[#B42318] hover:bg-[#FFEAE7]"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  <span>إنهاء جميع الجلسات الأخرى</span>
+                  <span>{tx('إنهاء جميع الجلسات الأخرى', 'Revoke all other sessions')}</span>
                 </button>
               </div>
 
               <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-right text-[12.5px]">
+                  <table className="w-full text-start text-[12.5px]">
                     <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
                       <tr>
-                        <th className="px-4 py-2.5 font-medium">المستخدم</th>
-                        <th className="px-4 py-2.5 font-medium">الحالة</th>
-                        <th className="px-4 py-2.5 font-medium">آخر نشاط</th>
-                        <th className="px-4 py-2.5 font-medium">بدء الجلسة</th>
-                        <th className="px-4 py-2.5 font-medium text-left">إجراء</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('المستخدم', 'User')}</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('الحالة', 'Status')}</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('آخر نشاط', 'Last active')}</th>
+                        <th className="px-4 py-2.5 font-medium">{tx('بدء الجلسة', 'Started')}</th>
+                        <th className="px-4 py-2.5 text-end font-medium">{tx('إجراء', 'Action')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#EEF1F5]">
@@ -2022,8 +2030,8 @@ export function AdminDashboard({
                             <p className="font-semibold text-[#0D1117]">
                               {s.displayName}
                               {s.isCurrent && (
-                                <span className="mr-1.5 rounded bg-[#EEF4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D63ED]">
-                                  جلستك
+                                <span className="ms-1.5 rounded bg-[#EEF4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D63ED]">
+                                  {tx('جلستك', 'You')}
                                 </span>
                               )}
                             </p>
@@ -2035,11 +2043,11 @@ export function AdminDashboard({
                             {s.onlineNow ? (
                               <span className="inline-flex items-center gap-1 rounded bg-[#EEF6F0] px-2 py-0.5 text-[11px] font-medium text-[#17693E]">
                                 <span className="h-1.5 w-1.5 rounded-full bg-[#22C55E]" />
-                                متصل
+                                {tx('متصل', 'Online')}
                               </span>
                             ) : (
                               <span className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[11px] text-[#525D6A]">
-                                غير متصل
+                                {tx('غير متصل', 'Offline')}
                               </span>
                             )}
                           </td>
@@ -2049,19 +2057,19 @@ export function AdminDashboard({
                           <td className="px-4 py-2.5 text-[#687382] tabular-nums">
                             {formatDateTime(s.createdAt)}
                           </td>
-                          <td className="px-4 py-2.5 text-left">
+                          <td className="px-4 py-2.5 text-end">
                             {!s.isCurrent && (
                               <button
                                 type="button"
                                 onClick={() =>
                                   setConfirmState({
-                                    title: 'إنهاء الجلسة',
-                                    description: `تسجيل خروج ${s.displayName} (${s.numioNumber}) من هذا الجهاز؟`,
-                                    confirmLabel: 'إنهاء',
+                                    title: tx('إنهاء الجلسة', 'Revoke session'),
+                                    description: tx(`تسجيل خروج ${s.displayName} (${s.numioNumber}) من هذا الجهاز؟`, `Sign out ${s.displayName} (${s.numioNumber}) from this device?`),
+                                    confirmLabel: tx('إنهاء', 'Revoke'),
                                     danger: true,
                                     onConfirm: async () => {
                                       await deleteAdminSession(authToken, s.id);
-                                      showToast('تم إنهاء الجلسة.');
+                                      showToast(tx('تم إنهاء الجلسة.', 'Session revoked.'));
                                       void loadSessions();
                                       void loadOverview();
                                     },
@@ -2069,7 +2077,7 @@ export function AdminDashboard({
                                 }
                                 className="rounded-lg border border-[#F0D4D1] px-2.5 py-1 text-[11.5px] font-medium text-[#B42318] hover:bg-[#FFF5F4]"
                               >
-                                إنهاء
+                                {tx('إنهاء', 'Revoke')}
                               </button>
                             )}
                           </td>
@@ -2078,7 +2086,7 @@ export function AdminDashboard({
                       {!sessionsLoading && sessions.length === 0 && (
                         <tr>
                           <td colSpan={5} className="px-4 py-10 text-center text-[#687382]">
-                            لا توجد جلسات نشطة حالياً
+                            {tx('لا توجد جلسات نشطة حالياً', 'No active sessions')}
                           </td>
                         </tr>
                       )}
@@ -2097,9 +2105,9 @@ export function AdminDashboard({
                 <div className="flex items-center gap-2 border-b border-[#EEF1F5] pb-3">
                   <Hash className="h-4 w-4 text-[#1D63ED]" />
                   <div>
-                    <h2 className="text-[14.5px] font-bold text-[#0D1117]">بدايات الأرقام المسموحة</h2>
+                    <h2 className="text-[14.5px] font-bold text-[#0D1117]">{tx('بدايات الأرقام المسموحة', 'Allowed Number Prefixes')}</h2>
                     <p className="text-[12px] text-[#687382]">
-                      الأرقام الجديدة تُولَّد حصراً باستخدام هذه البادئات (خانة واحدة أو خانتين أو 3 خانات).
+                      {tx('الأرقام الجديدة تُولَّد حصراً باستخدام هذه البادئات (خانة واحدة أو خانتين أو 3 خانات).', 'New numbers are generated exclusively using these prefixes (1 to 3 digits).')}
                     </p>
                   </div>
                 </div>
@@ -2120,7 +2128,7 @@ export function AdminDashboard({
                     className="inline-flex h-9.5 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3.5 text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
                   >
                     <Plus className="h-4 w-4 text-[#1D63ED]" />
-                    إضافة بادئة
+                    {tx('إضافة بادئة', 'Add prefix')}
                   </button>
                 </form>
 
@@ -2135,7 +2143,7 @@ export function AdminDashboard({
                       <button
                         type="button"
                         onClick={() => handleRemovePrefix(p)}
-                        aria-label={`حذف البداية ${p}`}
+                        aria-label={tx(`حذف البداية ${p}`, `Remove prefix ${p}`)}
                         className="text-[#687382] hover:text-[#C0362C]"
                       >
                         <X className="h-3.5 w-3.5" />
@@ -2146,7 +2154,7 @@ export function AdminDashboard({
 
                 <div className="mt-5 flex items-center justify-between rounded-xl border border-[#E4E8EE] bg-[#FAFBFD] px-4 py-3">
                   <div>
-                    <p className="text-[11px] text-[#687382]">معاينة رقم عشوائي جديد</p>
+                    <p className="text-[11px] text-[#687382]">{tx('معاينة رقم عشوائي جديد', 'Random new number preview')}</p>
                     <p dir="ltr" className="text-[18px] font-bold tracking-[0.06em] text-[#0D1117] tabular-nums">
                       {previewNumber || '01000000000'}
                     </p>
@@ -2155,7 +2163,7 @@ export function AdminDashboard({
                     type="button"
                     onClick={() => setPreviewNumber(generatePreviewNumber(prefixesDraft))}
                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#DCE2EA] bg-white text-[#525D6A] hover:text-[#0D1117]"
-                    title="توليد معاينة جديدة"
+                    title={tx('توليد معاينة جديدة', 'Generate new preview')}
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
                   </button>
@@ -2167,7 +2175,7 @@ export function AdminDashboard({
                   onClick={() => void handleSavePrefixes()}
                   className="mt-4 h-9.5 w-full rounded-lg bg-[#1D63ED] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#1652C9] disabled:opacity-60"
                 >
-                  {savingPrefixes ? 'جاري الحفظ...' : 'حفظ بدايات الأرقام'}
+                  {savingPrefixes ? tx('جاري الحفظ...', 'Saving...') : tx('حفظ بدايات الأرقام', 'Save prefixes')}
                 </button>
               </section>
 
@@ -2176,8 +2184,8 @@ export function AdminDashboard({
                 <div className="flex items-center gap-2 border-b border-[#EEF1F5] pb-3">
                   <Settings className="h-4 w-4 text-[#1D63ED]" />
                   <div>
-                    <h2 className="text-[14.5px] font-bold text-[#0D1117]">إعدادات الموقع العامة</h2>
-                    <p className="text-[12px] text-[#687382]">تحكم فوري بالمزايا وسياسات التسجيل والصيانة.</p>
+                    <h2 className="text-[14.5px] font-bold text-[#0D1117]">{tx('إعدادات الموقع العامة', 'General Site Settings')}</h2>
+                    <p className="text-[12px] text-[#687382]">{tx('تحكم فوري بالمزايا وسياسات التسجيل والصيانة.', 'Live control of features, signup policies, and maintenance.')}</p>
                   </div>
                 </div>
 
@@ -2185,28 +2193,28 @@ export function AdminDashboard({
                   {[
                     {
                       key: 'registrationOpen' as const,
-                      title: 'فتح التسجيل الجديد',
-                      desc: 'السماح للمستخدمين الجدد بإنشاء أرقام Salmy.',
+                      title: tx('فتح التسجيل الجديد', 'Open new registrations'),
+                      desc: tx('السماح للمستخدمين الجدد بإنشاء أرقام Salmy.', 'Allow new users to create Salmy numbers.'),
                     },
                     {
                       key: 'requirePasswordOnSignup' as const,
-                      title: 'إلزام كلمة المرور عند التسجيل',
-                      desc: 'منع تخطي خطوة كلمة المرور للحسابات الجديدة.',
+                      title: tx('إلزام كلمة المرور عند التسجيل', 'Require password on signup'),
+                      desc: tx('منع تخطي خطوة كلمة المرور للحسابات الجديدة.', 'Prevent skipping password setup for new accounts.'),
                     },
                     {
                       key: 'callsEnabled' as const,
-                      title: 'تفعيل المكالمات الصوتية والفيديو',
-                      desc: 'إيقافها يمنع بدء أي مكالمات جديدة عبر الخادم.',
+                      title: tx('تفعيل المكالمات الصوتية والفيديو', 'Enable voice and video calls'),
+                      desc: tx('إيقافها يمنع بدء أي مكالمات جديدة عبر الخادم.', 'Disabling blocks starting any new calls on the server.'),
                     },
                     {
                       key: 'attachmentsEnabled' as const,
-                      title: 'تفعيل رفع المرفقات',
-                      desc: 'الصور والملفات والتسجيلات الصوتية داخل المحادثات.',
+                      title: tx('تفعيل رفع المرفقات', 'Enable attachment uploads'),
+                      desc: tx('الصور والملفات والتسجيلات الصوتية داخل المحادثات.', 'Images, files, and voice notes inside chats.'),
                     },
                     {
                       key: 'maintenanceMode' as const,
-                      title: 'وضع الصيانة',
-                      desc: 'إخفاء الموقع عن الزوار وإبقاء الدخول متاحاً للإدارة فقط.',
+                      title: tx('وضع الصيانة', 'Maintenance mode'),
+                      desc: tx('إخفاء الموقع عن الزوار وإبقاء الدخول متاحاً للإدارة فقط.', 'Hide the site from visitors and keep access admin-only.'),
                     },
                   ].map((item) => (
                     <div key={item.key} className="flex items-center justify-between gap-4 py-3">
@@ -2216,6 +2224,7 @@ export function AdminDashboard({
                       </div>
                       <ToggleSwitch
                         label={item.title}
+                        isEn={isEn}
                         checked={configDraft[item.key]}
                         onChange={(next) =>
                           setConfigDraft((prev) => ({ ...prev, [item.key]: next }))
@@ -2227,7 +2236,7 @@ export function AdminDashboard({
 
                 <div className="mt-4">
                   <label htmlFor="admin-site-notice" className="mb-1.5 block text-[12.5px] font-semibold text-[#0D1117]">
-                    شريط تنبيه عام للمستخدمين (اختياري)
+                    {tx('شريط تنبيه عام للمستخدمين (اختياري)', 'Global notice banner (optional)')}
                   </label>
                   <input
                     id="admin-site-notice"
@@ -2235,7 +2244,7 @@ export function AdminDashboard({
                     maxLength={240}
                     value={configDraft.siteNotice}
                     onChange={(e) => setConfigDraft((prev) => ({ ...prev, siteNotice: e.target.value }))}
-                    placeholder="مثال: تحديث جديد للمكالمات متاح الآن..."
+                    placeholder={tx('مثال: تحديث جديد للمكالمات متاح الآن...', 'Example: A new calling update is live...')}
                     className="h-9.5 w-full rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] px-3 text-[13px] text-[#0D1117] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
                   />
                 </div>
@@ -2246,7 +2255,7 @@ export function AdminDashboard({
                   onClick={() => void handleSaveSiteConfig()}
                   className="mt-4 h-9.5 w-full rounded-lg bg-[#0F172A] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#1E293B] disabled:opacity-60"
                 >
-                  {savingConfig ? 'جاري الحفظ...' : 'حفظ إعدادات الموقع'}
+                  {savingConfig ? tx('جاري الحفظ...', 'Saving...') : tx('حفظ إعدادات الموقع', 'Save site settings')}
                 </button>
               </section>
             </div>
@@ -2256,14 +2265,14 @@ export function AdminDashboard({
           {activeTab === 'logs' && (
             <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
               <div className="overflow-x-auto">
-                <table className="w-full text-right text-[12.5px]">
+                <table className="w-full text-start text-[12.5px]">
                   <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
                     <tr>
-                      <th className="px-4 py-2.5 font-medium">الإجراء</th>
-                      <th className="px-4 py-2.5 font-medium">الهدف</th>
-                      <th className="px-4 py-2.5 font-medium">التفاصيل</th>
-                      <th className="px-4 py-2.5 font-medium">المنفّذ</th>
-                      <th className="px-4 py-2.5 font-medium">الوقت</th>
+                      <th className="px-4 py-2.5 font-medium">{tx('الإجراء', 'Action')}</th>
+                      <th className="px-4 py-2.5 font-medium">{tx('الهدف', 'Target')}</th>
+                      <th className="px-4 py-2.5 font-medium">{tx('التفاصيل', 'Details')}</th>
+                      <th className="px-4 py-2.5 font-medium">{tx('المنفّذ', 'Actor')}</th>
+                      <th className="px-4 py-2.5 font-medium">{tx('الوقت', 'Time')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EEF1F5]">
@@ -2287,7 +2296,7 @@ export function AdminDashboard({
                     {!logsLoading && logs.length === 0 && (
                       <tr>
                         <td colSpan={5} className="px-4 py-10 text-center text-[#687382]">
-                          لا توجد عمليات مسجلة بعد
+                          {tx('لا توجد عمليات مسجلة بعد', 'No logged actions yet')}
                         </td>
                       </tr>
                     )}
@@ -2317,19 +2326,19 @@ export function AdminDashboard({
               onRefresh={() => void loadTrash()}
               onDeleteItem={async (id) => {
                 await deleteAdminTrashItem(authToken, id);
-                showToast('تم حذف العنصر نهائياً من المهملات.');
+                showToast(tx('تم حذف العنصر نهائياً من المهملات.', 'Item permanently deleted from trash.'));
                 await loadTrash();
               }}
               onClearUser={async (ownerNumioNumber) => {
                 const res = await clearAdminTrash(authToken, { owner: ownerNumioNumber });
-                showToast(`تم حذف ${res.deletedCount} عنصر نهائياً.`);
+                showToast(tx(`تم حذف ${res.deletedCount} عنصر نهائياً.`, `Permanently deleted ${res.deletedCount} item(s).`));
                 if (trashOwnerFilter === ownerNumioNumber) setTrashOwnerFilter('all');
                 await loadTrash();
                 return res.deletedCount;
               }}
               onClearAll={async () => {
                 const res = await clearAdminTrash(authToken, { all: true });
-                showToast(`تم إفراغ المهملات (${res.deletedCount} عنصر).`);
+                showToast(tx(`تم إفراغ المهملات (${res.deletedCount} عنصر).`, `Trash emptied (${res.deletedCount} item(s)).`));
                 setTrashOwnerFilter('all');
                 await loadTrash();
                 return res.deletedCount;
@@ -2358,7 +2367,7 @@ export function AdminDashboard({
                   <span>{selectedUser.displayName}</span>
                   {selectedUser.isVerified && <VerifiedBadge size="sm" />}
                 </h2>
-                <p dir="ltr" className="text-right text-[12px] text-[#687382] tabular-nums">
+                <p dir="ltr" className="text-start text-[12px] text-[#687382] tabular-nums">
                   {selectedUser.numioNumber}
                 </p>
               </div>
@@ -2375,15 +2384,15 @@ export function AdminDashboard({
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div className="rounded-lg bg-[#F5F7FA] p-2.5">
                   <p className="text-[16px] font-bold text-[#0D1117] tabular-nums">{selectedUser.sentMessages}</p>
-                  <p className="text-[11px] text-[#687382]">رسالة</p>
+                  <p className="text-[11px] text-[#687382]">{tx('رسالة', 'Messages')}</p>
                 </div>
                 <div className="rounded-lg bg-[#F5F7FA] p-2.5">
                   <p className="text-[16px] font-bold text-[#0D1117] tabular-nums">{selectedUser.contactsCount}</p>
-                  <p className="text-[11px] text-[#687382]">جهة اتصال</p>
+                  <p className="text-[11px] text-[#687382]">{tx('جهة اتصال', 'Contacts')}</p>
                 </div>
                 <div className="rounded-lg bg-[#F5F7FA] p-2.5">
                   <p className="text-[16px] font-bold text-[#0D1117] tabular-nums">{selectedUser.activeSessions}</p>
-                  <p className="text-[11px] text-[#687382]">جلسة</p>
+                  <p className="text-[11px] text-[#687382]">{tx('جلسة', 'Sessions')}</p>
                 </div>
               </div>
 
@@ -2391,7 +2400,7 @@ export function AdminDashboard({
                 {!selectedUser.isAdmin && (
                   <div>
                     <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
-                      رقم Salmy (أرقام 0-9)
+                      {tx('رقم Salmy (أرقام 0-9)', 'Salmy Number (digits 0-9)')}
                     </label>
                     <div className="flex items-center gap-2">
                       <input
@@ -2405,34 +2414,34 @@ export function AdminDashboard({
                             toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 20)
                           )
                         }
-                        placeholder="مثال: 1 أو 550 أو 01234567890"
+                        placeholder={tx('مثال: 1 أو 550 أو 01234567890', 'e.g. 1, 550, or 01234567890')}
                         className="h-9.5 flex-1 rounded-lg border border-[#DCE2EA] px-3 text-left text-[13px] font-medium tracking-wider tabular-nums focus:border-[#1D63ED] focus:outline-none"
                       />
                       <button
                         type="button"
                         disabled={generatingEditNum || userActionBusy}
                         onClick={() => void handleGenerateEditNumber()}
-                        title="توليد رقم عشوائي متاح"
+                        title={tx('توليد رقم عشوائي متاح', 'Generate available random number')}
                         className="inline-flex h-9.5 shrink-0 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] px-3 text-[12px] font-medium text-[#0D1117] transition-colors hover:border-[#1D63ED]/40 hover:bg-[#EFF4FF] hover:text-[#1D63ED] disabled:opacity-50"
                       >
                         <Dices
                           className={`h-3.5 w-3.5 ${generatingEditNum ? 'animate-spin' : ''}`}
                           aria-hidden="true"
                         />
-                        <span>عشوائي</span>
+                        <span>{tx('عشوائي', 'Random')}</span>
                       </button>
                     </div>
                     {toEnglishDigits(editNumioNumber).replace(/\D/g, '') !==
                       selectedUser.numioNumber && (
                       <p className="mt-1 text-[11px] text-[#1D4ED8]">
-                        سيتم تحديث الرقم في جهات الاتصال والمحادثات والحظر وإنهاء الجلسات القديمة تلقائياً.
+                        {tx('سيتم تحديث الرقم في جهات الاتصال والمحادثات والحظر وإنهاء الجلسات القديمة تلقائياً.', 'The number will update across contacts, chats, and blocks, and old sessions will end automatically.')}
                       </p>
                     )}
                   </div>
                 )}
                 <div>
                   <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
-                    {editIsNamedAccount ? 'الاسم الرسمي (مقفل للآخرين)' : 'الاسم الظاهر'}
+                    {editIsNamedAccount ? tx('الاسم الرسمي (مقفل للآخرين)', 'Official name (locked for others)') : tx('الاسم الظاهر', 'Display name')}
                   </label>
                   <input
                     type="text"
@@ -2451,10 +2460,10 @@ export function AdminDashboard({
                   <div className="min-w-0">
                     <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#0D1117]">
                       <Lock className="h-3.5 w-3.5 text-[#1D63ED]" aria-hidden="true" />
-                      <span>استخدام الاسم بدلاً من الرقم</span>
+                      <span>{tx('استخدام الاسم بدلاً من الرقم', 'Use name instead of number')}</span>
                     </p>
                     <p className="mt-0.5 text-[11px] leading-snug text-[#687382]">
-                      يظهر هذا الاسم للطرف الآخر بدلاً من الرقم، ولا يملك الطرف الآخر إلا زر «حفظ» دون إمكانية تعديل الاسم.
+                      {tx('يظهر هذا الاسم للطرف الآخر بدلاً من الرقم، ولا يملك الطرف الآخر إلا زر «حفظ» دون إمكانية تعديل الاسم.', 'Others see this official name instead of the number and can only save it without renaming.')}
                     </p>
                   </div>
                 </label>
@@ -2468,23 +2477,23 @@ export function AdminDashboard({
                   <div className="min-w-0">
                     <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#0D1117]">
                       <VerifiedBadge size="xs" />
-                      <span>توثيق الحساب بالعلامة الزرقاء</span>
+                      <span>{tx('توثيق الحساب بالعلامة الزرقاء', 'Verify account with blue badge')}</span>
                     </p>
                     <p className="mt-0.5 text-[11px] leading-snug text-[#525D6A]">
-                      تظهر شارة التوثيق الزرقاء بجانب اسم الحساب في المحادثات وجهات الاتصال والمكالمات (متاح من لوحة التحكم فقط).
+                      {tx('تظهر شارة التوثيق الزرقاء بجانب اسم الحساب في المحادثات وجهات الاتصال والمكالمات (متاح من لوحة التحكم فقط).', 'Shows the blue verified badge next to the account name across chats, contacts, and calls (admin only).')}
                     </p>
                   </div>
                 </label>
                 <div>
                   <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
-                    تعيين كلمة مرور جديدة (اختياري)
+                    {tx('تعيين كلمة مرور جديدة (اختياري)', 'Set new password (optional)')}
                   </label>
                   <input
                     type="password"
                     dir="ltr"
                     value={editNewPassword}
                     onChange={(e) => setEditNewPassword(e.target.value)}
-                    placeholder="اتركه فارغاً للإبقاء على الحالية"
+                    placeholder={tx('اتركه فارغاً للإبقاء على الحالية', 'Leave blank to keep current')}
                     className="h-9.5 w-full rounded-lg border border-[#DCE2EA] px-3 text-left text-[13px] focus:border-[#1D63ED] focus:outline-none"
                   />
                 </div>
@@ -2495,7 +2504,7 @@ export function AdminDashboard({
                   className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1D63ED] text-[13px] font-semibold text-white hover:bg-[#1652C9] disabled:opacity-50"
                 >
                   <KeyRound className="h-3.5 w-3.5" />
-                  <span>حفظ التعديلات</span>
+                  <span>{tx('حفظ التعديلات', 'Save changes')}</span>
                 </button>
               </div>
 
@@ -2508,7 +2517,7 @@ export function AdminDashboard({
                     className="inline-flex h-8.5 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3 text-[12px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
                   >
                     <LogOut className="h-3.5 w-3.5" />
-                    إنهاء الجلسات
+                    {tx('إنهاء الجلسات', 'Revoke sessions')}
                   </button>
                   {selectedUser.totpEnabled && (
                     <button
@@ -2518,7 +2527,7 @@ export function AdminDashboard({
                       className="inline-flex h-8.5 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3 text-[12px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
                     >
                       <ShieldOff className="h-3.5 w-3.5" />
-                      تعطيل 2FA
+                      {tx('تعطيل 2FA', 'Disable 2FA')}
                     </button>
                   )}
                 </div>
@@ -2531,7 +2540,7 @@ export function AdminDashboard({
                           type="text"
                           value={editBanReason}
                           onChange={(e) => setEditBanReason(e.target.value)}
-                          placeholder="سبب الحظر (اختياري)..."
+                          placeholder={tx('سبب الحظر (اختياري)...', 'Ban reason (optional)...')}
                           className="h-8.5 w-full rounded-lg border border-[#E5C5C1] bg-white px-3 text-[12.5px] focus:outline-none"
                         />
                         <button
@@ -2541,7 +2550,7 @@ export function AdminDashboard({
                           className="inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded-lg bg-[#C0362C] text-[12.5px] font-semibold text-white hover:bg-[#A52D24]"
                         >
                           <Ban className="h-3.5 w-3.5" />
-                          حظر الحساب
+                          {tx('حظر الحساب', 'Ban account')}
                         </button>
                       </>
                     ) : (
@@ -2552,7 +2561,7 @@ export function AdminDashboard({
                         className="inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded-lg bg-[#17693E] text-[12.5px] font-semibold text-white hover:bg-[#145834]"
                       >
                         <UserCheck className="h-3.5 w-3.5" />
-                        رفع الحظر عن الحساب
+                        {tx('رفع الحظر عن الحساب', 'Unban account')}
                       </button>
                     )}
 
@@ -2561,13 +2570,13 @@ export function AdminDashboard({
                       disabled={userActionBusy}
                       onClick={() =>
                         setConfirmState({
-                          title: 'حذف الحساب نهائياً',
-                          description: `سيتم حذف حساب ${selectedUser.displayName} (${selectedUser.numioNumber}) وجميع بياناته نهائياً.`,
-                          confirmLabel: 'حذف نهائي',
+                          title: tx('حذف الحساب نهائياً', 'Delete account permanently'),
+                          description: tx(`سيتم حذف حساب ${selectedUser.displayName} (${selectedUser.numioNumber}) وجميع بياناته نهائياً.`, `Account ${selectedUser.displayName} (${selectedUser.numioNumber}) and all its data will be permanently deleted.`),
+                          confirmLabel: tx('حذف نهائي', 'Delete permanently'),
                           danger: true,
                           onConfirm: async () => {
                             await deleteAdminUser(authToken, selectedUser.id);
-                            showToast('تم حذف الحساب نهائياً.');
+                            showToast(tx('تم حذف الحساب نهائياً.', 'Account permanently deleted.'));
                             setSelectedUser(null);
                             void loadUsers();
                             void loadOverview();
@@ -2577,7 +2586,7 @@ export function AdminDashboard({
                       className="inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded-lg border border-[#E5B8B3] bg-white text-[12px] font-medium text-[#B42318] hover:bg-[#FFF0EE]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      حذف الحساب نهائياً
+                      {tx('حذف الحساب نهائياً', 'Delete account permanently')}
                     </button>
                   </div>
                 )}
@@ -2593,7 +2602,7 @@ export function AdminDashboard({
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D1117]/45 p-4 backdrop-blur-[1px]"
           role="dialog"
           aria-modal="true"
-          aria-label="إنشاء حساب جديد"
+          aria-label={tx('إنشاء حساب جديد', 'Create new account')}
           onClick={(e) => {
             if (e.target === e.currentTarget && !creatingUser) setCreateModalOpen(false);
           }}
@@ -2605,9 +2614,9 @@ export function AdminDashboard({
                   <UserPlus className="h-4 w-4" aria-hidden="true" />
                 </span>
                 <div>
-                  <h2 className="text-[15px] font-bold text-[#0D1117]">إنشاء حساب جديد</h2>
+                  <h2 className="text-[15px] font-bold text-[#0D1117]">{tx('إنشاء حساب جديد', 'Create new account')}</h2>
                   <p className="text-[11.5px] text-[#687382]">
-                    حدد رقماً فورياً أو ولّد رقماً عشوائياً مع تعيين كلمة مرور
+                    {tx('حدد رقماً فورياً أو ولّد رقماً عشوائياً مع تعيين كلمة مرور', 'Pick a custom number or generate a random one with a password')}
                   </p>
                 </div>
               </div>
@@ -2625,7 +2634,7 @@ export function AdminDashboard({
               {/* Account Identity Type: Number vs Name */}
               <div>
                 <label className="mb-1.5 block text-[12px] font-semibold text-[#0D1117]">
-                  طريقة الظهور للآخرين
+                  {tx('طريقة الظهور للآخرين', 'How it appears to others')}
                 </label>
                 <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#F1F5F9] p-1">
                   <button
@@ -2641,7 +2650,7 @@ export function AdminDashboard({
                     }`}
                   >
                     <Hash className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>حساب برقم</span>
+                    <span>{tx('حساب برقم', 'Number account')}</span>
                   </button>
                   <button
                     type="button"
@@ -2656,14 +2665,14 @@ export function AdminDashboard({
                     }`}
                   >
                     <AtSign className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>حساب بالاسم</span>
+                    <span>{tx('حساب بالاسم', 'Named account')}</span>
                   </button>
                 </div>
                 {createIsNamed && (
                   <p className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-[#DCE6FA] bg-[#F4F8FF] px-2.5 py-2 text-[11.5px] leading-relaxed text-[#1E40AF]">
                     <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>
-                      يُخصّص لهذا الحساب رقم داخلي، ولكن عند إضافته أو مراسلته يظهر الاسم الرسمي بدلاً من الرقم، ويظهر للطرف الآخر زر «حفظ» فقط دون تعديل الاسم.
+                      {tx('يُخصّص لهذا الحساب رقم داخلي، ولكن عند إضافته أو مراسلته يظهر الاسم الرسمي بدلاً من الرقم، ويظهر للطرف الآخر زر «حفظ» فقط دون تعديل الاسم.', 'An internal number is assigned, but others see the official name instead and can only save it without editing.')}
                     </span>
                   </p>
                 )}
@@ -2673,14 +2682,14 @@ export function AdminDashboard({
               {createIsNamed && (
                 <div>
                   <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
-                    الاسم الرسمي للحساب <span className="text-[#DC2626]">*</span>
+                    {tx('الاسم الرسمي للحساب', 'Official account name')} <span className="text-[#DC2626]">*</span>
                   </label>
                   <input
                     type="text"
                     required
                     value={createDisplayName}
                     onChange={(e) => setCreateDisplayName(e.target.value)}
-                    placeholder="مثال: الدعم الفني أو Salmy Official"
+                    placeholder={tx('مثال: الدعم الفني أو Salmy Official', 'e.g. Support or Salmy Official')}
                     maxLength={50}
                     className="h-10 w-full rounded-lg border border-[#DCE2EA] px-3 text-[13.5px] font-medium focus:border-[#1D63ED] focus:outline-none"
                   />
@@ -2691,8 +2700,8 @@ export function AdminDashboard({
               <div>
                 <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
                   {createMode === 'random'
-                    ? 'تعيين الرقم الداخلي (11 رقماً عشوائياً)'
-                    : 'تعيين الرقم الداخلي (أي رقم 0-9)'}
+                    ? tx('تعيين الرقم الداخلي (11 رقماً عشوائياً)', 'Internal number (11 random digits)')
+                    : tx('تعيين الرقم الداخلي (أي رقم 0-9)', 'Internal number (any digits 0-9)')}
                 </label>
                 <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#F1F5F9] p-1">
                   <button
@@ -2708,7 +2717,7 @@ export function AdminDashboard({
                     }`}
                   >
                     <Hash className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>كتابة يدوياً</span>
+                    <span>{tx('كتابة يدوياً', 'Custom')}</span>
                   </button>
                   <button
                     type="button"
@@ -2724,7 +2733,7 @@ export function AdminDashboard({
                     }`}
                   >
                     <Dices className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>توليد عشوائي</span>
+                    <span>{tx('توليد عشوائي', 'Random')}</span>
                   </button>
                 </div>
               </div>
@@ -2748,8 +2757,8 @@ export function AdminDashboard({
                     }
                     placeholder={
                       createMode === 'random'
-                        ? 'اضغط توليد عشوائي'
-                        : 'مثال: 1 أو 550 أو 01234567890'
+                        ? tx('اضغط توليد عشوائي', 'Click generate')
+                        : tx('مثال: 1 أو 550 أو 01234567890', 'e.g. 1, 550, or 01234567890')
                     }
                     className={`h-10 flex-1 rounded-lg border border-[#DCE2EA] px-3 text-left text-[13.5px] font-semibold tracking-wider tabular-nums focus:border-[#1D63ED] focus:outline-none ${
                       createMode === 'random' ? 'bg-[#F8FAFC] text-[#1D4ED8]' : 'bg-white text-[#0D1117]'
@@ -2766,7 +2775,7 @@ export function AdminDashboard({
                         className={`h-3.5 w-3.5 ${generatingCreateNum ? 'animate-spin' : ''}`}
                         aria-hidden="true"
                       />
-                      <span>توليد</span>
+                      <span>{tx('توليد', 'Generate')}</span>
                     </button>
                   )}
                   {createNumber && (
@@ -2774,9 +2783,9 @@ export function AdminDashboard({
                       type="button"
                       onClick={() => {
                         void navigator.clipboard.writeText(createNumber).catch(() => {});
-                        showToast('تم نسخ الرقم.');
+                        showToast(tx('تم نسخ الرقم.', 'Number copied.'));
                       }}
-                      title="نسخ الرقم"
+                      title={tx('نسخ الرقم', 'Copy number')}
                       className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#DCE2EA] bg-white text-[#475569] hover:bg-[#F5F7FA]"
                     >
                       <Copy className="h-4 w-4" aria-hidden="true" />
@@ -2790,13 +2799,13 @@ export function AdminDashboard({
                 {!createIsNamed && (
                   <div>
                     <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
-                      الاسم الظاهر (اختياري)
+                      {tx('الاسم الظاهر (اختياري)', 'Display name (optional)')}
                     </label>
                     <input
                       type="text"
                       value={createDisplayName}
                       onChange={(e) => setCreateDisplayName(e.target.value)}
-                      placeholder="افتراضياً: نفس الرقم"
+                      placeholder={tx('افتراضياً: نفس الرقم', 'Default: same as number')}
                       maxLength={50}
                       className="h-9.5 w-full rounded-lg border border-[#DCE2EA] px-3 text-[13px] focus:border-[#1D63ED] focus:outline-none"
                     />
@@ -2804,7 +2813,7 @@ export function AdminDashboard({
                 )}
                 <div>
                   <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
-                    البريد الإلكتروني (اختياري)
+                    {tx('البريد الإلكتروني (اختياري)', 'Email (optional)')}
                   </label>
                   <input
                     type="email"
@@ -2821,7 +2830,7 @@ export function AdminDashboard({
               <div>
                 <div className="mb-1 flex items-center justify-between">
                   <label className="text-[12px] font-semibold text-[#0D1117]">
-                    كلمة المرور (6 أحرف على الأقل)
+                    {tx('كلمة المرور (6 أحرف على الأقل)', 'Password (at least 6 characters)')}
                   </label>
                   <button
                     type="button"
@@ -2832,10 +2841,10 @@ export function AdminDashboard({
                     }}
                     className="text-[11.5px] font-semibold text-[#1D63ED] hover:underline"
                   >
-                    توليد كلمة مرور قوية
+                    {tx('توليد كلمة مرور قوية', 'Generate strong password')}
                   </button>
                 </div>
-                <div className="relative flex items-center">
+                <div className="relative flex items-center" dir="ltr">
                   <input
                     type={showCreatePassword ? 'text' : 'password'}
                     dir="ltr"
@@ -2844,13 +2853,13 @@ export function AdminDashboard({
                     placeholder="••••••••"
                     required
                     minLength={6}
-                    className="h-10 w-full rounded-lg border border-[#DCE2EA] pl-10 pr-3 text-left text-[13px] focus:border-[#1D63ED] focus:outline-none"
+                    className="h-10 w-full rounded-lg border border-[#DCE2EA] pl-3 pr-10 text-left text-[13px] focus:border-[#1D63ED] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setShowCreatePassword((s) => !s)}
-                    aria-label={showCreatePassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                    className="absolute left-2 inline-flex h-7 w-7 items-center justify-center rounded-md text-[#687382] hover:bg-[#F1F5F9]"
+                    aria-label={showCreatePassword ? tx('إخفاء كلمة المرور', 'Hide password') : tx('إظهار كلمة المرور', 'Show password')}
+                    className="absolute right-2 inline-flex h-7 w-7 items-center justify-center rounded-md text-[#687382] hover:bg-[#F1F5F9]"
                   >
                     {showCreatePassword ? (
                       <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -2871,10 +2880,10 @@ export function AdminDashboard({
                 <div className="min-w-0">
                   <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#0D1117]">
                     <VerifiedBadge size="xs" />
-                    <span>توثيق الحساب بالعلامة الزرقاء</span>
+                    <span>{tx('توثيق الحساب بالعلامة الزرقاء', 'Verify account with blue badge')}</span>
                   </p>
                   <p className="mt-0.5 text-[11px] leading-snug text-[#525D6A]">
-                    تُمنح هذه الشارة من لوحة التحكم فقط وتظهر بجانب اسم الحساب في جميع أقسام التطبيق.
+                    {tx('تُمنح هذه الشارة من لوحة التحكم فقط وتظهر بجانب اسم الحساب في جميع أقسام التطبيق.', 'Granted from the admin panel only and displayed next to the account across the app.')}
                   </p>
                 </div>
               </label>
@@ -2895,7 +2904,7 @@ export function AdminDashboard({
                   className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1D63ED] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#1652C9] disabled:opacity-50"
                 >
                   <Plus className="h-4 w-4" aria-hidden="true" />
-                  <span>{creatingUser ? 'جاري الإنشاء...' : 'إنشاء الحساب الآن'}</span>
+                  <span>{creatingUser ? tx('جاري الإنشاء...', 'Creating...') : tx('إنشاء الحساب الآن', 'Create account now')}</span>
                 </button>
                 <button
                   type="button"
@@ -2903,7 +2912,7 @@ export function AdminDashboard({
                   onClick={() => setCreateModalOpen(false)}
                   className="inline-flex h-10 items-center justify-center rounded-lg border border-[#DCE2EA] px-4 text-[13px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
                 >
-                  إلغاء
+                  {tx('إلغاء', 'Cancel')}
                 </button>
               </div>
             </form>
@@ -2930,7 +2939,7 @@ export function AdminDashboard({
                 onClick={() => setConfirmState(null)}
                 className="h-9 rounded-lg border border-[#DCE2EA] px-4 text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
               >
-                إلغاء
+                {tx('إلغاء', 'Cancel')}
               </button>
               <button
                 type="button"
@@ -2942,7 +2951,7 @@ export function AdminDashboard({
                     : 'bg-[#1D63ED] hover:bg-[#1652C9]'
                 }`}
               >
-                {confirmBusy ? 'جاري التنفيذ...' : confirmState.confirmLabel}
+                {confirmBusy ? tx('جاري التنفيذ...', 'Processing...') : confirmState.confirmLabel}
               </button>
             </div>
           </div>

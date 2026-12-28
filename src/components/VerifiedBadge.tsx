@@ -1,3 +1,5 @@
+import { useLanguage } from '../lib/i18n';
+
 interface VerifiedBadgeProps {
   size?: 'xs' | 'sm' | 'md';
   className?: string;
@@ -10,11 +12,13 @@ const SIZE_CLASSES: Record<NonNullable<VerifiedBadgeProps['size']>, string> = {
 };
 
 export function VerifiedBadge({ size = 'sm', className = '' }: VerifiedBadgeProps) {
+  const { tx } = useLanguage();
+  const label = tx('حساب موثّق', 'Verified account');
   return (
     <span
       className={`inline-flex shrink-0 items-center justify-center align-middle ${className}`}
-      title="حساب موثّق"
-      aria-label="حساب موثّق"
+      title={label}
+      aria-label={label}
       role="img"
     >
       <svg

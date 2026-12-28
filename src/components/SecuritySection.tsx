@@ -2,7 +2,6 @@ import { useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Check,
-  ChevronDown,
   Copy,
   Eye,
   EyeOff,
@@ -18,6 +17,7 @@ import {
   updateAccountSettings,
 } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
+import { useLanguage } from '../lib/i18n';
 
 interface SecuritySectionProps {
   token: string;
@@ -28,7 +28,7 @@ interface SecuritySectionProps {
 type OpenSecurityItem = 'password' | '2fa' | null;
 
 export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const { tx } = useLanguage();
   const [openItem, setOpenItem] = useState<OpenSecurityItem>(null);
 
   // Password state
@@ -86,7 +86,9 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
     if (savingPassword) return;
 
     if (newPassword.length < 6) {
-      setPasswordError('كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.');
+      setPasswordError(
+        tx('كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.', 'Password must be at least 6 characters long.')
+      );
       return;
     }
 
@@ -98,10 +100,17 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
       onUserUpdated(updated);
       setNewPassword('');
       setShowPassword(false);
-      setPasswordSaved('تم تحديث كلمة المرور بنجاح وتسجيل الخروج من الأجهزة الأخرى.');
+      setPasswordSaved(
+        tx(
+          'تم تحديث كلمة المرور وتسجيل الخروج من الأجهزة الأخرى.',
+          'Password updated and signed out of other devices.'
+        )
+      );
       setOpenItem(null);
     } catch (err) {
-      setPasswordError(err instanceof ApiError ? err.message : 'تعذر تحديث كلمة المرور.');
+      setPasswordError(
+        err instanceof ApiError ? err.message : tx('تعذر تحديث كلمة المرور.', 'Could not update password.')
+      );
     } finally {
       setSavingPassword(false);
     }
@@ -116,7 +125,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
     try {
       const setup = await setupTwoFactor(token);
       const dataUrl = await QRCode.toDataURL(setup.otpauthUri, {
-        width: 192,
+        width: 184,
         margin: 1,
         color: {
           dark: '#0D1117',
@@ -127,7 +136,9 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
       setTotpQrDataUrl(dataUrl);
     } catch (err) {
       setTotpError(
-        err instanceof ApiError ? err.message : 'تعذر تجهيز المصادقة الثنائية حالياً.'
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر تجهيز المصادقة الثنائية حالياً.', 'Could not set up two-factor authentication right now.')
       );
     } finally {
       setTotpLoading(false);
@@ -151,7 +162,7 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
 
     const cleanCode = toEnglishDigits(totpCode).replace(/\D/g, '');
     if (!/^\d{6}$/.test(cleanCode)) {
-      setTotpError('أدخل رمز التحقق المكون من 6 أرقام.');
+      setTotpError(tx('أدخل رمز التحقق المكون من 6 أرقام.', 'Enter the 6-digit verification code.'));
       return;
     }
 
@@ -163,10 +174,14 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
       onUserUpdated(updated);
       clearTotpSetup();
       setOpenItem(null);
-      setTotpSaved('تم تفعيل المصادقة الثنائية لحسابك بنجاح.');
+      setTotpSaved(
+        tx('تم تفعيل المصادقة الثنائية لحسابك بنجاح.', 'Two-factor authentication has been enabled.')
+      );
     } catch (err) {
       setTotpError(
-        err instanceof ApiError ? err.message : 'رمز التحقق غير صحيح. حاول مرة أخرى.'
+        err instanceof ApiError
+          ? err.message
+          : tx('رمز التحقق غير صحيح. حاول مرة أخرى.', 'Invalid verification code. Please try again.')
       );
     } finally {
       setTotpSubmitting(false);
@@ -179,7 +194,12 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
 
     const cleanCode = toEnglishDigits(totpCode).replace(/\D/g, '');
     if (!/^\d{6}$/.test(cleanCode)) {
-      setTotpError('أدخل رمز التحقق المكون من 6 أرقام لتأكيد التعطيل.');
+      setTotpError(
+        tx(
+          'أدخل رمز التحقق المكون من 6 أرقام لتأكيد التعطيل.',
+          'Enter the 6-digit verification code to confirm disabling.'
+        )
+      );
       return;
     }
 
@@ -191,10 +211,12 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
       onUserUpdated(updated);
       clearTotpSetup();
       setOpenItem(null);
-      setTotpSaved('تم تعطيل المصادقة الثنائية لحسابك.');
+      setTotpSaved(tx('تم تعطيل المصادقة الثنائية لحسابك.', 'Two-factor authentication has been disabled.'));
     } catch (err) {
       setTotpError(
-        err instanceof ApiError ? err.message : 'رمز التحقق غير صحيح. حاول مرة أخرى.'
+        err instanceof ApiError
+          ? err.message
+          : tx('رمز التحقق غير صحيح. حاول مرة أخرى.', 'Invalid verification code. Please try again.')
       );
     } finally {
       setTotpSubmitting(false);
@@ -204,385 +226,422 @@ export function SecuritySection({ token, user, onUserUpdated }: SecuritySectionP
   const isPasswordOpen = openItem === 'password';
   const isTwoFactorOpen = openItem === '2fa';
 
-  const toggleMenu = () => {
-    setMenuOpen((prev) => {
-      if (prev) {
-        setOpenItem(null);
-        clearTotpSetup();
-      }
-      return !prev;
-    });
-  };
-
   return (
-    <section aria-labelledby="security-heading">
-      <button
-        type="button"
-        onClick={toggleMenu}
-        aria-expanded={menuOpen}
-        aria-controls="security-settings-panel"
-        className="flex w-full items-center justify-between gap-3 rounded-lg border border-[#DCE0E7] bg-white px-3 py-2.5 text-right transition-colors hover:border-[#080B12]/40 hover:bg-[#FAFBFD]"
-      >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#080B12] text-white">
-            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <h2 id="security-heading" className="text-[13px] font-bold text-[#080B12]">
-              إعدادات الأمان
-            </h2>
-            <p className="mt-0.5 truncate text-[11.5px] text-[#525D6A]">
-              كلمة المرور والمصادقة الثنائية
-            </p>
-          </div>
-        </div>
-
-        <ChevronDown
-          className={`h-4 w-4 shrink-0 text-[#525D6A] transition-transform duration-150 ${
-            menuOpen ? 'rotate-180 text-[#1D63ED]' : ''
-          }`}
-          aria-hidden="true"
-        />
-      </button>
-
-      {menuOpen && (
-        <div
-          id="security-settings-panel"
-          className="mt-2 divide-y divide-[#E6EAF0] rounded-lg border border-[#DCE0E7] bg-white px-3"
-        >
-        {/* Row 1: Change / Set Password */}
-        <div className="py-2.5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex min-w-0 items-start gap-2.5">
-              <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#525D6A]" aria-hidden="true" />
-              <div className="min-w-0">
-                <h3 className="text-[13px] font-semibold text-[#0D1117]">
-                  {user.hasPassword ? 'تغيير كلمة المرور' : 'تعيين كلمة مرور'}
-                </h3>
-                <p className="mt-0.5 text-[11.5px] text-[#687382]">
-                  {user.hasPassword
-                    ? 'مفعّلة — يُنصح باستخدام كلمة مرور قوية وفريدة لحسابك.'
-                    : 'غير معيّنة — عيّن كلمة مرور الآن لتأمين الدخول إلى حسابك.'}
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => toggleItem('password')}
-              aria-expanded={isPasswordOpen}
-              className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-[#DCE2EA] bg-white px-3 text-[12px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
-            >
-              {isPasswordOpen ? 'إغلاق' : user.hasPassword ? 'تغيير' : 'تعيين'}
-            </button>
-          </div>
-
-          {!isPasswordOpen && passwordSaved && (
-            <p className="mt-2.5 pr-8 text-[13px] font-medium text-[#1D63ED]" role="status">
-              {passwordSaved}
-            </p>
-          )}
-
-          {isPasswordOpen && (
-            <form onSubmit={handleSavePassword} className="mt-4 max-w-md space-y-3 pr-8" noValidate>
-              <div>
-                <label
-                  htmlFor="security-password"
-                  className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                >
-                  {user.hasPassword ? 'كلمة المرور الجديدة' : 'كلمة المرور'}
-                </label>
-                <div className="relative" dir="ltr">
-                  <input
-                    id="security-password"
-                    type={showPassword ? 'text' : 'password'}
-                    value={newPassword}
-                    onChange={(e) => {
-                      setNewPassword(e.target.value);
-                      setPasswordError('');
-                    }}
-                    placeholder="6 أحرف على الأقل"
-                    autoComplete="new-password"
-                    maxLength={128}
-                    className="h-11 w-full rounded-lg border border-[#CFD6E0] bg-white pl-3.5 pr-10 text-left text-[13.5px] text-[#080B12] placeholder:text-[#8E99A8] focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                    className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[#687382] hover:text-[#080B12]"
-                  >
-                    {showPassword ? (
-                      <EyeOff className="h-4 w-4" aria-hidden="true" />
-                    ) : (
-                      <Eye className="h-4 w-4" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
-                <p className="mt-1.5 text-[12px] text-[#687382]">
-                  عند الحفظ سيتم إنهاء الجلسات المفتوحة على الأجهزة الأخرى تلقائياً.
-                </p>
-              </div>
-
-              {passwordError && (
-                <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
-                  {passwordError}
-                </p>
-              )}
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="submit"
-                  disabled={savingPassword}
-                  className="h-10 rounded-lg bg-[#080B12] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#1D63ED] disabled:opacity-55"
-                >
-                  {savingPassword
-                    ? 'جاري الحفظ...'
-                    : user.hasPassword
-                      ? 'تحديث كلمة المرور'
-                      : 'حفظ كلمة المرور'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => toggleItem('password')}
-                  className="h-10 rounded-xl px-4 text-[13px] font-medium text-[#525D6A] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117]"
-                >
-                  إلغاء
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
-
-        {/* Row 3: Two-Factor Authentication (TOTP) */}
-        <div className="py-2.5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 items-start gap-2.5">
-              <ShieldCheck
-                className={`mt-0.5 h-4 w-4 shrink-0 ${
-                  user.totpEnabled ? 'text-[#1D63ED]' : 'text-[#525D6A]'
-                }`}
-                aria-hidden="true"
-              />
-              <div className="min-w-0">
-                <h3 className="text-[13px] font-semibold text-[#0D1117]">
-                  المصادقة الثنائية (2FA)
-                </h3>
-                <p className="mt-0.5 text-[11.5px] text-[#687382]">
-                  {user.totpEnabled ? (
-                    <span className="font-medium text-[#1D63ED]">مفعّلة</span>
-                  ) : (
-                    'غير مفعّلة'
-                  )}{' '}
-                  — إضافة رمز تحقق من تطبيق المصادقة عند تسجيل الدخول.
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => toggleItem('2fa')}
-              aria-expanded={isTwoFactorOpen}
-              className={`inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border px-3 text-[12px] font-medium transition-colors ${
-                user.totpEnabled
-                  ? 'border-[#F0D4D1] bg-white text-[#C0362C] hover:bg-[#FFF6F5]'
-                  : 'border-[#DCE2EA] bg-white text-[#0D1117] hover:bg-[#F5F7FA]'
+    <>
+      {/* Row 1: Password */}
+      <div className="px-4 py-4 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                user.hasPassword
+                  ? 'bg-[#EEF4FF] text-[#1D63ED] dark:bg-[#1D63ED]/15 dark:text-[#60A5FA]'
+                  : 'bg-[#F1F5F9] text-[#525D6A] dark:bg-white/[0.07] dark:text-[#94A3B8]'
               }`}
             >
-              {isTwoFactorOpen ? 'إغلاق' : user.totpEnabled ? 'تعطيل' : 'تفعيل'}
-            </button>
+              <Lock className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-[13.5px] font-semibold text-[#0D1117] dark:text-[#F1F5F9]">
+                {user.hasPassword
+                  ? tx('كلمة المرور', 'Password')
+                  : tx('تعيين كلمة مرور', 'Set password')}
+              </h3>
+              <p className="mt-0.5 text-[12px] text-[#64748B] dark:text-[#94A3B8]">
+                {user.hasPassword ? (
+                  <>
+                    <span className="font-medium text-[#059669] dark:text-[#6EE7B7]">
+                      {tx('مفعّلة', 'Active')}
+                    </span>
+                    <span aria-hidden="true"> · </span>
+                    <span>
+                      {tx(
+                        'ينصح باستخدام كلمة مرور قوية وفريدة',
+                        'Use a strong, unique password'
+                      )}
+                    </span>
+                  </>
+                ) : (
+                  tx(
+                    'غير معيّنة — أضف كلمة مرور لتأمين الدخول',
+                    'Not set — add a password to protect sign-in'
+                  )
+                )}
+              </p>
+            </div>
           </div>
 
-          {!isTwoFactorOpen && totpSaved && (
-            <p className="mt-2.5 pr-8 text-[13px] font-medium text-[#1D63ED]" role="status">
-              {totpSaved}
-            </p>
-          )}
+          <button
+            type="button"
+            onClick={() => toggleItem('password')}
+            aria-expanded={isPasswordOpen}
+            className={`inline-flex h-8.5 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border px-3.5 text-[12px] font-medium transition-colors ${
+              isPasswordOpen
+                ? 'border-[#CBD5E1] bg-[#F1F5F9] text-[#0D1117] dark:border-white/20 dark:bg-white/10 dark:text-white'
+                : 'border-[#E2E8F0] bg-[#FAFBFD] text-[#0D1117] hover:border-[#CBD5E1] hover:bg-[#F1F5F9] dark:border-white/[0.12] dark:bg-white/[0.04] dark:text-[#F1F5F9] dark:hover:bg-white/[0.08]'
+            }`}
+          >
+            {isPasswordOpen
+              ? tx('إغلاق', 'Close')
+              : user.hasPassword
+                ? tx('تغيير', 'Change')
+                : tx('تعيين', 'Set')}
+          </button>
+        </div>
 
-          {isTwoFactorOpen && !user.totpEnabled && (
-            <div className="mt-5 max-w-xl pr-8">
-              {totpLoading ? (
-                <p className="text-[13px] text-[#687382]">جاري إنشاء رمز الإعداد...</p>
-              ) : totpQrDataUrl ? (
-                <div className="space-y-5">
-                  <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
-                    <img
-                      src={totpQrDataUrl}
-                      alt="رمز QR لتفعيل المصادقة الثنائية"
-                      width={168}
-                      height={168}
-                      className="h-[168px] w-[168px] shrink-0 rounded-xl border border-[#E4E8EE] bg-white p-2"
-                    />
-                    <div className="min-w-0 flex-1 space-y-3 text-[13px] text-[#525D6A]">
-                      <p className="leading-[1.65]">
-                        1. امسح رمز QR باستخدام تطبيق المصادقة مثل Google Authenticator أو Authy.
+        {!isPasswordOpen && passwordSaved && (
+          <p className="mt-2.5 ps-12 text-[12px] font-medium text-[#1D63ED] dark:text-[#60A5FA]" role="status">
+            {passwordSaved}
+          </p>
+        )}
+
+        {isPasswordOpen && (
+          <form
+            onSubmit={handleSavePassword}
+            className="mt-4 max-w-md space-y-3 border-t border-[#EEF1F5] pt-4 dark:border-white/[0.07]"
+            noValidate
+          >
+            <div>
+              <label
+                htmlFor="security-password"
+                className="mb-1.5 block text-[12.5px] font-medium text-[#0D1117] dark:text-[#F1F5F9]"
+              >
+                {user.hasPassword
+                  ? tx('كلمة المرور الجديدة', 'New password')
+                  : tx('كلمة المرور', 'Password')}
+              </label>
+              <div className="relative" dir="ltr">
+                <input
+                  id="security-password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={newPassword}
+                  onChange={(e) => {
+                    setNewPassword(e.target.value);
+                    setPasswordError('');
+                  }}
+                  placeholder={tx('6 أحرف على الأقل', 'At least 6 characters')}
+                  autoComplete="new-password"
+                  maxLength={128}
+                  className="h-10 w-full rounded-xl border border-[#CFD6E0] bg-white pl-3.5 pr-10 text-left text-[13.5px] text-[#0D1117] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20 dark:border-white/[0.14] dark:bg-[#0A0E17] dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={
+                    showPassword
+                      ? tx('إخفاء كلمة المرور', 'Hide password')
+                      : tx('إظهار كلمة المرور', 'Show password')
+                  }
+                  className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[#687382] hover:text-[#0D1117] dark:text-[#94A3B8] dark:hover:text-white"
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              <p className="mt-1.5 text-[11.5px] text-[#64748B] dark:text-[#94A3B8]">
+                {tx(
+                  'عند الحفظ سيتم تسجيل الخروج من الأجهزة الأخرى تلقائياً.',
+                  'Saving will automatically sign out active sessions on other devices.'
+                )}
+              </p>
+            </div>
+
+            {passwordError && (
+              <p className="text-[12px] font-medium text-[#C0362C] dark:text-[#FCA5A5]" role="alert">
+                {passwordError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                disabled={savingPassword}
+                className="h-9 rounded-xl bg-[#1D63ED] px-4 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1652C9] disabled:opacity-55"
+              >
+                {savingPassword
+                  ? tx('جاري الحفظ...', 'Saving...')
+                  : user.hasPassword
+                    ? tx('تحديث كلمة المرور', 'Update password')
+                    : tx('حفظ كلمة المرور', 'Save password')}
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleItem('password')}
+                className="h-9 rounded-xl px-3.5 text-[12.5px] font-medium text-[#525D6A] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] dark:text-[#94A3B8] dark:hover:bg-white/[0.06] dark:hover:text-white"
+              >
+                {tx('إلغاء', 'Cancel')}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {/* Row 2: Two-Factor Authentication (2FA) */}
+      <div className="px-4 py-4 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                user.totpEnabled
+                  ? 'bg-[#ECFDF5] text-[#059669] dark:bg-[#10B981]/15 dark:text-[#6EE7B7]'
+                  : 'bg-[#F1F5F9] text-[#525D6A] dark:bg-white/[0.07] dark:text-[#94A3B8]'
+              }`}
+            >
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-[13.5px] font-semibold text-[#0D1117] dark:text-[#F1F5F9]">
+                {tx('المصادقة الثنائية (2FA)', 'Two-factor authentication')}
+              </h3>
+              <p className="mt-0.5 text-[12px] text-[#64748B] dark:text-[#94A3B8]">
+                {user.totpEnabled ? (
+                  <>
+                    <span className="font-medium text-[#059669] dark:text-[#6EE7B7]">
+                      {tx('مفعّلة', 'Enabled')}
+                    </span>
+                    <span aria-hidden="true"> · </span>
+                    <span>
+                      {tx('حماية إضافية برمز تطبيق المصادقة', 'Protected by authenticator code')}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span>{tx('غير مفعّلة', 'Disabled')}</span>
+                    <span aria-hidden="true"> · </span>
+                    <span>
+                      {tx('أضف رمز تحقق عند تسجيل الدخول', 'Require a code at sign-in')}
+                    </span>
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => toggleItem('2fa')}
+            aria-expanded={isTwoFactorOpen}
+            className={`inline-flex h-8.5 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border px-3.5 text-[12px] font-medium transition-colors ${
+              isTwoFactorOpen
+                ? 'border-[#CBD5E1] bg-[#F1F5F9] text-[#0D1117] dark:border-white/20 dark:bg-white/10 dark:text-white'
+                : user.totpEnabled
+                  ? 'border-[#EBC7C3] bg-white text-[#C0362C] hover:bg-[#FFF5F4] dark:border-[#C0362C]/35 dark:bg-transparent dark:text-[#FCA5A5] dark:hover:bg-[#C0362C]/15'
+                  : 'border-[#E2E8F0] bg-[#FAFBFD] text-[#0D1117] hover:border-[#CBD5E1] hover:bg-[#F1F5F9] dark:border-white/[0.12] dark:bg-white/[0.04] dark:text-[#F1F5F9] dark:hover:bg-white/[0.08]'
+            }`}
+          >
+            {isTwoFactorOpen
+              ? tx('إغلاق', 'Close')
+              : user.totpEnabled
+                ? tx('تعطيل', 'Disable')
+                : tx('تفعيل', 'Enable')}
+          </button>
+        </div>
+
+        {!isTwoFactorOpen && totpSaved && (
+          <p className="mt-2.5 ps-12 text-[12px] font-medium text-[#1D63ED] dark:text-[#60A5FA]" role="status">
+            {totpSaved}
+          </p>
+        )}
+
+        {isTwoFactorOpen && !user.totpEnabled && (
+          <div className="mt-4 max-w-xl border-t border-[#EEF1F5] pt-4 dark:border-white/[0.07]">
+            {totpLoading ? (
+              <p className="text-[12.5px] text-[#64748B] dark:text-[#94A3B8]">
+                {tx('جاري إنشاء رمز الإعداد...', 'Generating setup code...')}
+              </p>
+            ) : totpQrDataUrl ? (
+              <div className="space-y-4">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+                  <img
+                    src={totpQrDataUrl}
+                    alt={tx('رمز QR لتفعيل المصادقة الثنائية', 'QR code for enabling two-factor authentication')}
+                    width={156}
+                    height={156}
+                    className="h-[156px] w-[156px] shrink-0 rounded-xl border border-[#E2E8F0] bg-white p-2"
+                  />
+                  <div className="min-w-0 flex-1 space-y-2.5 text-[12.5px] text-[#525D6A] dark:text-[#94A3B8]">
+                    <p className="leading-[1.6]">
+                      {tx(
+                        '1. امسح رمز QR باستخدام تطبيق مثل Google Authenticator أو Authy.',
+                        '1. Scan this QR code with Google Authenticator or Authy.'
+                      )}
+                    </p>
+                    <div>
+                      <p className="mb-1 text-[11.5px] text-[#64748B] dark:text-[#94A3B8]">
+                        {tx('أو أدخل المفتاح يدوياً:', 'Or enter the key manually:')}
                       </p>
-                      <div>
-                        <p className="mb-1.5 text-[12px] text-[#687382]">
-                          أو أدخل المفتاح يدوياً:
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <code
-                            dir="ltr"
-                            className="min-w-0 flex-1 truncate rounded-lg bg-[#F5F7FA] px-3 py-2 font-mono text-[13px] font-semibold tracking-[0.06em] text-[#0D1117] tabular-nums"
-                          >
-                            {totpSecret}
-                          </code>
-                          <button
-                            type="button"
-                            onClick={() => void handleCopySecret()}
-                            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-[#DCE2EA] bg-white px-2.5 text-[12px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
-                          >
-                            {copiedSecret ? (
-                              <>
-                                <Check className="h-3.5 w-3.5 text-[#1D63ED]" aria-hidden="true" />
-                                <span>نُسخ</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>نسخ</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
+                      <div className="flex items-center gap-2">
+                        <code
+                          dir="ltr"
+                          className="min-w-0 flex-1 truncate rounded-lg bg-[#F4F5F7] px-2.5 py-1.5 font-mono text-[12.5px] font-semibold tracking-[0.06em] text-[#0D1117] tabular-nums dark:bg-[#0A0E17] dark:text-[#F1F5F9]"
+                        >
+                          {totpSecret}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopySecret()}
+                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[11.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA] dark:border-white/[0.12] dark:bg-white/[0.05] dark:text-white dark:hover:bg-white/[0.1]"
+                        >
+                          {copiedSecret ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-[#1D63ED]" aria-hidden="true" />
+                              <span>{tx('نُسخ', 'Copied')}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{tx('نسخ', 'Copy')}</span>
+                            </>
+                          )}
+                        </button>
                       </div>
-                      <p className="leading-[1.65]">
-                        2. أدخل رمز التحقق المكون من 6 أرقام الذي يظهر في التطبيق لإتمام التفعيل.
-                      </p>
                     </div>
+                    <p className="leading-[1.6]">
+                      {tx(
+                        '2. أدخل الرمز المكون من 6 أرقام لإتمام التفعيل.',
+                        '2. Enter the 6-digit code shown in the app to finish.'
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={handleEnableTwoFactor} className="max-w-xs space-y-3" noValidate>
+                  <div>
+                    <label
+                      htmlFor="totp-enable-code"
+                      className="mb-1.5 block text-[12.5px] font-medium text-[#0D1117] dark:text-[#F1F5F9]"
+                    >
+                      {tx('رمز التحقق (6 أرقام)', 'Verification code (6 digits)')}
+                    </label>
+                    <input
+                      id="totp-enable-code"
+                      type="text"
+                      inputMode="numeric"
+                      dir="ltr"
+                      maxLength={6}
+                      autoComplete="one-time-code"
+                      value={totpCode}
+                      onChange={(e) => {
+                        setTotpCode(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6));
+                        setTotpError('');
+                      }}
+                      placeholder="123456"
+                      className="font-id h-10 w-full rounded-xl border border-[#CFD6E0] bg-white px-3.5 text-center text-[17px] font-semibold tracking-[0.24em] text-[#0D1117] placeholder:font-normal placeholder:tracking-[0.14em] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20 dark:border-white/[0.14] dark:bg-[#0A0E17] dark:text-white"
+                    />
                   </div>
 
-                  <form onSubmit={handleEnableTwoFactor} className="max-w-xs space-y-3" noValidate>
-                    <div>
-                      <label
-                        htmlFor="totp-enable-code"
-                        className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                      >
-                        رمز التحقق (6 أرقام)
-                      </label>
-                      <input
-                        id="totp-enable-code"
-                        type="text"
-                        inputMode="numeric"
-                        dir="ltr"
-                        maxLength={6}
-                        autoComplete="one-time-code"
-                        value={totpCode}
-                        onChange={(e) => {
-                          setTotpCode(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6));
-                          setTotpError('');
-                        }}
-                        placeholder="123456"
-                        className="font-id h-11 w-full rounded-lg border border-[#CFD6E0] bg-white px-3.5 text-center text-[18px] font-semibold tracking-[0.24em] text-[#080B12] placeholder:font-normal placeholder:tracking-[0.14em] placeholder:text-[#8E99A8] focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                      />
-                    </div>
-
-                    {totpError && (
-                      <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
-                        {totpError}
-                      </p>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <button
-                        type="submit"
-                        disabled={totpSubmitting}
-                        className="h-10 rounded-lg bg-[#080B12] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#1D63ED] disabled:opacity-55"
-                      >
-                        {totpSubmitting ? 'جاري التحقق...' : 'تأكيد التفعيل'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleItem('2fa')}
-                        className="h-10 rounded-xl px-4 text-[13px] font-medium text-[#525D6A] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117]"
-                      >
-                        إلغاء
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              ) : (
-                <div className="space-y-3">
                   {totpError && (
-                    <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
+                    <p className="text-[12px] font-medium text-[#C0362C] dark:text-[#FCA5A5]" role="alert">
                       {totpError}
                     </p>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => void startTwoFactorSetup()}
-                    className="h-10 rounded-xl border border-[#DCE2EA] bg-white px-4 text-[13px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
-                  >
-                    إعادة المحاولة
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
 
-          {isTwoFactorOpen && user.totpEnabled && (
-            <form
-              onSubmit={handleDisableTwoFactor}
-              className="mt-4 max-w-md space-y-3 pr-8"
-              noValidate
-            >
-              <p className="text-[13px] leading-[1.6] text-[#525D6A]">
-                لتعطيل المصادقة الثنائية، أدخل رمز التحقق الحالي المكون من 6 أرقام من تطبيق
-                المصادقة.
-              </p>
-
-              <div className="max-w-xs">
-                <label
-                  htmlFor="totp-disable-code"
-                  className="mb-1.5 block text-[13px] font-medium text-[#0D1117]"
-                >
-                  رمز التحقق (6 أرقام)
-                </label>
-                <input
-                  id="totp-disable-code"
-                  type="text"
-                  inputMode="numeric"
-                  dir="ltr"
-                  maxLength={6}
-                  autoComplete="one-time-code"
-                  value={totpCode}
-                  onChange={(e) => {
-                    setTotpCode(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6));
-                    setTotpError('');
-                  }}
-                  placeholder="123456"
-                  className="font-id h-11 w-full rounded-lg border border-[#CFD6E0] bg-white px-3.5 text-center text-[18px] font-semibold tracking-[0.24em] text-[#080B12] placeholder:font-normal placeholder:tracking-[0.14em] placeholder:text-[#8E99A8] focus:border-[#080B12] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20"
-                />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={totpSubmitting}
+                      className="h-9 rounded-xl bg-[#1D63ED] px-4 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1652C9] disabled:opacity-55"
+                    >
+                      {totpSubmitting
+                        ? tx('جاري التحقق...', 'Verifying...')
+                        : tx('تأكيد التفعيل', 'Confirm enable')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleItem('2fa')}
+                      className="h-9 rounded-xl px-3.5 text-[12.5px] font-medium text-[#525D6A] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] dark:text-[#94A3B8] dark:hover:bg-white/[0.06] dark:hover:text-white"
+                    >
+                      {tx('إلغاء', 'Cancel')}
+                    </button>
+                  </div>
+                </form>
               </div>
-
-              {totpError && (
-                <p className="text-[13px] font-medium text-[#C0362C]" role="alert">
-                  {totpError}
-                </p>
-              )}
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="submit"
-                  disabled={totpSubmitting}
-                  className="h-10 rounded-lg bg-[#C0362C] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#A62D24] disabled:opacity-60"
-                >
-                  {totpSubmitting ? 'جاري التعطيل...' : 'تأكيد التعطيل'}
-                </button>
+            ) : (
+              <div className="space-y-3">
+                {totpError && (
+                  <p className="text-[12px] font-medium text-[#C0362C] dark:text-[#FCA5A5]" role="alert">
+                    {totpError}
+                  </p>
+                )}
                 <button
                   type="button"
-                  onClick={() => toggleItem('2fa')}
-                  className="h-10 rounded-xl px-4 text-[13px] font-medium text-[#525D6A] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117]"
+                  onClick={() => void startTwoFactorSetup()}
+                  className="h-9 rounded-xl border border-[#E2E8F0] bg-white px-4 text-[12.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA] dark:border-white/[0.12] dark:bg-white/[0.04] dark:text-white"
                 >
-                  إلغاء
+                  {tx('إعادة المحاولة', 'Retry')}
                 </button>
               </div>
-            </form>
-          )}
-        </div>
-        </div>
-      )}
-    </section>
+            )}
+          </div>
+        )}
+
+        {isTwoFactorOpen && user.totpEnabled && (
+          <form
+            onSubmit={handleDisableTwoFactor}
+            className="mt-4 max-w-md space-y-3 border-t border-[#EEF1F5] pt-4 dark:border-white/[0.07]"
+            noValidate
+          >
+            <p className="text-[12.5px] leading-[1.6] text-[#525D6A] dark:text-[#94A3B8]">
+              {tx(
+                'لتعطيل المصادقة الثنائية، أدخل رمز التحقق الحالي المكون من 6 أرقام من تطبيق المصادقة.',
+                'To disable two-factor authentication, enter the current 6-digit code from your authenticator app.'
+              )}
+            </p>
+
+            <div className="max-w-xs">
+              <label
+                htmlFor="totp-disable-code"
+                className="mb-1.5 block text-[12.5px] font-medium text-[#0D1117] dark:text-[#F1F5F9]"
+              >
+                {tx('رمز التحقق (6 أرقام)', 'Verification code (6 digits)')}
+              </label>
+              <input
+                id="totp-disable-code"
+                type="text"
+                inputMode="numeric"
+                dir="ltr"
+                maxLength={6}
+                autoComplete="one-time-code"
+                value={totpCode}
+                onChange={(e) => {
+                  setTotpCode(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6));
+                  setTotpError('');
+                }}
+                placeholder="123456"
+                className="font-id h-10 w-full rounded-xl border border-[#CFD6E0] bg-white px-3.5 text-center text-[17px] font-semibold tracking-[0.24em] text-[#0D1117] placeholder:font-normal placeholder:tracking-[0.14em] placeholder:text-[#8E99A8] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20 dark:border-white/[0.14] dark:bg-[#0A0E17] dark:text-white"
+              />
+            </div>
+
+            {totpError && (
+              <p className="text-[12px] font-medium text-[#C0362C] dark:text-[#FCA5A5]" role="alert">
+                {totpError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                disabled={totpSubmitting}
+                className="h-9 rounded-xl bg-[#C0362C] px-4 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#A62D24] disabled:opacity-60"
+              >
+                {totpSubmitting
+                  ? tx('جاري التعطيل...', 'Disabling...')
+                  : tx('تأكيد التعطيل', 'Confirm disable')}
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleItem('2fa')}
+                className="h-9 rounded-xl px-3.5 text-[12.5px] font-medium text-[#525D6A] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] dark:text-[#94A3B8] dark:hover:bg-white/[0.06] dark:hover:text-white"
+              >
+                {tx('إلغاء', 'Cancel')}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </>
   );
 }

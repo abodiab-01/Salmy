@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ShardNodeSnapshot } from '../../lib/api';
+import { useLanguage } from '../../lib/i18n';
 import {
   CIRCUIT_STATE_META,
   STATUS_META,
@@ -37,6 +38,7 @@ export function NodeDetailModal({
   onProbe,
   onRequestToggleDrain,
 }: NodeDetailModalProps) {
+  const { isEn, tx } = useLanguage();
   if (!node) return null;
 
   const isPg = node.config.backendKind === 'postgres';
@@ -74,7 +76,7 @@ export function NodeDetailModal({
                   className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold ${statusMeta.badgeClass}`}
                 >
                   <StatusIcon className="h-3 w-3" />
-                  {statusMeta.label}
+                  {isEn ? statusMeta.labelEn : statusMeta.label}
                 </span>
               </div>
               <p className="mt-1 truncate font-mono text-[11px] text-[#687382]" dir="ltr">
@@ -85,7 +87,7 @@ export function NodeDetailModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="إغلاق التفاصيل"
+            aria-label={tx('إغلاق التفاصيل', 'Close details')}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#687382] hover:bg-[#F5F7FA] hover:text-[#0D1117]"
           >
             <X className="h-4 w-4" />
@@ -97,37 +99,51 @@ export function NodeDetailModal({
           {/* Availability & Quick Metadata */}
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5">
-              <span className="block text-[10.5px] text-[#687382]">صلاحية القراءة</span>
+              <span className="block text-[10.5px] text-[#687382]">
+                {tx('صلاحية القراءة', 'Read access')}
+              </span>
               <span
                 className={`mt-0.5 block text-[12px] font-bold ${
                   node.availableForRead ? 'text-[#17693E]' : 'text-[#B42318]'
                 }`}
               >
-                {node.availableForRead ? 'متاحة' : 'متوقفة'}
+                {node.availableForRead ? tx('متاحة', 'Available') : tx('متوقفة', 'Offline')}
               </span>
             </div>
             <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5">
-              <span className="block text-[10.5px] text-[#687382]">صلاحية الكتابة</span>
+              <span className="block text-[10.5px] text-[#687382]">
+                {tx('صلاحية الكتابة', 'Write access')}
+              </span>
               <span
                 className={`mt-0.5 block text-[12px] font-bold ${
                   node.availableForWrite ? 'text-[#17693E]' : 'text-[#9A5800]'
                 }`}
               >
-                {node.availableForWrite ? 'متاحة' : node.draining ? 'متوقفة (تفريغ)' : 'غير متاحة'}
+                {node.availableForWrite
+                  ? tx('متاحة', 'Available')
+                  : node.draining
+                    ? tx('متوقفة (تفريغ)', 'Paused (draining)')
+                    : tx('غير متاحة', 'Unavailable')}
               </span>
             </div>
             <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5">
-              <span className="block text-[10.5px] text-[#687382]">الوزن / VNodes</span>
+              <span className="block text-[10.5px] text-[#687382]">
+                {tx('الوزن / VNodes', 'Weight / VNodes')}
+              </span>
               <span className="mt-0.5 block font-mono text-[12px] font-bold text-[#0D1117] tabular-nums">
                 w{node.config.weight} · {node.config.virtualShardCount}
               </span>
             </div>
             <div className="rounded-lg border border-[#EEF1F5] bg-[#F8FAFC] p-2.5">
               <span className="block text-[10.5px] text-[#687382]">
-                {isPg ? 'إصدار المخطط' : 'نوع المصادقة'}
+                {isPg ? tx('إصدار المخطط', 'Schema version') : tx('نوع المصادقة', 'Auth type')}
               </span>
               <span className="mt-0.5 block font-mono text-[12px] font-bold text-[#0D1117]">
-                {isPg ? (node.schemaVersion > 0 ? `v${node.schemaVersion}` : 'غير مفحوص') : (authLabel ?? '—')}
+                {isPg
+                  ? node.schemaVersion > 0
+                    ? `v${node.schemaVersion}`
+                    : tx('غير مفحوص', 'Unchecked')
+                  : (authLabel ?? '—')}
               </span>
             </div>
           </div>
@@ -153,20 +169,48 @@ export function NodeDetailModal({
           <div>
             <h4 className="mb-2 flex items-center gap-1.5 text-[12.5px] font-bold text-[#0D1117]">
               <Activity className="h-3.5 w-3.5 text-[#1D63ED]" />
-              مؤشرات الأداء والحركة
+              {tx('مؤشرات الأداء والحركة', 'Performance & traffic metrics')}
             </h4>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {[
-                { label: isPg ? 'السجلات المتتبَّعة' : 'الملفات المتتبَّعة', value: node.metrics.recordCount.toLocaleString('en-US') },
-                { label: 'حجم التخزين', value: node.metrics.storageSizeBytes > 0 ? formatBytes(node.metrics.storageSizeBytes) : '—' },
-                { label: 'نسبة التوزيع', value: `${node.metrics.distributionPercent.toFixed(1)}%` },
-                { label: 'متوسط الاستجابة', value: node.metrics.avgLatencyMs > 0 ? `${node.metrics.avgLatencyMs}ms` : '—' },
-                { label: 'P95 الاستجابة', value: node.metrics.p95LatencyMs > 0 ? `${node.metrics.p95LatencyMs}ms` : '—' },
-                { label: 'آخر استجابة', value: node.metrics.lastLatencyMs !== null ? `${node.metrics.lastLatencyMs}ms` : '—' },
-                { label: 'قراءة / كتابة', value: `${node.metrics.reads.toLocaleString('en-US')} / ${node.metrics.writes.toLocaleString('en-US')}` },
-                { label: 'أخطاء / إعادة محاولة', value: `${node.metrics.errors} / ${node.metrics.retries}` },
                 {
-                  label: isPg ? 'اتصالات نشطة / ذروة' : 'إزالة التكرار (Dedup)',
+                  label: isPg
+                    ? tx('السجلات المتتبَّعة', 'Tracked records')
+                    : tx('الملفات المتتبَّعة', 'Tracked files'),
+                  value: node.metrics.recordCount.toLocaleString('en-US'),
+                },
+                {
+                  label: tx('حجم التخزين', 'Storage size'),
+                  value: node.metrics.storageSizeBytes > 0 ? formatBytes(node.metrics.storageSizeBytes) : '—',
+                },
+                {
+                  label: tx('نسبة التوزيع', 'Distribution share'),
+                  value: `${node.metrics.distributionPercent.toFixed(1)}%`,
+                },
+                {
+                  label: tx('متوسط الاستجابة', 'Avg latency'),
+                  value: node.metrics.avgLatencyMs > 0 ? `${node.metrics.avgLatencyMs}ms` : '—',
+                },
+                {
+                  label: tx('P95 الاستجابة', 'P95 latency'),
+                  value: node.metrics.p95LatencyMs > 0 ? `${node.metrics.p95LatencyMs}ms` : '—',
+                },
+                {
+                  label: tx('آخر استجابة', 'Last latency'),
+                  value: node.metrics.lastLatencyMs !== null ? `${node.metrics.lastLatencyMs}ms` : '—',
+                },
+                {
+                  label: tx('قراءة / كتابة', 'Reads / Writes'),
+                  value: `${node.metrics.reads.toLocaleString('en-US')} / ${node.metrics.writes.toLocaleString('en-US')}`,
+                },
+                {
+                  label: tx('أخطاء / إعادة محاولة', 'Errors / Retries'),
+                  value: `${node.metrics.errors} / ${node.metrics.retries}`,
+                },
+                {
+                  label: isPg
+                    ? tx('اتصالات نشطة / ذروة', 'Active / Peak connections')
+                    : tx('إزالة التكرار (Dedup)', 'Dedup hits'),
                   value: isPg
                     ? `${node.metrics.activeConnections} / ${node.metrics.peakActiveConnections}`
                     : node.metrics.dedupHits.toLocaleString('en-US'),
@@ -187,41 +231,41 @@ export function NodeDetailModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-[#0D1117]">
                 <ShieldAlert className="h-3.5 w-3.5 text-[#525D6A]" />
-                قاطع الدائرة (Circuit Breaker)
+                {tx('قاطع الدائرة (Circuit Breaker)', 'Circuit Breaker')}
               </div>
               <span className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${breakerMeta.className}`}>
-                {breakerMeta.label}
+                {isEn ? breakerMeta.labelEn : breakerMeta.label}
               </span>
             </div>
 
             <div className="mt-2.5 grid grid-cols-1 gap-2 text-[11.5px] sm:grid-cols-2">
               <div className="flex justify-between gap-2">
-                <span className="text-[#687382]">أخطاء متتالية:</span>
+                <span className="text-[#687382]">{tx('أخطاء متتالية:', 'Consecutive failures:')}</span>
                 <span className="font-semibold text-[#0D1117] tabular-nums">
                   {node.circuitBreaker.consecutiveFailures}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-[#687382]">آخر فحص اتصال:</span>
+                <span className="text-[#687382]">{tx('آخر فحص اتصال:', 'Last health check:')}</span>
                 <span className="font-medium text-[#0D1117]">
                   {formatDateTime(node.metrics.lastHealthCheckAt)}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-[#687382]">آخر نجاح:</span>
+                <span className="text-[#687382]">{tx('آخر نجاح:', 'Last success:')}</span>
                 <span className="font-medium text-[#0D1117]">
                   {formatDateTime(node.metrics.lastSuccessAt)}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-[#687382]">آخر فشل:</span>
+                <span className="text-[#687382]">{tx('آخر فشل:', 'Last failure:')}</span>
                 <span className="font-medium text-[#0D1117]">
                   {formatDateTime(node.metrics.lastFailureAt)}
                 </span>
               </div>
               {node.circuitBreaker.nextProbeAt && (
                 <div className="flex justify-between gap-2 sm:col-span-2">
-                  <span className="text-[#687382]">موعد إعادة الاختبار التلقائي:</span>
+                  <span className="text-[#687382]">{tx('موعد إعادة الاختبار التلقائي:', 'Next automatic probe:')}</span>
                   <span className="font-medium text-[#9A5800]">
                     {formatDateTime(node.circuitBreaker.nextProbeAt)}
                   </span>
@@ -254,7 +298,7 @@ export function NodeDetailModal({
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E8EE] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0D1117] transition hover:bg-[#F5F7FA] disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${probing ? 'animate-spin' : ''}`} />
-              فحص هذه العقدة
+              {tx('فحص هذه العقدة', 'Probe node')}
             </button>
             <button
               type="button"
@@ -271,12 +315,12 @@ export function NodeDetailModal({
               {node.draining ? (
                 <>
                   <PlayCircle className="h-3.5 w-3.5" />
-                  إعادة تفعيل الكتابة
+                  {tx('إعادة تفعيل الكتابة', 'Resume writes')}
                 </>
               ) : (
                 <>
                   <PauseCircle className="h-3.5 w-3.5" />
-                  وضع التفريغ
+                  {tx('وضع التفريغ', 'Drain mode')}
                 </>
               )}
             </button>

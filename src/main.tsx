@@ -2,8 +2,10 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 import { initTheme } from './lib/theme.ts';
+import { initLanguage } from './lib/i18n.ts';
 
 initTheme();
+initLanguage();
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;

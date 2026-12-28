@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type { CallType } from '../lib/useRealtime';
+import { useLanguage } from '../lib/i18n';
 
 export type CallPhase =
   | 'idle'
@@ -78,6 +79,7 @@ function SignalQualityBars({
 }: {
   quality: 'excellent' | 'good' | 'fair' | 'poor';
 }) {
+  const { tx } = useLanguage();
   const activeBars =
     quality === 'excellent' ? 4 : quality === 'good' ? 3 : quality === 'fair' ? 2 : 1;
   const colorClass =
@@ -88,12 +90,12 @@ function SignalQualityBars({
         : 'bg-[#F87171]';
   const label =
     quality === 'excellent'
-      ? 'جودة الاتصال ممتازة'
+      ? tx('جودة الاتصال ممتازة', 'Excellent connection')
       : quality === 'good'
-        ? 'جودة الاتصال جيدة'
+        ? tx('جودة الاتصال جيدة', 'Good connection')
         : quality === 'fair'
-          ? 'جودة الاتصال متوسطة — تم التكييف تلقائياً'
-          : 'الشبكة ضعيفة — وضع توفير البيانات نشط';
+          ? tx('جودة الاتصال متوسطة — تم التكييف تلقائياً', 'Fair connection — auto-adapted')
+          : tx('الشبكة ضعيفة — وضع توفير البيانات نشط', 'Weak network — data saver active');
 
   return (
     <span
@@ -172,6 +174,7 @@ export function CallOverlay({
   onToggleMinimize,
   onDismissNotice,
 }: CallOverlayProps) {
+  const { tx } = useLanguage();
   const containerRef = useRef<HTMLDivElement>(null);
   const remoteAudioRef = useRef<HTMLAudioElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
@@ -328,7 +331,7 @@ export function CallOverlay({
         className="fixed inset-0 z-[70] flex h-[100dvh] w-[100dvw] flex-col justify-between overflow-hidden bg-gradient-to-b from-[#0A1324] via-[#0D1A33] to-[#060B16] px-6 py-10 text-white"
         role="alertdialog"
         aria-modal="true"
-        aria-label="مكالمة واردة"
+        aria-label={tx('مكالمة واردة', 'Incoming call')}
       >
         {/* Subtle ambient radial glow */}
         <div
@@ -344,7 +347,7 @@ export function CallOverlay({
             ) : (
               <PhoneIncoming className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span>{isVideo ? 'مكالمة فيديو واردة' : 'مكالمة صوتية واردة'}</span>
+            <span>{isVideo ? tx('مكالمة فيديو واردة', 'Incoming video call') : tx('مكالمة صوتية واردة', 'Incoming voice call')}</span>
           </div>
         </div>
 
@@ -368,7 +371,7 @@ export function CallOverlay({
             </p>
           )}
           <p className="mt-3 text-[14px] font-medium text-[#93C5FD]">
-            {isVideo ? 'يرغب في بدء مكالمة فيديو معك...' : 'يتصل بك الآن...'}
+            {isVideo ? tx('يرغب في بدء مكالمة فيديو معك...', 'Wants to start a video call...') : tx('يتصل بك الآن...', 'Calling you now...')}
           </p>
         </div>
 
@@ -378,19 +381,19 @@ export function CallOverlay({
             <button
               type="button"
               onClick={onReject}
-              aria-label="رفض المكالمة"
+              aria-label={tx('رفض المكالمة', 'Decline call')}
               className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-[#DC2626] text-white shadow-[0_12px_32px_rgba(220,38,38,0.45)] transition-transform hover:scale-105 hover:bg-[#B91C1C] active:scale-95 sm:h-[70px] sm:w-[70px]"
             >
               <PhoneOff className="h-7 w-7" aria-hidden="true" />
             </button>
-            <span className="text-[13px] font-medium text-white/75">رفض</span>
+            <span className="text-[13px] font-medium text-white/75">{tx('رفض', 'Decline')}</span>
           </div>
 
           <div className="flex flex-col items-center gap-2.5">
             <button
               type="button"
               onClick={onAccept}
-              aria-label="الرد على المكالمة"
+              aria-label={tx('الرد على المكالمة', 'Answer call')}
               className="inline-flex h-16 w-16 animate-pulse items-center justify-center rounded-full bg-[#10B981] text-white shadow-[0_12px_32px_rgba(16,185,129,0.45)] transition-transform hover:scale-105 hover:bg-[#059669] active:scale-95 sm:h-[70px] sm:w-[70px]"
             >
               {isVideo ? (
@@ -399,7 +402,7 @@ export function CallOverlay({
                 <Phone className="h-7 w-7" aria-hidden="true" />
               )}
             </button>
-            <span className="text-[13px] font-medium text-white/75">رد</span>
+            <span className="text-[13px] font-medium text-white/75">{tx('رد', 'Answer')}</span>
           </div>
         </div>
       </div>
@@ -418,9 +421,9 @@ export function CallOverlay({
       <>
         <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
         <div
-          className="fixed left-4 top-14 z-[70] flex items-center gap-3 rounded-full border border-white/15 bg-[#0D1526]/95 py-1.5 pl-2 pr-3 text-white shadow-[0_16px_38px_-10px_rgba(7,12,24,0.6)] backdrop-blur-xl"
+          className="fixed end-4 top-14 z-[70] flex items-center gap-3 rounded-full border border-white/15 bg-[#0D1526]/95 py-1.5 pe-2 ps-3 text-white shadow-[0_16px_38px_-10px_rgba(7,12,24,0.6)] backdrop-blur-xl"
           role="region"
-          aria-label="مكالمة نشطة"
+          aria-label={tx('مكالمة نشطة', 'Active call')}
         >
           <span
             className={`h-2.5 w-2.5 shrink-0 rounded-full ${
@@ -434,8 +437,8 @@ export function CallOverlay({
               {session.phase === 'active'
                 ? formatCallDuration(session.durationSec)
                 : session.phase === 'ringing'
-                  ? 'يرن...'
-                  : 'جاري الاتصال...'}
+                  ? tx('يرن...', 'Ringing...')
+                  : tx('جاري الاتصال...', 'Connecting...')}
             </p>
           </div>
 
@@ -443,7 +446,7 @@ export function CallOverlay({
             <button
               type="button"
               onClick={onToggleMute}
-              aria-label={session.muted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
+              aria-label={session.muted ? tx('إلغاء كتم الصوت', 'Unmute') : tx('كتم الصوت', 'Mute')}
               className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
                 session.muted ? 'bg-white text-[#0D1117]' : 'bg-white/10 text-white/90 hover:bg-white/20'
               }`}
@@ -457,7 +460,7 @@ export function CallOverlay({
             <button
               type="button"
               onClick={onToggleMinimize}
-              aria-label="العودة لملء الشاشة"
+              aria-label={tx('العودة لملء الشاشة', 'Expand call')}
               className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/90 hover:bg-white/20"
             >
               <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -465,7 +468,7 @@ export function CallOverlay({
             <button
               type="button"
               onClick={onEnd}
-              aria-label="إنهاء المكالمة"
+              aria-label={tx('إنهاء المكالمة', 'End call')}
               className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#DC2626] text-white hover:bg-[#B91C1C]"
             >
               <PhoneOff className="h-3.5 w-3.5" aria-hidden="true" />
@@ -479,16 +482,16 @@ export function CallOverlay({
   const statusLabel =
     session.statusMessage ||
     (session.phase === 'calling'
-      ? 'جاري بدء المكالمة...'
+      ? tx('جاري بدء المكالمة...', 'Calling...')
       : session.phase === 'ringing'
-        ? 'يرن الآن...'
+        ? tx('يرن الآن...', 'Ringing...')
         : session.phase === 'connecting'
-          ? 'جاري ربط الصوت والفيديو...'
+          ? tx('جاري ربط الصوت والفيديو...', 'Connecting audio and video...')
           : session.phase === 'active'
             ? formatCallDuration(session.durationSec)
             : session.phase === 'unavailable'
-              ? 'تعذر إتمام المكالمة'
-              : 'انتهت المكالمة');
+              ? tx('تعذر إتمام المكالمة', 'Call unavailable')
+              : tx('انتهت المكالمة', 'Call ended'));
 
   const isFinished = session.phase === 'unavailable' || session.phase === 'ended';
 
@@ -498,7 +501,7 @@ export function CallOverlay({
       className="fixed inset-0 z-[70] flex h-[100dvh] w-[100dvw] flex-col overflow-hidden bg-gradient-to-b from-[#0A1222] via-[#0D172B] to-[#060B16] text-white"
       role="dialog"
       aria-modal="true"
-      aria-label={isVideo ? 'مكالمة فيديو' : 'مكالمة صوتية'}
+      aria-label={isVideo ? tx('مكالمة فيديو', 'Video call') : tx('مكالمة صوتية', 'Voice call')}
     >
       {/* Hidden audio element ensures remote voice always plays even in video calls */}
       <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
@@ -543,7 +546,7 @@ export function CallOverlay({
           <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/30 px-3 py-1 text-[12px] font-medium text-white/90 backdrop-blur-md">
             <Lock className="h-3 w-3 text-[#60A5FA]" aria-hidden="true" />
             <span className="truncate">
-              {isVideo ? 'مكالمة فيديو مشفرة' : 'مكالمة صوتية مشفرة'}
+              {isVideo ? tx('مكالمة فيديو مشفرة', 'Encrypted video call') : tx('مكالمة صوتية مشفرة', 'Encrypted voice call')}
             </span>
           </div>
 
@@ -564,7 +567,7 @@ export function CallOverlay({
           {session.peerMuted && session.phase === 'active' && (
             <span className="inline-flex items-center gap-1 rounded-full bg-black/40 px-2.5 py-1 text-[11px] font-medium text-[#FCD34D] backdrop-blur-md">
               <MicOff className="h-3 w-3" aria-hidden="true" />
-              <span>صوت الطرف مكتوم</span>
+              <span>{tx('صوت الطرف مكتوم', 'Peer muted')}</span>
             </span>
           )}
         </div>
@@ -575,8 +578,8 @@ export function CallOverlay({
               <button
                 type="button"
                 onClick={() => void toggleBrowserFullscreen()}
-                aria-label={isBrowserFullscreen ? 'إنهاء ملء الشاشة' : 'ملء الشاشة الكامل'}
-                title={isBrowserFullscreen ? 'إنهاء ملء الشاشة' : 'ملء الشاشة الكامل'}
+                aria-label={isBrowserFullscreen ? tx('إنهاء ملء الشاشة', 'Exit fullscreen') : tx('ملء الشاشة الكامل', 'Fullscreen')}
+                title={isBrowserFullscreen ? tx('إنهاء ملء الشاشة', 'Exit fullscreen') : tx('ملء الشاشة الكامل', 'Fullscreen')}
                 className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/30 text-white/85 backdrop-blur-md transition-colors hover:bg-white/20 hover:text-white"
               >
                 {isBrowserFullscreen ? (
@@ -588,8 +591,8 @@ export function CallOverlay({
               <button
                 type="button"
                 onClick={onToggleMinimize}
-                aria-label="تصغير للعودة للمحادثة"
-                title="تصغير للعودة للمحادثة"
+                aria-label={tx('تصغير للعودة للمحادثة', 'Minimize to chat')}
+                title={tx('تصغير للعودة للمحادثة', 'Minimize to chat')}
                 className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/30 text-white/85 backdrop-blur-md transition-colors hover:bg-white/20 hover:text-white"
               >
                 <Minimize2 className="h-4 w-4" aria-hidden="true" />
@@ -600,7 +603,7 @@ export function CallOverlay({
             <button
               type="button"
               onClick={onDismissNotice}
-              aria-label="إغلاق"
+              aria-label={tx('إغلاق', 'Close')}
               className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/30 text-white/85 backdrop-blur-md transition-colors hover:bg-white/20 hover:text-white"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -648,7 +651,7 @@ export function CallOverlay({
             </p>
 
             {session.peerCameraOff && isVideo && session.phase === 'active' && (
-              <p className="mt-2 text-[12.5px] text-white/60">أوقف الطرف الآخر الكاميرا مؤقتاً</p>
+              <p className="mt-2 text-[12.5px] text-white/60">{tx('أوقف الطرف الآخر الكاميرا مؤقتاً', 'Camera turned off by peer')}</p>
             )}
 
             {autoplayBlocked && session.phase === 'active' && (
@@ -658,7 +661,7 @@ export function CallOverlay({
                 className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#1D63ED] px-4 py-2 text-[12.5px] font-semibold text-white shadow-lg hover:bg-[#1652C9]"
               >
                 <Volume2 className="h-4 w-4" aria-hidden="true" />
-                <span>اضغط لتشغيل الصوت</span>
+                <span>{tx('اضغط لتشغيل الصوت', 'Tap to enable audio')}</span>
               </button>
             )}
           </>
@@ -676,7 +679,7 @@ export function CallOverlay({
 
         {/* Floating Local PiP Video Preview when remote video is active */}
         {hasLocalVideo && (hasRemoteVideo || session.phase === 'active') && (
-          <div className="absolute bottom-4 left-4 z-20 h-36 w-24 overflow-hidden rounded-2xl border-2 border-white/25 bg-[#0B1220] shadow-2xl sm:bottom-6 sm:left-6 sm:h-48 sm:w-36">
+          <div className="absolute bottom-4 end-4 z-20 h-36 w-24 overflow-hidden rounded-2xl border-2 border-white/25 bg-[#0B1220] shadow-2xl sm:bottom-6 sm:end-6 sm:h-48 sm:w-36">
             <video
               ref={localVideoRef}
               autoPlay
@@ -698,15 +701,15 @@ export function CallOverlay({
             onClick={onDismissNotice}
             className="inline-flex h-11 items-center justify-center rounded-full border border-white/20 bg-white/15 px-8 text-[14px] font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/25"
           >
-            إغلاق
+            {tx('إغلاق', 'Close')}
           </button>
         ) : (
           <div className="inline-flex items-center gap-3 rounded-full border border-white/15 bg-black/40 px-4 py-2.5 backdrop-blur-xl sm:gap-4 sm:px-5 sm:py-3">
             <button
               type="button"
               onClick={onToggleMute}
-              aria-label={session.muted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
-              title={session.muted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
+              aria-label={session.muted ? tx('إلغاء كتم الصوت', 'Unmute') : tx('كتم الصوت', 'Mute')}
+              title={session.muted ? tx('إلغاء كتم الصوت', 'Unmute') : tx('كتم الصوت', 'Mute')}
               className={`inline-flex h-13 w-13 items-center justify-center rounded-full transition-all sm:h-14 sm:w-14 ${
                 session.muted
                   ? 'bg-white text-[#0D1117] hover:bg-white/90'
@@ -727,8 +730,8 @@ export function CallOverlay({
                   handleResumeAudio();
                   onToggleSpeaker();
                 }}
-                aria-label={session.speakerOn ? 'إيقاف مكبر الصوت' : 'تشغيل مكبر الصوت'}
-                title={session.speakerOn ? 'مكبر الصوت مفعّل' : 'تشغيل مكبر الصوت'}
+                aria-label={session.speakerOn ? tx('إيقاف مكبر الصوت', 'Turn off speaker') : tx('تشغيل مكبر الصوت', 'Turn on speaker')}
+                title={session.speakerOn ? tx('مكبر الصوت مفعّل', 'Speaker on') : tx('تشغيل مكبر الصوت', 'Turn on speaker')}
                 className={`inline-flex h-13 w-13 items-center justify-center rounded-full transition-all sm:h-14 sm:w-14 ${
                   session.speakerOn
                     ? 'bg-white text-[#0D1117] hover:bg-white/90'
@@ -747,8 +750,8 @@ export function CallOverlay({
               <button
                 type="button"
                 onClick={onToggleCamera}
-                aria-label={session.cameraOff ? 'تشغيل الكاميرا' : 'إيقاف الكاميرا'}
-                title={session.cameraOff ? 'تشغيل الكاميرا' : 'إيقاف الكاميرا'}
+                aria-label={session.cameraOff ? tx('تشغيل الكاميرا', 'Turn on camera') : tx('إيقاف الكاميرا', 'Turn off camera')}
+                title={session.cameraOff ? tx('تشغيل الكاميرا', 'Turn on camera') : tx('إيقاف الكاميرا', 'Turn off camera')}
                 className={`inline-flex h-13 w-13 items-center justify-center rounded-full transition-all sm:h-14 sm:w-14 ${
                   session.cameraOff
                     ? 'bg-white text-[#0D1117] hover:bg-white/90'
@@ -767,8 +770,8 @@ export function CallOverlay({
               <button
                 type="button"
                 onClick={onSwitchCamera}
-                aria-label="تبديل الكاميرا"
-                title="تبديل الكاميرا"
+                aria-label={tx('تبديل الكاميرا', 'Switch camera')}
+                title={tx('تبديل الكاميرا', 'Switch camera')}
                 className="inline-flex h-13 w-13 items-center justify-center rounded-full bg-white/15 text-white transition-all hover:bg-white/25 sm:h-14 sm:w-14"
               >
                 <SwitchCamera className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
@@ -778,8 +781,8 @@ export function CallOverlay({
             <button
               type="button"
               onClick={onEnd}
-              aria-label="إنهاء المكالمة"
-              title="إنهاء المكالمة"
+              aria-label={tx('إنهاء المكالمة', 'End call')}
+              title={tx('إنهاء المكالمة', 'End call')}
               className="inline-flex h-13 w-16 items-center justify-center rounded-full bg-[#DC2626] text-white shadow-[0_8px_24px_rgba(220,38,38,0.45)] transition-all hover:scale-[1.03] hover:bg-[#B91C1C] active:scale-95 sm:h-14 sm:w-[72px]"
             >
               <PhoneOff className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />

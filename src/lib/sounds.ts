@@ -22,25 +22,27 @@ export interface ToneOption<T extends string> {
   id: T;
   label: string;
   description: string;
+  labelEn: string;
+  descriptionEn: string;
 }
 
 export const NOTIFICATION_TONES: ReadonlyArray<ToneOption<NotificationToneId>> = [
-  { id: 'glass', label: 'زجاجي', description: 'نغمة ثنائية دافئة وواضحة' },
-  { id: 'droplet', label: 'قطرة', description: 'صوت قطرة ماء ناعم وصاعد' },
-  { id: 'aurora', label: 'شفق', description: 'ثلاث نغمات متناغمة ومشرقة' },
-  { id: 'bell', label: 'جرس', description: 'رنين جرس خفيف ونقي' },
-  { id: 'pulse', label: 'نبضة', description: 'نقرة عصرية مزدوجة سريعة' },
-  { id: 'whisper', label: 'همسة', description: 'ماريمبا هادئة بطبقة منخفضة' },
-  { id: 'crystal', label: 'بلور', description: 'تتابع متلألئ بنبرة عالية' },
-  { id: 'breeze', label: 'نسيم', description: 'نغمة هابطة لطيفة ومريحة' },
+  { id: 'glass', label: 'زجاجي', description: 'نغمة ثنائية دافئة وواضحة', labelEn: 'Glass', descriptionEn: 'Warm, crisp two-note chime' },
+  { id: 'droplet', label: 'قطرة', description: 'صوت قطرة ماء ناعم وصاعد', labelEn: 'Droplet', descriptionEn: 'Soft rising water droplet' },
+  { id: 'aurora', label: 'شفق', description: 'ثلاث نغمات متناغمة ومشرقة', labelEn: 'Aurora', descriptionEn: 'Bright three-note harmony' },
+  { id: 'bell', label: 'جرس', description: 'رنين جرس خفيف ونقي', labelEn: 'Bell', descriptionEn: 'Light, clear bell ring' },
+  { id: 'pulse', label: 'نبضة', description: 'نقرة عصرية مزدوجة سريعة', labelEn: 'Pulse', descriptionEn: 'Modern quick double tap' },
+  { id: 'whisper', label: 'همسة', description: 'ماريمبا هادئة بطبقة منخفضة', labelEn: 'Whisper', descriptionEn: 'Calm low-tone marimba' },
+  { id: 'crystal', label: 'بلور', description: 'تتابع متلألئ بنبرة عالية', labelEn: 'Crystal', descriptionEn: 'Sparkling high sequence' },
+  { id: 'breeze', label: 'نسيم', description: 'نغمة هابطة لطيفة ومريحة', labelEn: 'Breeze', descriptionEn: 'Gentle descending tone' },
 ];
 
 export const RINGTONE_OPTIONS: ReadonlyArray<ToneOption<RingtoneId>> = [
-  { id: 'horizon', label: 'أفق', description: 'تتابع بلوري دافئ ومميز' },
-  { id: 'classic', label: 'كلاسيك', description: 'رنة هاتف عصرية هادئة' },
-  { id: 'marimba', label: 'ماريمبا', description: 'لحن إيقاعي لطيف ومتجدد' },
-  { id: 'midnight', label: 'سكون', description: 'أوتار ليلية ناعمة ومريحة' },
-  { id: 'sunrise', label: 'إشراق', description: 'نغمات تصاعدية مشرقة' },
+  { id: 'horizon', label: 'أفق', description: 'تتابع بلوري دافئ ومميز', labelEn: 'Horizon', descriptionEn: 'Warm, distinct crystal loop' },
+  { id: 'classic', label: 'كلاسيك', description: 'رنة هاتف عصرية هادئة', labelEn: 'Classic', descriptionEn: 'Calm modern phone ring' },
+  { id: 'marimba', label: 'ماريمبا', description: 'لحن إيقاعي لطيف ومتجدد', labelEn: 'Marimba', descriptionEn: 'Upbeat rhythmic melody' },
+  { id: 'midnight', label: 'سكون', description: 'أوتار ليلية ناعمة ومريحة', labelEn: 'Midnight', descriptionEn: 'Soft relaxing night chords' },
+  { id: 'sunrise', label: 'إشراق', description: 'نغمات تصاعدية مشرقة', labelEn: 'Sunrise', descriptionEn: 'Bright ascending chimes' },
 ];
 
 export interface SoundPreferences {

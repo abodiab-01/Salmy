@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { ApiThread } from '../lib/api';
 import { VerifiedBadge } from './VerifiedBadge';
+import { useLanguage } from '../lib/i18n';
 
 interface ThreadContextMenuProps {
   thread: ApiThread | null;
@@ -45,6 +46,7 @@ export function ThreadContextMenu({
   onToggleBlock,
   onDelete,
 }: ThreadContextMenuProps) {
+  const { tx } = useLanguage();
   useEffect(() => {
     if (!thread) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -65,7 +67,7 @@ export function ThreadContextMenu({
       className="fixed inset-0 z-[65] flex items-center justify-center bg-[#0D1117]/40 px-4 py-6 backdrop-blur-[3px]"
       role="dialog"
       aria-modal="true"
-      aria-label="خيارات المحادثة"
+      aria-label={tx('خيارات المحادثة', 'Chat options')}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -107,7 +109,7 @@ export function ThreadContextMenu({
               dir={!thread.isNamedAccount && thread.peerNumioNumber ? 'ltr' : undefined}
             >
               {thread.isNamedAccount
-                ? 'حساب بالاسم'
+                ? tx('حساب بالاسم', 'Named account')
                 : thread.peerNumioNumber || thread.subtitle}
             </p>
           </div>
@@ -119,11 +121,11 @@ export function ThreadContextMenu({
             <button
               type="button"
               onClick={() => onSaveContact?.(thread)}
-              className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#EFF4FF]"
+              className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-start text-[13.5px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#EFF4FF]"
             >
               <UserPlus className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>
-                {thread.isNamedAccount ? 'حفظ' : 'إضافة إلى جهات الاتصال'}
+                {thread.isNamedAccount ? tx('حفظ', 'Save') : tx('إضافة إلى جهات الاتصال', 'Add to contacts')}
               </span>
             </button>
           )}
@@ -131,49 +133,49 @@ export function ThreadContextMenu({
           <button
             type="button"
             onClick={() => onTogglePin(thread)}
-            className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF]"
+            className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF]"
           >
             {isPinned ? (
               <PinOff className="h-4 w-4 shrink-0 text-[#1D63ED]" aria-hidden="true" />
             ) : (
               <Pin className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
             )}
-            <span>{isPinned ? 'إلغاء التثبيت من الأعلى' : 'تثبيت بالأعلى'}</span>
+            <span>{isPinned ? tx('إلغاء التثبيت من الأعلى', 'Unpin chat') : tx('تثبيت بالأعلى', 'Pin to top')}</span>
           </button>
 
           {(!isGroup || hasUnread) && (
             <button
               type="button"
               onClick={() => onToggleRead(thread)}
-              className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF]"
+              className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF]"
             >
               {hasUnread ? (
                 <CheckCheck className="h-4 w-4 shrink-0 text-[#1D63ED]" aria-hidden="true" />
               ) : (
                 <Mail className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
               )}
-              <span>{hasUnread ? 'تمييز كمقروء' : 'تمييز كغير مقروء'}</span>
+              <span>{hasUnread ? tx('تمييز كمقروء', 'Mark as read') : tx('تمييز كغير مقروء', 'Mark as unread')}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => onToggleMute(thread)}
-            className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF]"
+            className="flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA] active:bg-[#EFF4FF]"
           >
             {isMuted ? (
               <Bell className="h-4 w-4 shrink-0 text-[#1D63ED]" aria-hidden="true" />
             ) : (
               <BellOff className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true" />
             )}
-            <span>{isMuted ? 'تفعيل الإشعارات' : 'كتم الإشعارات'}</span>
+            <span>{isMuted ? tx('تفعيل الإشعارات', 'Unmute notifications') : tx('كتم الإشعارات', 'Mute notifications')}</span>
           </button>
 
           {canBlock && (
             <button
               type="button"
               onClick={() => onToggleBlock(thread)}
-              className={`flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-right text-[13.5px] font-medium transition-colors ${
+              className={`flex w-full items-center gap-3 border-b border-[#F1F5F9] px-4 py-3 text-start text-[13.5px] font-medium transition-colors ${
                 isBlocked
                   ? 'text-[#059669] hover:bg-[#ECFDF5]'
                   : 'text-[#B45309] hover:bg-[#FFFBEB]'
@@ -184,17 +186,17 @@ export function ThreadContextMenu({
               ) : (
                 <Ban className="h-4 w-4 shrink-0" aria-hidden="true" />
               )}
-              <span>{isBlocked ? 'إلغاء حظر المستخدم' : 'حظر المستخدم'}</span>
+              <span>{isBlocked ? tx('إلغاء حظر المستخدم', 'Unblock user') : tx('حظر المستخدم', 'Block user')}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => onDelete(thread)}
-            className="flex w-full items-center gap-3 px-4 py-3 text-right text-[13.5px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF5F4] active:bg-[#FEECEC]"
+            className="flex w-full items-center gap-3 px-4 py-3 text-start text-[13.5px] font-medium text-[#DC2626] transition-colors hover:bg-[#FFF5F4] active:bg-[#FEECEC]"
           >
             <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{isGroup ? 'مغادرة المجموعة' : 'حذف الدردشة'}</span>
+            <span>{isGroup ? tx('مغادرة المجموعة', 'Leave group') : tx('حذف الدردشة', 'Delete chat')}</span>
           </button>
         </div>
       </div>
