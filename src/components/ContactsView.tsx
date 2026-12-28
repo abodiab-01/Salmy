@@ -20,6 +20,7 @@ import { Language, useLanguage } from '../lib/i18n';
 import { formatLastSeen } from '../lib/presence';
 import { CallType } from '../lib/useRealtime';
 import { VerifiedBadge } from './VerifiedBadge';
+import { UserAvatar } from './UserAvatar';
 
 type ContactsFilter = 'all' | 'online' | 'registered' | 'blocked';
 
@@ -31,6 +32,7 @@ interface CallPeerTarget {
 }
 
 interface ContactsViewProps {
+  token?: string;
   contacts: ApiContact[];
   blockedUsers: ApiBlockedUser[];
   onlineUserIds: Set<string>;
@@ -95,6 +97,7 @@ function formatShortDate(iso: string, lang: Language): string | null {
 }
 
 export function ContactsView({
+  token = '',
   contacts,
   blockedUsers,
   onlineUserIds,
@@ -346,21 +349,15 @@ export function ContactsView({
           disabled={openingChatId === contact.id}
           className="flex min-w-0 flex-1 items-center gap-2.5 text-start focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D63ED]/30 rounded-lg disabled:opacity-60"
         >
-          <span className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full">
-            <span
-              className={`inline-flex h-9 w-9 items-center justify-center rounded-full text-[13px] font-semibold ${getAvatarTone(
-                contact.numioNumber
-              )}`}
-            >
-              {initials}
-            </span>
-            {isOnline && (
-              <span
-                className="absolute bottom-0 end-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]"
-                aria-label={tx('متصل الآن', 'Online')}
-              />
-            )}
-          </span>
+          <UserAvatar
+            token={token}
+            src={contact.avatarUrl}
+            alt={contact.nickname}
+            initials={initials}
+            sizeClass="h-9 w-9"
+            toneClass={getAvatarTone(contact.numioNumber)}
+            online={isOnline}
+          />
 
           <div className="min-w-0 flex-1">
             <p
@@ -833,15 +830,17 @@ export function ContactsView({
                         disabled={openingChatId === contact.id}
                         className="group flex w-14 shrink-0 flex-col items-center gap-1 rounded-lg py-0.5 transition-colors hover:bg-[#F8FAFC] disabled:opacity-60"
                       >
-                        <span className="relative inline-flex h-10 w-10 items-center justify-center rounded-full ring-2 ring-[#10B981]/25 transition-transform duration-150 group-hover:scale-[1.04]">
-                          <span
-                            className={`inline-flex h-10 w-10 items-center justify-center rounded-full text-[13.5px] font-semibold ${getAvatarTone(
-                              contact.numioNumber
-                            )}`}
-                          >
-                            {initials}
-                          </span>
-                          <span className="absolute bottom-0 end-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]" />
+                        <span className="inline-flex rounded-full ring-2 ring-[#10B981]/25 transition-transform duration-150 group-hover:scale-[1.04]">
+                          <UserAvatar
+                            token={token}
+                            src={contact.avatarUrl}
+                            alt={contact.nickname}
+                            initials={initials}
+                            sizeClass="h-10 w-10"
+                            textClass="text-[13.5px]"
+                            toneClass={getAvatarTone(contact.numioNumber)}
+                            online
+                          />
                         </span>
                         <span className="w-full truncate text-center text-[10.5px] font-medium text-[#0D1117]">
                           {firstName}

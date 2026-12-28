@@ -91,6 +91,7 @@ import { DialpadModal } from './DialpadModal';
 import { ActiveCallSession, CallOverlay } from './CallOverlay';
 import { ChatComposer, type OutgoingAttachmentPayload } from './ChatComposer';
 import { VerifiedBadge } from './VerifiedBadge';
+import { UserAvatar } from './UserAvatar';
 import {
   ImageLightbox,
   MessageAttachmentView,
@@ -281,51 +282,30 @@ function getAvatarTone(seed: string): string {
 }
 
 function Avatar({
+  token = '',
   src,
   alt,
   initials,
   sizeClass = 'h-9 w-9',
   online = false,
 }: {
-  src?: string;
+  token?: string;
+  src?: string | null;
   alt: string;
   initials: string;
   sizeClass?: string;
   online?: boolean;
 }) {
-  const [failed, setFailed] = useState(false);
-
-  const img =
-    !src || failed ? (
-      <span
-        className={`${sizeClass} inline-flex shrink-0 items-center justify-center rounded-full text-[13px] font-semibold ${getAvatarTone(
-          alt || initials
-        )}`}
-        aria-hidden="true"
-      >
-        {initials}
-      </span>
-    ) : (
-      <img
-        src={src}
-        alt={alt}
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className={`${sizeClass} shrink-0 rounded-full object-cover object-top`}
-      />
-    );
-
-  if (!online) return img;
-
   return (
-    <span className="relative inline-flex shrink-0">
-      {img}
-      <span
-        className="absolute bottom-0 end-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#10B981]"
-        title={txGlobal('متصل الآن', 'Online')}
-        aria-label={txGlobal('متصل الآن', 'Online')}
-      />
-    </span>
+    <UserAvatar
+      token={token}
+      src={src}
+      alt={alt}
+      initials={initials}
+      sizeClass={sizeClass}
+      toneClass={getAvatarTone(alt || initials)}
+      online={online}
+    />
   );
 }
 
@@ -3147,7 +3127,8 @@ export function NumioAppShell({
                         }`}
                       >
                         <Avatar
-                          src={thread.avatar}
+                          token={token}
+                          src={thread.avatarUrl ?? thread.avatar}
                           alt={thread.name}
                           initials={thread.initials}
                           sizeClass="h-9 w-9"
@@ -3297,7 +3278,8 @@ export function NumioAppShell({
                         }`}
                       >
                         <Avatar
-                          src={activeThread.avatar}
+                          token={token}
+                          src={activeThread.avatarUrl ?? activeThread.avatar}
                           alt={activeThread.name}
                           initials={activeThread.initials}
                           sizeClass="h-8 w-8"
@@ -3951,7 +3933,8 @@ export function NumioAppShell({
                 <div className="flex-1 overflow-y-auto p-4">
                   <div className="flex flex-col items-center text-center">
                     <Avatar
-                      src={activeThread.avatar}
+                      token={token}
+                      src={activeThread.avatarUrl ?? activeThread.avatar}
                       alt={activeThread.name}
                       initials={activeThread.initials}
                       sizeClass="h-14 w-14"
@@ -4132,6 +4115,7 @@ export function NumioAppShell({
         {/* CONTACTS TAB — Modern Smart Directory & Separate Blocked List */}
         {activeTab === 'contacts' && (
           <ContactsView
+            token={token}
             contacts={contacts}
             blockedUsers={blockedUsers}
             onlineUserIds={onlineUserIds}

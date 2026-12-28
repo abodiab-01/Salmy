@@ -392,11 +392,22 @@ async function initSiteNodeSchema(sql: NeonQueryFunction<false, false>): Promise
     sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at TIMESTAMPTZ`,
     sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ`,
     sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS who_can_call TEXT NOT NULL DEFAULT 'contacts'`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_version BIGINT NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS who_can_see_avatar TEXT NOT NULL DEFAULT 'everyone'`,
     sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_named_account BOOLEAN NOT NULL DEFAULT FALSE`,
     sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE`,
     sql`ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL`,
     sql`ALTER TABLE users ALTER COLUMN contact_method DROP NOT NULL`,
     sql`ALTER TABLE users ALTER COLUMN contact_value DROP NOT NULL`,
+    sql`
+      CREATE TABLE IF NOT EXISTS user_avatars (
+        user_id UUID PRIMARY KEY,
+        mime_type TEXT NOT NULL,
+        size_bytes INT NOT NULL,
+        content_base64 TEXT NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
     sql`
       CREATE UNIQUE INDEX IF NOT EXISTS users_numio_number_idx
       ON users(numio_number)

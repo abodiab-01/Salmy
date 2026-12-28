@@ -79,6 +79,7 @@ export interface ApiThread {
   name: string;
   initials: string;
   avatar: string;
+  avatarUrl?: string | null;
   subtitle: string;
   peerUserId?: string | null;
   peerNumioNumber?: string | null;
@@ -118,11 +119,13 @@ export interface ApiContact {
   isNamedAccount?: boolean;
   isVerified?: boolean;
   peerUserId?: string | null;
+  avatarUrl?: string | null;
   registered: boolean;
   createdAt: string;
 }
 
 export type CallPrivacySetting = 'nobody' | 'contacts' | 'everyone';
+export type AvatarPrivacySetting = 'nobody' | 'contacts' | 'everyone';
 
 export interface ApiUser {
   id: string;
@@ -132,6 +135,8 @@ export interface ApiUser {
   hasPassword: boolean;
   totpEnabled?: boolean;
   whoCanCall?: CallPrivacySetting;
+  whoCanSeeAvatar?: AvatarPrivacySetting;
+  avatarUrl?: string | null;
   isNamedAccount?: boolean;
   isVerified?: boolean;
   isAdmin?: boolean;
@@ -470,12 +475,33 @@ export async function updateAccountSettings(
     password?: string;
     email?: string;
     whoCanCall?: CallPrivacySetting;
+    whoCanSeeAvatar?: AvatarPrivacySetting;
   }
 ): Promise<ApiUser> {
   const data = await requestJson<{ user: ApiUser }>('/api/auth/account', {
     method: 'PATCH',
     headers: buildAuthHeaders(token),
     body: JSON.stringify(payload),
+  });
+  return data.user;
+}
+
+export async function uploadAccountAvatar(
+  token: string,
+  payload: { mimeType: string; dataBase64: string }
+): Promise<ApiUser> {
+  const data = await requestJson<{ user: ApiUser }>('/api/auth/avatar', {
+    method: 'PUT',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify(payload),
+  });
+  return data.user;
+}
+
+export async function deleteAccountAvatar(token: string): Promise<ApiUser> {
+  const data = await requestJson<{ user: ApiUser }>('/api/auth/avatar', {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
   });
   return data.user;
 }

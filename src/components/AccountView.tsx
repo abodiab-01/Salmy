@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Camera,
   Check,
   Copy,
   LogOut,
@@ -17,6 +18,8 @@ import { AppearanceSection } from './AppearanceSection';
 import { LanguageSection } from './LanguageSection';
 import { VerifiedBadge } from './VerifiedBadge';
 import { NumioLogo } from './NumioLogo';
+import { UserAvatar } from './UserAvatar';
+import { AvatarEditorModal } from './AvatarEditorModal';
 
 interface AccountViewProps {
   token: string;
@@ -49,6 +52,7 @@ export function AccountView({
 }: AccountViewProps) {
   const { tx } = useLanguage();
   const [copiedNum, setCopiedNum] = useState(false);
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
 
   const handleCopyNumber = async () => {
     try {
@@ -129,9 +133,30 @@ export function AccountView({
               {/* Identity Header */}
               <div className="p-5">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#0D1117] text-[20px] font-bold text-white dark:bg-[#1D63ED]">
-                    {avatarLabel}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAvatarModalOpen(true)}
+                    aria-label={tx('تغيير صورة الملف الشخصي', 'Change profile photo')}
+                    title={tx('تغيير صورة الملف الشخصي', 'Change profile photo')}
+                    className="group relative shrink-0 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D63ED]"
+                  >
+                    <UserAvatar
+                      token={token}
+                      src={user.avatarUrl}
+                      alt={user.displayName || user.numioNumber}
+                      initials={avatarLabel}
+                      sizeClass="h-14 w-14"
+                      roundedClass="rounded-xl"
+                      textClass="text-[22px]"
+                      toneClass="bg-[#0D1117] text-white dark:bg-[#1D63ED]"
+                    />
+                    <span
+                      className="absolute -bottom-1 -end-1 inline-flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-[#1D63ED] text-white shadow-sm transition-transform group-hover:scale-105 dark:border-[#0F141F]"
+                      aria-hidden="true"
+                    >
+                      <Camera className="h-3 w-3" />
+                    </span>
+                  </button>
 
                   {/* Live connection state (real WebSocket telemetry) */}
                   <div
@@ -391,6 +416,16 @@ export function AccountView({
           </p>
         </footer>
       </div>
+
+      <AvatarEditorModal
+        open={avatarModalOpen}
+        token={token}
+        user={user}
+        initials={avatarLabel}
+        onClose={() => setAvatarModalOpen(false)}
+        onUserUpdated={onUserUpdated}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

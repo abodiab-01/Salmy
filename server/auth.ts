@@ -30,10 +30,22 @@ const SESSION_REFRESH_INTERVAL_MS = 5 * 60 * 1000; // throttle sliding DB writes
 const MAX_ACTIVE_SESSIONS_PER_USER = 25;
 
 export type CallPrivacySetting = 'nobody' | 'contacts' | 'everyone';
+export type AvatarPrivacySetting = 'nobody' | 'contacts' | 'everyone';
 
 export function normalizeCallPrivacy(value: unknown): CallPrivacySetting {
   if (value === 'nobody' || value === 'everyone') return value;
   return 'contacts';
+}
+
+export function normalizeAvatarPrivacy(value: unknown): AvatarPrivacySetting {
+  if (value === 'nobody' || value === 'contacts') return value;
+  return 'everyone';
+}
+
+export function buildAvatarUrl(userId: string, avatarVersion: unknown): string | null {
+  const version = Number(avatarVersion ?? 0);
+  if (!userId || !Number.isFinite(version) || version <= 0) return null;
+  return `/api/users/${encodeURIComponent(userId)}/avatar?v=${Math.trunc(version)}`;
 }
 
 export interface AuthenticatedUser {
@@ -44,6 +56,8 @@ export interface AuthenticatedUser {
   hasPassword: boolean;
   totpEnabled: boolean;
   whoCanCall: CallPrivacySetting;
+  whoCanSeeAvatar: AvatarPrivacySetting;
+  avatarUrl: string | null;
   isNamedAccount?: boolean;
   isVerified?: boolean;
   isAdmin: boolean;
@@ -188,7 +202,8 @@ async function findSessionAndUser(
     'read',
     (sql) => sql`
       SELECT id, numio_number, display_name, email, password_hash,
-             totp_enabled, who_can_call, is_named_account, is_verified, is_banned
+             totp_enabled, who_can_call, who_can_see_avatar, avatar_version,
+             is_named_account, is_verified, is_banned
       FROM users
       WHERE id = ${userId}
       LIMIT 1
@@ -201,7 +216,8 @@ async function findSessionAndUser(
       'site_data',
       (sql) => sql`
         SELECT id, numio_number, display_name, email, password_hash,
-               totp_enabled, who_can_call, is_named_account, is_verified, is_banned
+               totp_enabled, who_can_call, who_can_see_avatar, avatar_version,
+               is_named_account, is_verified, is_banned
         FROM users
         WHERE id = ${userId}
         LIMIT 1
@@ -430,6 +446,8 @@ export async function authenticateSessionToken(
       hasPassword: Boolean(userRow.password_hash),
       totpEnabled: Boolean(userRow.totp_enabled),
       whoCanCall: normalizeCallPrivacy(userRow.who_can_call),
+      whoCanSeeAvatar: normalizeAvatarPrivacy(userRow.who_can_see_avatar),
+      avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
       isNamedAccount: Boolean(userRow.is_named_account),
       isVerified: Boolean(userRow.is_verified),
       isAdmin: isAdminNumber(String(userRow.numio_number ?? '')),
@@ -537,6 +555,8 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       hasPassword: Boolean(userRow.password_hash),
       totpEnabled: Boolean(userRow.totp_enabled),
       whoCanCall: normalizeCallPrivacy(userRow.who_can_call),
+      whoCanSeeAvatar: normalizeAvatarPrivacy(userRow.who_can_see_avatar),
+      avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
       isNamedAccount: Boolean(userRow.is_named_account),
       isVerified: Boolean(userRow.is_verified),
       isAdmin: isAdminNumber(String(userRow.numio_number ?? '')),

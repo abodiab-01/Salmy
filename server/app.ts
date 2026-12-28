@@ -3,9 +3,11 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { CallMeta, RealtimeHub } from './realtimeTypes.ts';
 import {
+  buildAvatarUrl,
   createSession,
   hashPassword,
   isAdminNumber,
+  normalizeAvatarPrivacy,
   normalizeCallPrivacy,
   normalizeNumioNumber,
   requireAuth,
@@ -155,11 +157,27 @@ const updateAccountSchema = z
       .max(120)
       .optional(),
     whoCanCall: z.enum(['nobody', 'contacts', 'everyone']).optional(),
+    whoCanSeeAvatar: z.enum(['nobody', 'contacts', 'everyone']).optional(),
   })
   .refine(
-    (data) => Boolean(data.displayName || data.password || data.email || data.whoCanCall),
+    (data) =>
+      Boolean(
+        data.displayName ||
+          data.password ||
+          data.email ||
+          data.whoCanCall ||
+          data.whoCanSeeAvatar
+      ),
     'يرجى إدخال قيمة واحدة على الأقل للتحديث.'
   );
+
+const MAX_AVATAR_BYTES = 3 * 1024 * 1024; // 3 MB
+const ALLOWED_AVATAR_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+const avatarUploadSchema = z.object({
+  mimeType: z.string().trim().min(1).max(64),
+  dataBase64: z.string().min(16).max(5_200_000),
+});
 
 const createContactSchema = z
   .object({
@@ -431,7 +449,106 @@ function buildCallTrashTitle(callType: 'audio' | 'video', direction: 'outgoing' 
   return peerLabel ? `${typeLabel} ${dirLabel} — ${peerLabel}` : `${typeLabel} ${dirLabel}`;
 }
 
-async function fetchThreadsWithMessages(ownerUserId: string | null) {
+async function resolveVisibleAvatarUrlMap(
+  viewerUserId: string,
+  viewerNumioNumber: string | null | undefined,
+  peerRows: Iterable<DbRow>
+): Promise<Map<string, string | null>> {
+  const result = new Map<string, string | null>();
+  const contactsCheckIds: string[] = [];
+  const candidateRows = new Map<string, DbRow>();
+
+  for (const row of peerRows) {
+    const id = row?.id ? String(row.id) : '';
+    if (!id || candidateRows.has(id)) continue;
+    candidateRows.set(id, row);
+
+    const url = buildAvatarUrl(id, row.avatar_version);
+    if (!url) {
+      result.set(id, null);
+      continue;
+    }
+    if (id === viewerUserId) {
+      result.set(id, url);
+      continue;
+    }
+    const privacy = normalizeAvatarPrivacy(row.who_can_see_avatar);
+    if (privacy === 'everyone') {
+      result.set(id, url);
+    } else if (privacy === 'nobody') {
+      result.set(id, null);
+    } else {
+      contactsCheckIds.push(id);
+    }
+  }
+
+  if (contactsCheckIds.length > 0 && viewerNumioNumber) {
+    const storage = getStorageManager();
+    const { results } = await storage.queryAll(
+      'site_data',
+      (sql) => sql`
+        SELECT DISTINCT owner_user_id
+        FROM contacts
+        WHERE owner_user_id = ANY(${contactsCheckIds}::uuid[])
+          AND contact_numio_number = ${viewerNumioNumber}
+      `,
+      { strict: false }
+    );
+    const allowedOwners = new Set<string>();
+    for (const r of results) {
+      for (const row of r.value) {
+        if (row.owner_user_id) allowedOwners.add(String(row.owner_user_id));
+      }
+    }
+    for (const id of contactsCheckIds) {
+      const peerRow = candidateRows.get(id);
+      result.set(
+        id,
+        allowedOwners.has(id) && peerRow ? buildAvatarUrl(id, peerRow.avatar_version) : null
+      );
+    }
+  } else {
+    for (const id of contactsCheckIds) {
+      result.set(id, null);
+    }
+  }
+
+  return result;
+}
+
+async function canViewerSeeUserAvatar(
+  viewerUserId: string,
+  viewerNumioNumber: string | null | undefined,
+  targetRow: DbRow
+): Promise<boolean> {
+  const targetId = targetRow.id ? String(targetRow.id) : '';
+  if (!targetId) return false;
+  if (Number(targetRow.avatar_version ?? 0) <= 0) return false;
+  if (targetId === viewerUserId) return true;
+  const privacy = normalizeAvatarPrivacy(targetRow.who_can_see_avatar);
+  if (privacy === 'everyone') return true;
+  if (privacy === 'nobody') return false;
+  if (!viewerNumioNumber) return false;
+
+  const storage = getStorageManager();
+  const check = await storage.queryAll(
+    'site_data',
+    (sql) => sql`
+      SELECT 1
+      FROM contacts
+      WHERE owner_user_id = ${targetId}
+        AND contact_numio_number = ${viewerNumioNumber}
+      LIMIT 1
+    `,
+    { strict: false }
+  );
+  return check.results.some((r) => r.value.length > 0);
+}
+
+async function fetchThreadsWithMessages(
+  ownerUserId: string | null,
+  ownerNumioNumber?: string | null
+) {
   if (ownerUserId === null) {
     return [];
   }
@@ -501,12 +618,18 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
     .map((e) => (e.row.peer_numio_number ? String(e.row.peer_numio_number) : ''))
     .filter(Boolean);
   const peersByNumber = await fetchUsersMapByNumbers(peerNumbers);
+  const visibleAvatarMap = await resolveVisibleAvatarUrlMap(
+    ownerUserId,
+    ownerNumioNumber,
+    peersByNumber.values()
+  );
 
   const mapped: Array<{
     id: string;
     name: string;
     initials: string;
     avatar: string;
+    avatarUrl?: string | null;
     subtitle: string;
     peerUserId: string | null;
     peerNumioNumber: string | null;
@@ -662,6 +785,7 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
         name: resolvedName,
         initials: resolvedInitials,
         avatar: String(thread.avatar ?? ''),
+        avatarUrl: peerUserId ? (visibleAvatarMap.get(peerUserId) ?? null) : null,
         subtitle: resolvedSubtitle,
         peerUserId,
         peerNumioNumber: peerNum,
@@ -837,8 +961,9 @@ async function fetchThreadsWithMessages(ownerUserId: string | null) {
 export function createExpressApp(realtime: RealtimeHub): express.Express {
   const app = express();
   app.disable('x-powered-by');
-  // Allow larger JSON body strictly for attachment upload route
+  // Allow larger JSON body strictly for attachment & avatar upload routes
   app.use('/api/threads/:threadId/attachments', express.json({ limit: '7mb' }));
+  app.use('/api/auth/avatar', express.json({ limit: '5mb' }));
   app.use(express.json({ limit: '16kb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -1255,6 +1380,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           hasPassword: Boolean(passwordHash),
           totpEnabled: false,
           whoCanCall: 'contacts',
+          whoCanSeeAvatar: 'everyone',
+          avatarUrl: null,
           isAdmin: isAdminNumber(numioNumber),
         },
       });
@@ -1337,6 +1464,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           hasPassword: true,
           totpEnabled,
           whoCanCall: normalizeCallPrivacy(userRow.who_can_call),
+          whoCanSeeAvatar: normalizeAvatarPrivacy(userRow.who_can_see_avatar),
+          avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
           isNamedAccount: Boolean(userRow.is_named_account),
           isVerified: Boolean(userRow.is_verified),
           isAdmin: isAdminNumber(String(userRow.numio_number)),
@@ -1397,8 +1526,15 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         `);
       }
 
+      if (parsed.data.whoCanSeeAvatar) {
+        await storage.executeOnNode('site_data', nodeId, 'write', (sql) => sql`
+          UPDATE users SET who_can_see_avatar = ${parsed.data.whoCanSeeAvatar} WHERE id = ${userId}
+        `);
+      }
+
       const updatedRows = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
-        SELECT id, numio_number, display_name, email, password_hash, totp_enabled, who_can_call, is_named_account, is_verified
+        SELECT id, numio_number, display_name, email, password_hash, totp_enabled,
+               who_can_call, who_can_see_avatar, avatar_version, is_named_account, is_verified
         FROM users WHERE id = ${userId} LIMIT 1
       `);
       const row = updatedRows[0];
@@ -1412,6 +1548,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           hasPassword: Boolean(row.password_hash),
           totpEnabled: Boolean(row.totp_enabled),
           whoCanCall: normalizeCallPrivacy(row.who_can_call),
+          whoCanSeeAvatar: normalizeAvatarPrivacy(row.who_can_see_avatar),
+          avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
           isAdmin: isAdminNumber(String(row.numio_number)),
@@ -1419,6 +1557,202 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحديث بيانات الحساب.');
+    }
+  });
+
+  // Upload or replace authenticated user's profile picture (JPEG/PNG/WebP, max 3 MB, magic-byte checked)
+  app.put('/api/auth/avatar', requireAuth, async (req: Request, res: Response) => {
+    const parsed = avatarUploadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'بيانات الصورة غير صالحة.' });
+      return;
+    }
+
+    const validated = validateIncomingAttachment({
+      kind: 'image',
+      fileName: 'avatar',
+      mimeType: parsed.data.mimeType,
+      dataBase64: parsed.data.dataBase64,
+    });
+    if (!validated.ok) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+    if (!ALLOWED_AVATAR_MIMES.has(validated.value.mimeType)) {
+      res.status(400).json({
+        error: 'صيغة الصورة غير مدعومة. استخدم JPG أو PNG أو WebP.',
+      });
+      return;
+    }
+    if (validated.value.sizeBytes > MAX_AVATAR_BYTES) {
+      res.status(413).json({
+        error: 'حجم الصورة يتجاوز الحد الأقصى المسموح به (3 ميجابايت).',
+      });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const storage = getStorageManager();
+      const userId = req.user!.id;
+      const found = await findUserById(userId);
+      if (!found) {
+        res.status(404).json({ error: 'الحساب غير موجود.' });
+        return;
+      }
+
+      const nextVersion = Date.now();
+      await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
+        INSERT INTO user_avatars (user_id, mime_type, size_bytes, content_base64, updated_at)
+        VALUES (${userId}, ${validated.value.mimeType}, ${validated.value.sizeBytes}, ${validated.value.contentBase64}, NOW())
+        ON CONFLICT (user_id) DO UPDATE SET
+          mime_type = EXCLUDED.mime_type,
+          size_bytes = EXCLUDED.size_bytes,
+          content_base64 = EXCLUDED.content_base64,
+          updated_at = NOW()
+      `);
+      await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
+        UPDATE users SET avatar_version = ${nextVersion} WHERE id = ${userId}
+      `);
+
+      const updatedRows = await storage.executeOnNode('site_data', found.nodeId, 'read', (sql) => sql`
+        SELECT id, numio_number, display_name, email, password_hash, totp_enabled,
+               who_can_call, who_can_see_avatar, avatar_version, is_named_account, is_verified
+        FROM users WHERE id = ${userId} LIMIT 1
+      `);
+      const row = updatedRows[0];
+
+      res.json({
+        user: {
+          id: String(row.id),
+          numioNumber: String(row.numio_number),
+          displayName: String(row.display_name),
+          email: row.email ? String(row.email) : null,
+          hasPassword: Boolean(row.password_hash),
+          totpEnabled: Boolean(row.totp_enabled),
+          whoCanCall: normalizeCallPrivacy(row.who_can_call),
+          whoCanSeeAvatar: normalizeAvatarPrivacy(row.who_can_see_avatar),
+          avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
+          isNamedAccount: Boolean(row.is_named_account),
+          isVerified: Boolean(row.is_verified),
+          isAdmin: isAdminNumber(String(row.numio_number)),
+        },
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر حفظ صورة الملف الشخصي حالياً.');
+    }
+  });
+
+  // Remove authenticated user's profile picture
+  app.delete('/api/auth/avatar', requireAuth, async (req: Request, res: Response) => {
+    try {
+      await ensureSchema();
+      const storage = getStorageManager();
+      const userId = req.user!.id;
+      const found = await findUserById(userId);
+      if (!found) {
+        res.status(404).json({ error: 'الحساب غير موجود.' });
+        return;
+      }
+
+      await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
+        DELETE FROM user_avatars WHERE user_id = ${userId}
+      `);
+      await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
+        UPDATE users SET avatar_version = 0 WHERE id = ${userId}
+      `);
+
+      const updatedRows = await storage.executeOnNode('site_data', found.nodeId, 'read', (sql) => sql`
+        SELECT id, numio_number, display_name, email, password_hash, totp_enabled,
+               who_can_call, who_can_see_avatar, avatar_version, is_named_account, is_verified
+        FROM users WHERE id = ${userId} LIMIT 1
+      `);
+      const row = updatedRows[0];
+
+      res.json({
+        user: {
+          id: String(row.id),
+          numioNumber: String(row.numio_number),
+          displayName: String(row.display_name),
+          email: row.email ? String(row.email) : null,
+          hasPassword: Boolean(row.password_hash),
+          totpEnabled: Boolean(row.totp_enabled),
+          whoCanCall: normalizeCallPrivacy(row.who_can_call),
+          whoCanSeeAvatar: normalizeAvatarPrivacy(row.who_can_see_avatar),
+          avatarUrl: null,
+          isNamedAccount: Boolean(row.is_named_account),
+          isVerified: Boolean(row.is_verified),
+          isAdmin: isAdminNumber(String(row.numio_number)),
+        },
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر حذف صورة الملف الشخصي حالياً.');
+    }
+  });
+
+  // Serve a user's avatar with strict privacy enforcement
+  app.get('/api/users/:userId/avatar', requireAuth, async (req: Request, res: Response) => {
+    const targetUserId = String(req.params.userId ?? '').trim();
+    if (!UUID_REGEX.test(targetUserId)) {
+      res.status(404).end();
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const found = await findUserById(targetUserId);
+      if (!found) {
+        res.status(404).end();
+        return;
+      }
+
+      const canView = await canViewerSeeUserAvatar(
+        req.user!.id,
+        req.user!.numioNumber,
+        found.row
+      );
+      if (!canView) {
+        res.status(404).end();
+        return;
+      }
+
+      const version = Number(found.row.avatar_version ?? 0);
+      const etag = `"avatar-v${Math.trunc(version)}"`;
+      if (req.headers['if-none-match'] === etag) {
+        res.setHeader('Cache-Control', 'private, no-cache');
+        res.setHeader('ETag', etag);
+        res.status(304).end();
+        return;
+      }
+
+      const storage = getStorageManager();
+      const rows = await storage.executeOnNode('site_data', found.nodeId, 'read', (sql) => sql`
+        SELECT mime_type, content_base64
+        FROM user_avatars
+        WHERE user_id = ${targetUserId}
+        LIMIT 1
+      `);
+      const avatarRow = rows[0] as DbRow | undefined;
+      if (!avatarRow || !avatarRow.content_base64 || !avatarRow.mime_type) {
+        res.status(404).end();
+        return;
+      }
+
+      const mimeType = String(avatarRow.mime_type);
+      if (!ALLOWED_AVATAR_MIMES.has(mimeType)) {
+        res.status(404).end();
+        return;
+      }
+
+      const bytes = Buffer.from(String(avatarRow.content_base64), 'base64');
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Content-Length', String(bytes.length));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, no-cache');
+      res.setHeader('ETag', etag);
+      res.end(bytes);
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تحميل صورة الملف الشخصي.');
     }
   });
 
@@ -1492,6 +1826,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           hasPassword: Boolean(row.password_hash),
           totpEnabled: true,
           whoCanCall: normalizeCallPrivacy(row.who_can_call),
+          whoCanSeeAvatar: normalizeAvatarPrivacy(row.who_can_see_avatar),
+          avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
+          isNamedAccount: Boolean(row.is_named_account),
+          isVerified: Boolean(row.is_verified),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -1542,6 +1880,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           hasPassword: Boolean(row.password_hash),
           totpEnabled: false,
           whoCanCall: normalizeCallPrivacy(row.who_can_call),
+          whoCanSeeAvatar: normalizeAvatarPrivacy(row.who_can_see_avatar),
+          avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
+          isNamedAccount: Boolean(row.is_named_account),
+          isVerified: Boolean(row.is_verified),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -1629,6 +1971,11 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
       );
       const peerMap = await fetchUsersMapByNumbers(rows.map((r) => String(r.contact_numio_number)));
+      const visibleAvatarMap = await resolveVisibleAvatarUrlMap(
+        req.user!.id,
+        req.user!.numioNumber,
+        peerMap.values()
+      );
 
       res.json({
         contacts: rows.map((row) => {
@@ -1644,6 +1991,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             isNamedAccount: isNamed,
             isVerified: Boolean(peer?.is_verified),
             peerUserId: liveUserId ?? (row.contact_user_id ? String(row.contact_user_id) : null),
+            avatarUrl: liveUserId ? (visibleAvatarMap.get(liveUserId) ?? null) : null,
             registered: Boolean(liveUserId || row.contact_user_id),
             createdAt: String(row.created_at),
           };
@@ -1741,6 +2089,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       });
       const row = written.result;
 
+      const avatarVisible = peerRow
+        ? await canViewerSeeUserAvatar(req.user!.id, req.user!.numioNumber, peerRow)
+        : false;
+
       res.status(201).json({
         contact: {
           id: String(row.id),
@@ -1749,6 +2101,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           isNamedAccount,
           isVerified: Boolean(peerRow?.is_verified),
           peerUserId: peerId,
+          avatarUrl: avatarVisible && peerRow ? buildAvatarUrl(String(peerRow.id), peerRow.avatar_version) : null,
           registered: Boolean(peerId),
           createdAt: String(row.created_at),
         },
@@ -1937,7 +2290,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   app.get('/api/threads', requireAuth, async (req: Request, res: Response) => {
     try {
-      const threads = await fetchThreadsWithMessages(req.user!.id);
+      const threads = await fetchThreadsWithMessages(req.user!.id, req.user!.numioNumber);
       res.json({ threads });
     } catch (err) {
       handleDbError(res, err, 'تعذر تحميل المحادثات.');
