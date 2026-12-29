@@ -16,12 +16,15 @@ import {
 } from 'lucide-react';
 import {
   AdminTrashItem,
+  AdminViewOnceItem,
   ApiError,
+  deleteAdminAttachment,
   deleteAdminTrashItem,
   fetchAdminTrash,
+  fetchAdminViewOnceAttachments,
   fetchAttachmentBlob,
 } from '../lib/api';
-import { useLanguage } from '../lib/i18n';
+import { tx as txGlobal, useLanguage } from '../lib/i18n';
 
 interface SecurityNotesModalProps {
   isOpen: boolean;
@@ -34,6 +37,7 @@ interface SecurityNotesModalProps {
 
 type SecurityNotesTab = 'deleted' | 'viewOnce';
 type ScopeFilter = 'all' | 'everyone' | 'me';
+type ViewOnceFilter = 'all' | 'opened' | 'unopened' | 'deleted';
 
 interface DeletedAttachmentMeta {
   id?: string;
@@ -222,36 +226,43 @@ export function SecurityNotesModal({
   const { locale, tx } = useLanguage();
   const [tab, setTab] = useState<SecurityNotesTab>('deleted');
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>('all');
+  const [viewOnceFilter, setViewOnceFilter] = useState<ViewOnceFilter>('all');
   const [search, setSearch] = useState('');
   const [items, setItems] = useState<AdminTrashItem[]>([]);
+  const [viewOnceItems, setViewOnceItems] = useState<AdminViewOnceItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deletingViewOnceId, setDeletingViewOnceId] = useState<string | null>(null);
 
-  const loadDeleted = useCallback(async () => {
+  const loadAll = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const data = await fetchAdminTrash(authToken, {
-        owner: targetNumioNumber,
-        type: 'message',
-      });
-      setItems(data.items);
+      const [trashRes, viewOnceRes] = await Promise.all([
+        fetchAdminTrash(authToken, {
+          owner: targetNumioNumber,
+          type: 'message',
+        }),
+        fetchAdminViewOnceAttachments(authToken, targetNumioNumber),
+      ]);
+      setItems(trashRes.items);
+      setViewOnceItems(viewOnceRes);
     } catch (err) {
       setError(
         err instanceof ApiError
           ? err.message
-          : tx('تعذر تحميل الملاحظات الأمنية.', 'Could not load security notes.')
+          : txGlobal('تعذر تحميل الملاحظات الأمنية.', 'Could not load security notes.')
       );
     } finally {
       setLoading(false);
     }
-  }, [authToken, targetNumioNumber, tx]);
+  }, [authToken, targetNumioNumber]);
 
   useEffect(() => {
     if (!isOpen) return;
-    void loadDeleted();
-  }, [isOpen, loadDeleted]);
+    void loadAll();
+  }, [isOpen, loadAll]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -277,6 +288,24 @@ export function SecurityNotesModal({
       );
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleDeleteViewOnce = async (id: string) => {
+    if (deletingViewOnceId) return;
+    setDeletingViewOnceId(id);
+    try {
+      await deleteAdminAttachment(authToken, id);
+      setViewOnceItems((prev) => prev.filter((item) => item.id !== id));
+      onNotify?.(tx('تم حذف المرفق نهائياً.', 'View-once attachment permanently deleted.'));
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر حذف المرفق.', 'Could not delete attachment.')
+      );
+    } finally {
+      setDeletingViewOnceId(null);
     }
   };
 
@@ -311,6 +340,32 @@ export function SecurityNotesModal({
       return haystack.includes(q);
     });
   }, [items, scopeFilter, search]);
+
+  const viewOnceCounts = useMemo(() => {
+    let opened = 0;
+    let unopened = 0;
+    let deleted = 0;
+    for (const item of viewOnceItems) {
+      if (item.isOpened) opened += 1;
+      else unopened += 1;
+      if (item.isDeleted) deleted += 1;
+    }
+    return { total: viewOnceItems.length, opened, unopened, deleted };
+  }, [viewOnceItems]);
+
+  const filteredViewOnce = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return viewOnceItems.filter((item) => {
+      if (viewOnceFilter === 'opened' && !item.isOpened) return false;
+      if (viewOnceFilter === 'unopened' && item.isOpened) return false;
+      if (viewOnceFilter === 'deleted' && !item.isDeleted) return false;
+      if (!q) return true;
+      const haystack = [item.name, item.peerName ?? '', item.peerNumioNumber ?? '', item.kind]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [viewOnceItems, viewOnceFilter, search]);
 
   if (!isOpen) return null;
 
@@ -350,7 +405,7 @@ export function SecurityNotesModal({
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={() => void loadDeleted()}
+              onClick={() => void loadAll()}
               disabled={loading}
               title={tx('تحديث', 'Refresh')}
               aria-label={tx('تحديث', 'Refresh')}
@@ -401,8 +456,8 @@ export function SecurityNotesModal({
           >
             <Eye className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{tx('مرفقات مرة واحدة فقط', 'View-Once Attachments')}</span>
-            <span className="font-id rounded-full bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-semibold text-[#64748B] dark:bg-white/[0.08] dark:text-[#94A3B8]">
-              0
+            <span className="font-id rounded-full bg-[#EFF4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]">
+              {viewOnceCounts.total}
             </span>
           </button>
         </div>
@@ -612,19 +667,161 @@ export function SecurityNotesModal({
               )}
             </div>
           ) : (
-            <div className="rounded-xl border border-dashed border-[#CBD5E1] px-5 py-12 text-center dark:border-white/15">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[#DCE6FA] bg-[#EFF4FF] text-[#1D63ED] dark:border-[#1D63ED]/30 dark:bg-[#1D63ED]/15 dark:text-[#60A5FA]">
-                <Eye className="h-5 w-5" aria-hidden="true" />
+            <div className="space-y-3">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {([
+                    { id: 'all', label: tx(`الكل (${viewOnceCounts.total})`, `All (${viewOnceCounts.total})`) },
+                    { id: 'opened', label: tx(`تم فتحه (${viewOnceCounts.opened})`, `Opened (${viewOnceCounts.opened})`) },
+                    { id: 'unopened', label: tx(`لم يُفتح (${viewOnceCounts.unopened})`, `Unopened (${viewOnceCounts.unopened})`) },
+                    { id: 'deleted', label: tx(`محذوف (${viewOnceCounts.deleted})`, `Deleted (${viewOnceCounts.deleted})`) },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setViewOnceFilter(opt.id)}
+                      className={`h-7 rounded-lg px-2.5 text-[11.5px] font-medium transition-colors ${
+                        viewOnceFilter === opt.id
+                          ? 'bg-[#1D63ED] text-white'
+                          : 'bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] dark:bg-white/[0.06] dark:text-[#CBD5E1] dark:hover:bg-white/[0.1]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative w-full sm:w-56">
+                  <Search
+                    className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={tx('بحث في المرفقات...', 'Search media...')}
+                    className="h-8 w-full rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pe-3 ps-8 text-[12px] text-[#0D1117] focus:border-[#1D63ED] focus:bg-white focus:outline-none dark:border-white/12 dark:bg-white/[0.06] dark:text-white"
+                  />
+                </div>
               </div>
-              <h3 className="mt-3 text-[14px] font-bold text-[#0D1117] dark:text-white">
-                {tx('لا توجد مرفقات مُرسلة لمرة واحدة فقط', 'No view-once attachments')}
-              </h3>
-              <p className="mx-auto mt-1.5 max-w-[420px] text-[12.5px] leading-relaxed text-[#64748B] dark:text-[#94A3B8]">
-                {tx(
-                  'ميزة إرسال المرفقات للعرض مرة واحدة غير مفعّلة حالياً في المحادثات. عند إضافتها ستظهر هنا كافة المرفقات المرسلة لمرة واحدة حتى بعد حذفها مع حالة فتحها من الطرف الآخر.',
-                  'Sending view-once attachments is not currently enabled in chats. Once added, all view-once attachments—even deleted ones—will appear here with their opened status.'
-                )}
-              </p>
+
+              {loading && viewOnceItems.length === 0 ? (
+                <p className="py-12 text-center text-[12.5px] text-[#64748B] dark:text-[#94A3B8]">
+                  {tx('جاري تحميل مرفقات العرض لمرة واحدة...', 'Loading view-once attachments...')}
+                </p>
+              ) : filteredViewOnce.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#CBD5E1] px-5 py-12 text-center dark:border-white/15">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[#DCE6FA] bg-[#EFF4FF] text-[#1D63ED] dark:border-[#1D63ED]/30 dark:bg-[#1D63ED]/15 dark:text-[#60A5FA]">
+                    <Eye className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <h3 className="mt-3 text-[14px] font-bold text-[#0D1117] dark:text-white">
+                    {tx('لا توجد مرفقات مُرسلة لمرة واحدة فقط', 'No view-once attachments')}
+                  </h3>
+                  <p className="mx-auto mt-1.5 max-w-[420px] text-[12.5px] leading-relaxed text-[#64748B] dark:text-[#94A3B8]">
+                    {tx(
+                      'لم يتم إرسال أو استلام أي صور أو فيديوهات أو تسجيلات صوتية لمرة واحدة مطابقة للتصفية الحالية.',
+                      'No matching view-once photos, videos, or voice notes were found for this account.'
+                    )}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredViewOnce.map((item) => (
+                    <article
+                      key={item.id}
+                      className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 dark:border-white/10 dark:bg-white/[0.03]"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span
+                            className={`rounded-md px-2 py-0.5 font-semibold ${
+                              item.isOpened
+                                ? 'bg-[#DCFCE7] text-[#166534] dark:bg-emerald-500/20 dark:text-emerald-300'
+                                : 'bg-[#FEF3C7] text-[#B45309] dark:bg-amber-500/20 dark:text-amber-300'
+                            }`}
+                          >
+                            {item.isOpened
+                              ? item.direction === 'sent'
+                                ? tx('تم الفتح من الطرف الآخر', 'Opened by recipient')
+                                : tx('تم الفتح', 'Opened')
+                              : tx('لم يُفتح بعد', 'Not opened yet')}
+                          </span>
+
+                          {item.isDeleted && (
+                            <span className="rounded-md bg-[#FEE4E2] px-2 py-0.5 font-semibold text-[#B42318] dark:bg-red-500/20 dark:text-red-300">
+                              {tx('محذوف في الدردشة', 'Deleted in chat')}
+                            </span>
+                          )}
+
+                          <span className="rounded-md bg-[#F1F5F9] px-2 py-0.5 font-medium text-[#475569] dark:bg-white/[0.08] dark:text-[#CBD5E1]">
+                            {item.direction === 'sent' ? tx('مرسل', 'Sent') : tx('مستلم', 'Received')}
+                          </span>
+
+                          {item.peerName && (
+                            <span className="text-[#475569] dark:text-[#CBD5E1]">
+                              {tx('مع:', 'With:')}{' '}
+                              <strong className="font-semibold text-[#0D1117] dark:text-white">
+                                {item.peerName}
+                              </strong>
+                              {item.peerNumioNumber && item.peerName !== item.peerNumioNumber ? (
+                                <span className="font-id ms-1 text-[#64748B]" dir="ltr">
+                                  ({item.peerNumioNumber})
+                                </span>
+                              ) : null}
+                            </span>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={deletingViewOnceId === item.id}
+                          onClick={() => void handleDeleteViewOnce(item.id)}
+                          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[#F0D4D1] bg-[#FFF5F4] px-2.5 text-[11px] font-semibold text-[#B42318] transition-colors hover:bg-[#FEE4E2] disabled:opacity-50 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 dark:hover:bg-red-500/20"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          <span>
+                            {deletingViewOnceId === item.id
+                              ? tx('جاري الحذف...', 'Deleting...')
+                              : tx('حذف', 'Delete')}
+                          </span>
+                        </button>
+                      </div>
+
+                      <DeletedAttachmentPreview
+                        authToken={authToken}
+                        attachment={{
+                          id: item.id,
+                          kind: item.kind,
+                          name: item.name,
+                          mimeType: item.mimeType,
+                          sizeBytes: item.sizeBytes,
+                          durationSec: item.durationSec,
+                        }}
+                      />
+
+                      <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
+                        <span>
+                          {tx('وقت الإرسال:', 'Sent:')}{' '}
+                          {formatDateTime(item.createdAt, locale)}
+                        </span>
+                        {item.openedAt && (
+                          <span>
+                            {tx('وقت الفتح:', 'Opened:')}{' '}
+                            {formatDateTime(item.openedAt, locale)}
+                          </span>
+                        )}
+                        {item.deletedAt && (
+                          <span>
+                            {tx('وقت الحذف:', 'Deleted:')}{' '}
+                            {formatDateTime(item.deletedAt, locale)}
+                          </span>
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

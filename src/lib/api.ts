@@ -1,6 +1,6 @@
 import { tx } from './i18n';
 
-export type AttachmentKind = 'image' | 'file' | 'audio';
+export type AttachmentKind = 'image' | 'file' | 'audio' | 'video';
 
 export interface ApiAttachment {
   id: string;
@@ -10,6 +10,9 @@ export interface ApiAttachment {
   sizeBytes: number;
   durationSec: number | null;
   url: string;
+  isViewOnce?: boolean;
+  viewOnceOpened?: boolean;
+  viewOnceOpenedAt?: string | null;
 }
 
 export interface CallMeta {
@@ -619,6 +622,7 @@ export async function uploadThreadAttachment(
     dataBase64: string;
     caption?: string;
     durationSec?: number;
+    viewOnce?: boolean;
   }
 ): Promise<ApiMessage> {
   const data = await requestJson<{ message: ApiMessage }>(
@@ -643,6 +647,29 @@ export async function fetchAttachmentBlob(token: string, url: string): Promise<B
   });
   if (!response.ok) {
     throw new ApiError(tx('تعذر تحميل المرفق.', 'Could not download the attachment.'), response.status);
+  }
+  return response.blob();
+}
+
+export async function openViewOnceAttachmentBlob(token: string, url: string): Promise<Blob> {
+  const targetUrl = url.includes('?') ? `${url}&openViewOnce=1` : `${url}?openViewOnce=1`;
+  const response = await fetch(targetUrl, {
+    credentials: 'include',
+    cache: 'no-store',
+    headers: {
+      'X-Requested-With': 'Salmy',
+      ...buildPortalHeaders(targetUrl),
+      ...buildAuthHeaders(token),
+    },
+  });
+  if (!response.ok) {
+    let message = tx('تعذر فتح مرفق العرض لمرة واحدة.', 'Could not open view-once attachment.');
+    if (response.status === 410) {
+      message = tx('تم فتح هذا المرفق مسبقاً وانتهت صلاحيته.', 'This view-once attachment was already opened.');
+    } else if (response.status === 403) {
+      message = tx('لا يمكن فتح هذا المرفق بعد إرساله.', 'You cannot open this view-once attachment.');
+    }
+    throw new ApiError(message, response.status);
   }
   return response.blob();
 }
@@ -1085,6 +1112,35 @@ export async function enterAdminPortal(
     headers: buildAuthHeaders(token),
     body: JSON.stringify({ numioNumber }),
   });
+}
+
+export interface AdminViewOnceItem {
+  id: string;
+  kind: AttachmentKind;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationSec: number | null;
+  direction: 'sent' | 'received';
+  peerName: string | null;
+  peerNumioNumber: string | null;
+  isOpened: boolean;
+  openedAt: string | null;
+  openedByNumber: string | null;
+  isDeleted: boolean;
+  deletedAt: string | null;
+  createdAt: string;
+}
+
+export async function fetchAdminViewOnceAttachments(
+  token: string,
+  ownerNumioNumber: string
+): Promise<AdminViewOnceItem[]> {
+  const data = await requestJson<{ items: AdminViewOnceItem[] }>(
+    `/api/admin/portal/view-once?owner=${encodeURIComponent(ownerNumioNumber)}`,
+    { headers: buildAuthHeaders(token) }
+  );
+  return Array.isArray(data.items) ? data.items : [];
 }
 
 export async function fetchAdminLogs(token: string): Promise<AdminAuditLog[]> {

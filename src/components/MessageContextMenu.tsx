@@ -42,7 +42,7 @@ export function MessageContextMenu({
   const isDeleted = Boolean(message.deletedForAll);
   const hasText = Boolean(message.text && message.text.trim().length > 0);
   const canCopy = !isDeleted && hasText;
-  const canSave = !isDeleted && (Boolean(message.attachment) || hasText);
+  const canSave = !isDeleted && !message.attachment?.isViewOnce && (Boolean(message.attachment) || hasText);
   const canPin = !isDeleted;
 
   const previewText = isDeleted

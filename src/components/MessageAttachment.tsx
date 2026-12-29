@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, FileAudio, FileText, Pause, Play, X } from 'lucide-react';
-import { ApiAttachment, fetchAttachmentBlob } from '../lib/api';
+import {
+  CheckCheck,
+  Download,
+  EyeOff,
+  FileAudio,
+  FileText,
+  Pause,
+  Play,
+  ShieldCheck,
+  Video as VideoIcon,
+  X,
+} from 'lucide-react';
+import { ApiAttachment, ApiError, fetchAttachmentBlob, openViewOnceAttachmentBlob } from '../lib/api';
 import { tx as txGlobal, useLanguage } from '../lib/i18n';
 
 const blobUrlCache = new Map<string, string>();
@@ -27,7 +38,13 @@ export function formatDuration(seconds: number | null | undefined): string {
 }
 
 export function getAttachmentPreviewLabel(attachment: ApiAttachment): string {
+  if (attachment.isViewOnce) {
+    if (attachment.kind === 'video') return txGlobal('فيديو لمرة واحدة', 'View-once video');
+    if (attachment.kind === 'audio') return txGlobal('رسالة صوتية لمرة واحدة', 'View-once voice note');
+    return txGlobal('صورة لمرة واحدة', 'View-once photo');
+  }
   if (attachment.kind === 'image') return txGlobal('صورة', 'Image');
+  if (attachment.kind === 'video') return txGlobal('فيديو', 'Video');
   if (attachment.kind === 'audio') return txGlobal('رسالة صوتية', 'Voice message');
   return txGlobal(`ملف: ${attachment.name}`, `File: ${attachment.name}`);
 }
@@ -309,17 +326,171 @@ function FileAttachmentView({
   );
 }
 
+function VideoAttachmentView({
+  token,
+  attachment,
+  isMe,
+}: {
+  token: string;
+  attachment: ApiAttachment;
+  isMe: boolean;
+}) {
+  const { tx } = useLanguage();
+  const { objectUrl, loading, failed } = useAuthorizedBlobUrl(token, attachment.url, true);
+
+  if (loading) {
+    return (
+      <div
+        className={`flex h-44 w-56 items-center justify-center rounded-xl text-[12px] ${
+          isMe ? 'bg-white/15 text-white/80' : 'bg-[#F5F7FA] text-[#687382]'
+        }`}
+      >
+        {tx('جاري تحميل الفيديو...', 'Loading video...')}
+      </div>
+    );
+  }
+
+  if (failed || !objectUrl) {
+    return (
+      <div
+        className={`flex h-28 w-52 items-center justify-center rounded-xl text-[12px] ${
+          isMe ? 'bg-white/15 text-white/85' : 'bg-[#F5F7FA] text-[#C0362C]'
+        }`}
+      >
+        {tx('تعذر تشغيل الفيديو', 'Could not load video')}
+      </div>
+    );
+  }
+
+  return (
+    <video
+      src={objectUrl}
+      controls
+      playsInline
+      preload="metadata"
+      className="max-h-[300px] w-full max-w-[min(300px,70vw)] rounded-xl bg-black"
+    />
+  );
+}
+
+function ViewOnceAttachmentCard({
+  attachment,
+  isMe,
+  onOpenViewOnce,
+}: {
+  attachment: ApiAttachment;
+  isMe: boolean;
+  onOpenViewOnce?: (attachment: ApiAttachment) => void;
+}) {
+  const { tx } = useLanguage();
+  const opened = Boolean(attachment.viewOnceOpened);
+  const canOpen = !isMe && !opened && Boolean(onOpenViewOnce);
+
+  const kindLabel =
+    attachment.kind === 'video'
+      ? tx('فيديو', 'Video')
+      : attachment.kind === 'audio'
+        ? tx('تسجيل صوتي', 'Voice note')
+        : tx('صورة', 'Photo');
+
+  const statusLabel = opened
+    ? tx('تم الفتح', 'Opened')
+    : isMe
+      ? tx('لم يُفتح بعد', 'Not opened yet')
+      : attachment.kind === 'audio'
+        ? tx('اضغط للاستماع مرة واحدة', 'Tap to play once')
+        : tx('اضغط للعرض مرة واحدة', 'Tap to view once');
+
+  const className = `flex min-w-[205px] max-w-[270px] items-center gap-3 rounded-xl px-3 py-2.5 text-start transition-colors ${
+    isMe
+      ? opened
+        ? 'bg-white/10 text-white/75'
+        : 'bg-white/18 text-white'
+      : opened
+        ? 'bg-[#F1F5F9] text-[#64748B]'
+        : 'bg-[#EFF4FF] text-[#0D1117] hover:bg-[#DFEAFE]'
+  } ${canOpen ? 'cursor-pointer active:scale-[0.985]' : 'cursor-default'}`;
+
+  const inner = (
+    <>
+      <span
+        className={`relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 ${
+          opened
+            ? isMe
+              ? 'border-white/35 text-white/70'
+              : 'border-[#CBD5E1] text-[#94A3B8]'
+            : isMe
+              ? 'border-white/80 text-white'
+              : 'border-[#1D63ED] text-[#1D63ED]'
+        }`}
+      >
+        {opened ? (
+          <CheckCheck className="h-4 w-4" aria-hidden="true" />
+        ) : (
+          <span className="text-[14px] font-bold leading-none tabular-nums">1</span>
+        )}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5 text-[13px] font-semibold">
+          {attachment.kind === 'video' && (
+            <VideoIcon className="h-3.5 w-3.5 shrink-0 opacity-85" aria-hidden="true" />
+          )}
+          {attachment.kind === 'audio' && (
+            <FileAudio className="h-3.5 w-3.5 shrink-0 opacity-85" aria-hidden="true" />
+          )}
+          <span className="truncate">{kindLabel}</span>
+        </span>
+        <span
+          className={`mt-0.5 block text-[11px] ${
+            isMe ? 'text-white/80' : opened ? 'text-[#64748B]' : 'text-[#1D63ED]'
+          }`}
+        >
+          {statusLabel}
+        </span>
+      </span>
+    </>
+  );
+
+  if (canOpen) {
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpenViewOnce?.(attachment);
+        }}
+        className={className}
+      >
+        {inner}
+      </button>
+    );
+  }
+
+  return <div className={className}>{inner}</div>;
+}
+
 export function MessageAttachmentView({
   token,
   attachment,
   isMe,
   onPreviewImage,
+  onOpenViewOnce,
 }: {
   token: string;
   attachment: ApiAttachment;
   isMe: boolean;
   onPreviewImage: (src: string, name: string) => void;
+  onOpenViewOnce?: (attachment: ApiAttachment) => void;
 }) {
+  if (attachment.isViewOnce) {
+    return (
+      <ViewOnceAttachmentCard
+        attachment={attachment}
+        isMe={isMe}
+        onOpenViewOnce={onOpenViewOnce}
+      />
+    );
+  }
   if (attachment.kind === 'image') {
     return (
       <ImageAttachmentView
@@ -329,6 +500,9 @@ export function MessageAttachmentView({
         onPreviewImage={onPreviewImage}
       />
     );
+  }
+  if (attachment.kind === 'video') {
+    return <VideoAttachmentView token={token} attachment={attachment} isMe={isMe} />;
   }
   if (attachment.kind === 'audio') {
     return <AudioAttachmentPlayer token={token} attachment={attachment} isMe={isMe} />;
@@ -394,6 +568,252 @@ export function ImageLightbox({
         alt={image.name}
         className="max-h-[82vh] max-w-full rounded-xl object-contain"
       />
+    </div>
+  );
+}
+
+export function ViewOnceViewerModal({
+  token,
+  attachment,
+  onConsumed,
+  onClose,
+}: {
+  token: string;
+  attachment: ApiAttachment | null;
+  onConsumed: (attachmentId: string) => void;
+  onClose: () => void;
+}) {
+  const { tx } = useLanguage();
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [shieldActive, setShieldActive] = useState(false);
+  const consumedRef = useRef<string | null>(null);
+  const onConsumedRef = useRef(onConsumed);
+  onConsumedRef.current = onConsumed;
+  const txRef = useRef(tx);
+  txRef.current = tx;
+
+  useEffect(() => {
+    if (!attachment) return;
+    let active = true;
+    let createdUrl: string | null = null;
+    consumedRef.current = null;
+    setObjectUrl(null);
+    setError('');
+    setLoading(true);
+    setShieldActive(false);
+
+    openViewOnceAttachmentBlob(token, attachment.url)
+      .then((blob) => {
+        if (!active) return;
+        createdUrl = URL.createObjectURL(blob);
+        setObjectUrl(createdUrl);
+        if (consumedRef.current !== attachment.id) {
+          consumedRef.current = attachment.id;
+          onConsumedRef.current(attachment.id);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 410 && consumedRef.current !== attachment.id) {
+          consumedRef.current = attachment.id;
+          onConsumedRef.current(attachment.id);
+        }
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : txRef.current('تعذر فتح المرفق.', 'Could not open attachment.')
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [token, attachment?.id, attachment?.url]);
+
+  useEffect(() => {
+    if (!attachment) return;
+
+    const triggerTemporaryShield = () => {
+      setShieldActive(true);
+      try {
+        void navigator.clipboard?.writeText('');
+      } catch {
+        // Ignore clipboard errors
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (
+        e.key === 'PrintScreen' ||
+        key === 'snapshot' ||
+        e.key === 'F12' ||
+        ((e.ctrlKey || e.metaKey) && (key === 's' || key === 'p' || key === 'u')) ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (key === 's' || key === 'i' || key === 'j' || key === 'c'))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        triggerTemporaryShield();
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'PrintScreen') {
+        triggerTemporaryShield();
+      }
+    };
+
+    const onVisibility = () => {
+      setShieldActive(document.visibilityState !== 'visible');
+    };
+
+    const onBlur = () => setShieldActive(true);
+    const onFocus = () => setShieldActive(false);
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [attachment, onClose]);
+
+  if (!attachment) return null;
+
+  const isVideo = attachment.kind === 'video';
+  const isAudio = attachment.kind === 'audio';
+
+  return (
+    <div
+      className="fixed inset-0 z-[80] flex select-none flex-col items-center justify-center bg-[#06090F]/96 p-4 [-webkit-touch-callout:none]"
+      role="dialog"
+      aria-modal="true"
+      aria-label={tx('عرض لمرة واحدة', 'View once')}
+      onContextMenu={(e) => e.preventDefault()}
+      onDragStart={(e) => e.preventDefault()}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="mb-4 flex w-full max-w-[900px] items-center justify-between gap-3 text-white">
+        <div className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-white/85">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-[#60A5FA]" aria-hidden="true" />
+          <span className="truncate">
+            {tx('عرض لمرة واحدة — التحميل والتصوير محظوران', 'View once — downloads and captures restricted')}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={tx('إغلاق', 'Close')}
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white transition-colors hover:bg-white/25"
+        >
+          <X className="h-5 w-5" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="relative flex max-h-[82vh] w-full max-w-[900px] items-center justify-center overflow-hidden rounded-2xl bg-black/50 p-3">
+        {loading && (
+          <p className="py-16 text-[13px] text-white/75">
+            {tx('جاري فتح المرفق...', 'Opening attachment...')}
+          </p>
+        )}
+
+        {!loading && error && (
+          <p className="py-16 text-center text-[13px] font-medium text-[#FCA5A5]">{error}</p>
+        )}
+
+        {!loading && !error && objectUrl && (
+          <div
+            className={`flex w-full items-center justify-center transition duration-150 ${
+              shieldActive ? 'pointer-events-none opacity-0 blur-2xl' : 'opacity-100'
+            }`}
+          >
+            {isVideo ? (
+              <video
+                src={objectUrl}
+                controls
+                autoPlay
+                playsInline
+                controlsList="nodownload noplaybackrate"
+                disablePictureInPicture
+                onContextMenu={(e) => e.preventDefault()}
+                onEnded={() => onClose()}
+                className="max-h-[76vh] w-full max-w-full rounded-xl bg-black"
+              />
+            ) : isAudio ? (
+              <div className="flex w-full max-w-[420px] flex-col items-center gap-4 rounded-2xl border border-white/12 bg-white/8 px-6 py-8 text-white">
+                <span className="inline-flex h-14 w-14 items-center justify-center rounded-full bg-[#1D63ED]/25 text-[#93C5FD]">
+                  <FileAudio className="h-7 w-7" aria-hidden="true" />
+                </span>
+                <p className="text-[13.5px] font-semibold">
+                  {tx('تسجيل صوتي لمرة واحدة', 'View-once voice note')}
+                </p>
+                <audio
+                  src={objectUrl}
+                  controls
+                  autoPlay
+                  controlsList="nodownload noplaybackrate"
+                  onContextMenu={(e) => e.preventDefault()}
+                  onEnded={() => onClose()}
+                  className="w-full"
+                />
+              </div>
+            ) : (
+              <img
+                src={objectUrl}
+                alt={tx('صورة لمرة واحدة', 'View-once photo')}
+                draggable={false}
+                onContextMenu={(e) => e.preventDefault()}
+                onDragStart={(e) => e.preventDefault()}
+                className="max-h-[76vh] max-w-full select-none rounded-xl object-contain"
+              />
+            )}
+          </div>
+        )}
+
+        {shieldActive && !loading && !error && objectUrl && (
+          <button
+            type="button"
+            onClick={() => setShieldActive(false)}
+            className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#06090F]/95 px-6 text-center text-white"
+          >
+            <EyeOff className="h-8 w-8 text-[#93C5FD]" aria-hidden="true" />
+            <p className="text-[14px] font-semibold">
+              {tx('تم إخفاء المحتوى للحماية', 'Content hidden for privacy')}
+            </p>
+            <p className="text-[12px] text-white/70">
+              {tx('اضغط للمتابعة', 'Tap to resume viewing')}
+            </p>
+          </button>
+        )}
+      </div>
+
+      <p className="mt-3 text-center text-[11.5px] text-white/55">
+        {tx(
+          'سيتم إغلاق هذا المرفق ولن يمكن فتحه مرة أخرى بعد المغادرة.',
+          'This media cannot be reopened once you close this view.'
+        )}
+      </p>
     </div>
   );
 }

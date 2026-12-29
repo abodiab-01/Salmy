@@ -61,6 +61,7 @@ interface UseRealtimeOptions {
   onCallLogUpdated?: (entry: ApiCallLogItem) => void;
   onCallEvent?: (event: RealtimeCallEvent) => void;
   onGroupUpdated?: (event: { groupId: string }) => void;
+  onViewOnceOpened?: (event: { attachmentId: string; openedAt: string }) => void;
 }
 
 export function useRealtime({
@@ -76,6 +77,7 @@ export function useRealtime({
   onCallLogUpdated,
   onCallEvent,
   onGroupUpdated,
+  onViewOnceOpened,
 }: UseRealtimeOptions) {
   const wsRef = useRef<WebSocket | null>(null);
   const [connected, setConnected] = useState(false);
@@ -95,6 +97,7 @@ export function useRealtime({
     onCallLogUpdated,
     onCallEvent,
     onGroupUpdated,
+    onViewOnceOpened,
   });
   callbacksRef.current = {
     onNewMessage,
@@ -107,6 +110,7 @@ export function useRealtime({
     onCallLogUpdated,
     onCallEvent,
     onGroupUpdated,
+    onViewOnceOpened,
   };
 
   const sendEvent = useCallback((payload: Record<string, unknown>): boolean => {
@@ -294,6 +298,16 @@ export function useRealtime({
               threadId: data.threadId,
               messageId: data.messageId,
               mode: data.mode === 'everyone' ? 'everyone' : 'me',
+            });
+          }
+          return;
+        }
+
+        if (type === 'attachment:view_once_opened') {
+          if (typeof data.attachmentId === 'string') {
+            callbacksRef.current.onViewOnceOpened?.({
+              attachmentId: data.attachmentId,
+              openedAt: typeof data.openedAt === 'string' ? data.openedAt : new Date().toISOString(),
             });
           }
           return;

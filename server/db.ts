@@ -521,7 +521,7 @@ async function initSiteNodeSchema(sql: NeonQueryFunction<false, false>): Promise
         id UUID PRIMARY KEY,
         owner_user_id UUID NOT NULL,
         peer_user_id UUID,
-        kind TEXT NOT NULL CHECK (kind IN ('image', 'file', 'audio')),
+        kind TEXT NOT NULL CHECK (kind IN ('image', 'file', 'audio', 'video')),
         original_name TEXT NOT NULL,
         mime_type TEXT NOT NULL,
         size_bytes INT NOT NULL,
@@ -529,15 +529,30 @@ async function initSiteNodeSchema(sql: NeonQueryFunction<false, false>): Promise
         content_base64 TEXT,
         media_object_id TEXT,
         media_shard_id TEXT,
+        is_view_once BOOLEAN NOT NULL DEFAULT FALSE,
+        view_once_opened_at TIMESTAMPTZ,
+        view_once_opened_by UUID,
+        view_once_deleted_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `,
     sql`ALTER TABLE message_attachments ADD COLUMN IF NOT EXISTS media_object_id TEXT`,
     sql`ALTER TABLE message_attachments ADD COLUMN IF NOT EXISTS media_shard_id TEXT`,
     sql`ALTER TABLE message_attachments ALTER COLUMN content_base64 DROP NOT NULL`,
+    sql`ALTER TABLE message_attachments ADD COLUMN IF NOT EXISTS is_view_once BOOLEAN NOT NULL DEFAULT FALSE`,
+    sql`ALTER TABLE message_attachments ADD COLUMN IF NOT EXISTS view_once_opened_at TIMESTAMPTZ`,
+    sql`ALTER TABLE message_attachments ADD COLUMN IF NOT EXISTS view_once_opened_by UUID`,
+    sql`ALTER TABLE message_attachments ADD COLUMN IF NOT EXISTS view_once_deleted_at TIMESTAMPTZ`,
+    sql`ALTER TABLE message_attachments DROP CONSTRAINT IF EXISTS message_attachments_kind_check`,
+    sql`ALTER TABLE message_attachments ADD CONSTRAINT message_attachments_kind_check CHECK (kind IN ('image', 'file', 'audio', 'video'))`,
     sql`
       CREATE INDEX IF NOT EXISTS message_attachments_owner_idx
       ON message_attachments(owner_user_id)
+    `,
+    sql`
+      CREATE INDEX IF NOT EXISTS message_attachments_view_once_idx
+      ON message_attachments(created_at DESC)
+      WHERE is_view_once = TRUE
     `,
     sql`
       CREATE TABLE IF NOT EXISTS messages (

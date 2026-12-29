@@ -19,12 +19,15 @@ export interface RealtimeMessagePayload {
   deletedForAll?: boolean;
   attachment?: {
     id: string;
-    kind: 'image' | 'file' | 'audio';
+    kind: 'image' | 'file' | 'audio' | 'video';
     name: string;
     mimeType: string;
     sizeBytes: number;
     durationSec: number | null;
     url: string;
+    isViewOnce?: boolean;
+    viewOnceOpened?: boolean;
+    viewOnceOpenedAt?: string | null;
   } | null;
   callMeta?: CallMeta | null;
   senderUserId?: string | null;

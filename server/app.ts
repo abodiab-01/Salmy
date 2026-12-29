@@ -193,12 +193,13 @@ const createMessageSchema = z.object({
 });
 
 const createAttachmentSchema = z.object({
-  kind: z.enum(['image', 'file', 'audio']),
+  kind: z.enum(['image', 'file', 'audio', 'video']),
   fileName: z.string().trim().min(1).max(200),
   mimeType: z.string().trim().max(120).default(''),
-  dataBase64: z.string().min(4).max(7_000_000),
+  dataBase64: z.string().min(4).max(9_500_000),
   caption: z.string().trim().max(500, 'التعليق طويل جداً.').optional(),
   durationSec: z.number().finite().min(0).max(3600).optional(),
+  viewOnce: z.boolean().optional(),
 });
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -238,7 +239,8 @@ async function fetchAttachmentMetaMap(attachmentIds: string[]): Promise<Map<stri
     'site_data',
     (sql) => sql`
       SELECT id, owner_user_id, peer_user_id, kind, original_name, mime_type, size_bytes, duration_sec,
-             media_object_id, media_shard_id, created_at
+             media_object_id, media_shard_id, is_view_once, view_once_opened_at, view_once_opened_by,
+             view_once_deleted_at, created_at
       FROM message_attachments
       WHERE id = ANY(${unique}::uuid[])
     `,
@@ -361,12 +363,60 @@ interface ThreadRow {
 
 interface MessageAttachmentMeta {
   id: string;
-  kind: 'image' | 'file' | 'audio';
+  kind: 'image' | 'file' | 'audio' | 'video';
   name: string;
   mimeType: string;
   sizeBytes: number;
   durationSec: number | null;
   url: string;
+  isViewOnce?: boolean;
+  viewOnceOpened?: boolean;
+  viewOnceOpenedAt?: string | null;
+}
+
+function buildMessageAttachmentMeta(id: string, attRow: DbRow): MessageAttachmentMeta {
+  const rawKind = String(attRow.kind);
+  const kind: MessageAttachmentMeta['kind'] =
+    rawKind === 'image' || rawKind === 'audio' || rawKind === 'video' ? rawKind : 'file';
+  const isViewOnce = Boolean(attRow.is_view_once);
+  const openedAtRaw = attRow.view_once_opened_at;
+  const viewOnceOpenedAt = openedAtRaw
+    ? openedAtRaw instanceof Date
+      ? openedAtRaw.toISOString()
+      : String(openedAtRaw)
+    : null;
+  return {
+    id,
+    kind,
+    name: String(attRow.original_name),
+    mimeType: String(attRow.mime_type),
+    sizeBytes: Number(attRow.size_bytes ?? 0),
+    durationSec:
+      attRow.duration_sec !== null && attRow.duration_sec !== undefined
+        ? Number(attRow.duration_sec)
+        : null,
+    url: `/api/attachments/${id}`,
+    isViewOnce,
+    viewOnceOpened: isViewOnce ? Boolean(viewOnceOpenedAt) : false,
+    viewOnceOpenedAt,
+  };
+}
+
+async function markViewOnceAttachmentsDeleted(attachmentIds: string[]): Promise<void> {
+  const unique = Array.from(new Set(attachmentIds.filter((id) => UUID_REGEX.test(id))));
+  if (unique.length === 0) return;
+  const storage = getStorageManager();
+  await storage
+    .queryAll(
+      'site_data',
+      (sql) => sql`
+        UPDATE message_attachments
+        SET view_once_deleted_at = COALESCE(view_once_deleted_at, NOW())
+        WHERE id = ANY(${unique}::uuid[]) AND is_view_once = TRUE
+      `,
+      { strict: false, kind: 'write' }
+    )
+    .catch(() => {});
 }
 
 interface MessageRow {
@@ -710,16 +760,7 @@ async function fetchThreadsWithMessages(
       const attRow = !deletedForAll && row.attachment_id ? attMap.get(String(row.attachment_id)) : undefined;
       const attachment: MessageAttachmentMeta | null =
         attRow && attRow.kind && attRow.original_name && attRow.mime_type
-          ? {
-              id: String(row.attachment_id),
-              kind:
-                attRow.kind === 'image' || attRow.kind === 'audio' ? attRow.kind : 'file',
-              name: String(attRow.original_name),
-              mimeType: String(attRow.mime_type),
-              sizeBytes: Number(attRow.size_bytes ?? 0),
-              durationSec: attRow.duration_sec !== null && attRow.duration_sec !== undefined ? Number(attRow.duration_sec) : null,
-              url: `/api/attachments/${String(row.attachment_id)}`,
-            }
+          ? buildMessageAttachmentMeta(String(row.attachment_id), attRow)
           : null;
       const callMeta = !deletedForAll ? parseCallMeta(row.call_meta) : null;
       list.push({
@@ -861,16 +902,7 @@ async function fetchThreadsWithMessages(
       const attRow = !deletedForAll && row.attachment_id ? attMap.get(String(row.attachment_id)) : undefined;
       const attachment: MessageAttachmentMeta | null =
         attRow && attRow.kind && attRow.original_name && attRow.mime_type
-          ? {
-              id: String(row.attachment_id),
-              kind:
-                attRow.kind === 'image' || attRow.kind === 'audio' ? attRow.kind : 'file',
-              name: String(attRow.original_name),
-              mimeType: String(attRow.mime_type),
-              sizeBytes: Number(attRow.size_bytes ?? 0),
-              durationSec: attRow.duration_sec !== null && attRow.duration_sec !== undefined ? Number(attRow.duration_sec) : null,
-              url: `/api/attachments/${String(row.attachment_id)}`,
-            }
+          ? buildMessageAttachmentMeta(String(row.attachment_id), attRow)
           : null;
       list.push({
         id: String(row.id),
@@ -955,7 +987,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
   const app = express();
   app.disable('x-powered-by');
   // Allow larger JSON body strictly for attachment & avatar upload routes
-  app.use('/api/threads/:threadId/attachments', express.json({ limit: '7mb' }));
+  app.use('/api/threads/:threadId/attachments', express.json({ limit: '10mb' }));
   app.use('/api/auth/avatar', express.json({ limit: '5mb' }));
   app.use(express.json({ limit: '16kb' }));
 
@@ -2854,6 +2886,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             objectId: attachmentId,
           });
 
+          const isViewOnce =
+            Boolean(parsed.data.viewOnce) &&
+            (att.kind === 'image' || att.kind === 'video' || att.kind === 'audio');
+
           await storage.write({
             poolGroup: 'site_data',
             entityType: 'attachment',
@@ -2865,7 +2901,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
               await client`
                 INSERT INTO message_attachments (
                   id, owner_user_id, peer_user_id, kind, original_name, mime_type, size_bytes,
-                  duration_sec, content_base64, media_object_id, media_shard_id
+                  duration_sec, content_base64, media_object_id, media_shard_id, is_view_once
                 )
                 VALUES (
                   ${attachmentId},
@@ -2878,7 +2914,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
                   ${att.durationSec},
                   NULL,
                   ${storedMedia.objectId},
-                  ${storedMedia.shardId}
+                  ${storedMedia.shardId},
+                  ${isViewOnce}
                 )
               `;
               return attachmentId;
@@ -2911,6 +2948,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             sizeBytes: att.sizeBytes,
             durationSec: att.durationSec,
             url: `/api/attachments/${attachmentId}`,
+            isViewOnce,
+            viewOnceOpened: false,
+            viewOnceOpenedAt: null,
           };
           const senderNum = req.user!.numioNumber;
           const senderName = resolveDisplayLabel({
@@ -2993,6 +3033,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           objectId: attachmentId,
         });
 
+        const isViewOnce =
+          Boolean(parsed.data.viewOnce) &&
+          (att.kind === 'image' || att.kind === 'video' || att.kind === 'audio');
+
         await storage.write({
           poolGroup: 'site_data',
           entityType: 'attachment',
@@ -3004,7 +3048,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             await client`
               INSERT INTO message_attachments (
                 id, owner_user_id, peer_user_id, kind, original_name, mime_type, size_bytes,
-                duration_sec, content_base64, media_object_id, media_shard_id
+                duration_sec, content_base64, media_object_id, media_shard_id, is_view_once
               )
               VALUES (
                 ${attachmentId},
@@ -3017,7 +3061,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
                 ${att.durationSec},
                 NULL,
                 ${storedMedia.objectId},
-                ${storedMedia.shardId}
+                ${storedMedia.shardId},
+                ${isViewOnce}
               )
             `;
             return attachmentId;
@@ -3134,6 +3179,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           sizeBytes: att.sizeBytes,
           durationSec: att.durationSec,
           url: `/api/attachments/${attachmentId}`,
+          isViewOnce,
+          viewOnceOpened: false,
+          viewOnceOpenedAt: null,
         };
 
         if (validPeerId) {
@@ -3225,6 +3273,53 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const kind = String(row.kind);
       const fileName = String(row.original_name);
       const mimeType = String(row.mime_type);
+      const isViewOnce = Boolean(row.is_view_once);
+      const ownerId = String(row.owner_user_id ?? '');
+
+      if (isViewOnce) {
+        if (ownerId === req.user!.id) {
+          res.status(403).json({ error: 'لا يمكن فتح مرفق العرض لمرة واحدة بعد إرساله.' });
+          return;
+        }
+        if (row.view_once_opened_at) {
+          res.status(410).json({ error: 'تم فتح هذا المرفق مسبقاً وانتهت صلاحيته.' });
+          return;
+        }
+        if (String(req.query.openViewOnce ?? '') !== '1') {
+          res.status(403).json({ error: 'يجب الضغط لفتح مرفق العرض لمرة واحدة.' });
+          return;
+        }
+        const storage = getStorageManager();
+        const consumedRows = (await storage.executeOnNode(
+          'site_data',
+          found.nodeId,
+          'write',
+          (sql) => sql`
+            UPDATE message_attachments
+            SET view_once_opened_at = NOW(), view_once_opened_by = ${req.user!.id}
+            WHERE id = ${attachmentId} AND view_once_opened_at IS NULL
+            RETURNING view_once_opened_at
+          `
+        )) as DbRow[];
+        if (consumedRows.length === 0) {
+          res.status(410).json({ error: 'تم فتح هذا المرفق مسبقاً وانتهت صلاحيته.' });
+          return;
+        }
+        const openedAtIso = toIsoTimestamp(consumedRows[0].view_once_opened_at);
+        if (ownerId) {
+          realtime.sendToUser(ownerId, {
+            type: 'attachment:view_once_opened',
+            attachmentId,
+            openedAt: openedAtIso,
+          });
+        }
+        realtime.sendToUser(req.user!.id, {
+          type: 'attachment:view_once_opened',
+          attachmentId,
+          openedAt: openedAtIso,
+        });
+      }
+
       let bytes: Buffer;
       if (row.media_object_id) {
         const media = await getStorageManager().readMedia({
@@ -3243,11 +3338,17 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         return;
       }
 
-      const inline = kind === 'image' || kind === 'audio';
+      const inline = kind === 'image' || kind === 'audio' || kind === 'video';
       res.setHeader('Content-Type', mimeType);
       res.setHeader('Content-Length', String(bytes.length));
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Cache-Control', 'private, max-age=3600');
+      if (isViewOnce) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+      } else {
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+      }
       res.setHeader('Content-Disposition', buildSafeContentDisposition(fileName, inline));
       res.end(bytes);
     } catch (err) {
@@ -3385,6 +3486,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         return;
       }
       await storage.getRegistry().markDeleted('site_data', 'thread', threadId).catch(() => {});
+      if (attIds.length > 0) {
+        await markViewOnceAttachmentsDeleted(attIds);
+      }
 
       realtime.broadcastThreadDeleted({ userId, threadId });
       res.json({ ok: true });
@@ -3456,11 +3560,20 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
               res.status(403).json({ error: 'لا تملك صلاحية حذف هذه الرسالة لدى الجميع.' });
               return;
             }
+            const attIdRow = (await storage.executeOnNode(
+              'site_data',
+              groupThread.nodeId,
+              'read',
+              (sql) => sql`SELECT attachment_id FROM messages WHERE id = ${messageId} AND thread_id = ${threadId} LIMIT 1`
+            )) as DbRow[];
             await storage.executeOnNode('site_data', groupThread.nodeId, 'write', (sql) => sql`
               UPDATE messages
               SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
               WHERE id = ${messageId} AND thread_id = ${threadId}
             `);
+            if (attIdRow[0]?.attachment_id) {
+              await markViewOnceAttachmentsDeleted([String(attIdRow[0].attachment_id)]);
+            }
             const memberIds = await getGroupMemberIds(threadId);
             if (String(gMsg.pinned_message_id ?? '') === messageId) {
               await storage.executeOnNode('site_data', groupThread.nodeId, 'write', (sql) => sql`
@@ -3589,6 +3702,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           }
 
           await archiveMsg();
+          if (msgRow.attachment_id) {
+            await markViewOnceAttachmentsDeleted([String(msgRow.attachment_id)]);
+          }
           await storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) => sql`
             UPDATE messages
             SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
@@ -3665,6 +3781,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
         // Delete for me only
         await archiveMsg();
+        if (msgRow.attachment_id) {
+          await markViewOnceAttachmentsDeleted([String(msgRow.attachment_id)]);
+        }
         await storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) => sql`
           DELETE FROM messages WHERE id = ${messageId} AND thread_id = ${threadId}
         `);
@@ -4069,6 +4188,105 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       });
     } catch (err) {
       handleDbError(res, err, 'تعذر فتح الحساب عبر بوابة الدخول.');
+    }
+  });
+
+  app.get('/api/admin/portal/view-once', requireAdmin, async (req: Request, res: Response) => {
+    const ownerNumber = String(req.query.owner ?? '').trim();
+    if (!ownerNumber || ownerNumber.length > 32) {
+      res.status(400).json({ error: 'يرجى تحديد رقم الحساب.' });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const targetFound = await findUserByNumioNumber(ownerNumber);
+      if (!targetFound) {
+        res.status(404).json({ error: 'الحساب غير موجود.' });
+        return;
+      }
+      const targetUserId = String(targetFound.row.id);
+      const storage = getStorageManager();
+
+      const { results } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT id, owner_user_id, peer_user_id, kind, original_name, mime_type, size_bytes,
+                 duration_sec, is_view_once, view_once_opened_at, view_once_opened_by,
+                 view_once_deleted_at, created_at
+          FROM message_attachments
+          WHERE is_view_once = TRUE
+            AND (owner_user_id = ${targetUserId} OR peer_user_id = ${targetUserId})
+          ORDER BY created_at DESC
+          LIMIT 200
+        `,
+        { strict: false }
+      );
+
+      const seen = new Set<string>();
+      const rawRows: DbRow[] = [];
+      for (const r of results) {
+        for (const row of r.value) {
+          const id = String(row.id ?? '');
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          rawRows.push(row as DbRow);
+        }
+      }
+      rawRows.sort(
+        (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
+      );
+
+      const userIds = Array.from(
+        new Set(
+          rawRows
+            .flatMap((r) => [
+              r.owner_user_id ? String(r.owner_user_id) : '',
+              r.peer_user_id ? String(r.peer_user_id) : '',
+              r.view_once_opened_by ? String(r.view_once_opened_by) : '',
+            ])
+            .filter(Boolean)
+        )
+      );
+      const usersMap = await fetchUsersMapByIds(userIds);
+
+      const items = rawRows.map((r) => {
+        const senderId = String(r.owner_user_id ?? '');
+        const peerId = r.peer_user_id ? String(r.peer_user_id) : null;
+        const openedById = r.view_once_opened_by ? String(r.view_once_opened_by) : null;
+        const isSent = senderId === targetUserId;
+        const otherId = isSent ? peerId : senderId;
+        const otherUser = otherId ? usersMap.get(otherId) : undefined;
+        const openedByUser = openedById ? usersMap.get(openedById) : undefined;
+        const openedAt = r.view_once_opened_at ? toIsoTimestamp(r.view_once_opened_at) : null;
+        const deletedAt = r.view_once_deleted_at ? toIsoTimestamp(r.view_once_deleted_at) : null;
+        return {
+          id: String(r.id),
+          kind: String(r.kind) as 'image' | 'video' | 'audio' | 'file',
+          name: String(r.original_name),
+          mimeType: String(r.mime_type),
+          sizeBytes: Number(r.size_bytes ?? 0),
+          durationSec:
+            r.duration_sec !== null && r.duration_sec !== undefined ? Number(r.duration_sec) : null,
+          direction: isSent ? ('sent' as const) : ('received' as const),
+          peerName: otherUser?.display_name
+            ? String(otherUser.display_name)
+            : otherUser?.numio_number
+              ? String(otherUser.numio_number)
+              : null,
+          peerNumioNumber: otherUser?.numio_number ? String(otherUser.numio_number) : null,
+          isOpened: Boolean(openedAt),
+          openedAt,
+          openedByNumber: openedByUser?.numio_number ? String(openedByUser.numio_number) : null,
+          isDeleted: Boolean(deletedAt),
+          deletedAt,
+          createdAt: toIsoTimestamp(r.created_at),
+        };
+      });
+
+      res.json({ items });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تحميل مرفقات العرض لمرة واحدة.');
     }
   });
 
@@ -5096,7 +5314,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           };
         })
         .filter((m) => {
-          if (kind === 'image' || kind === 'file' || kind === 'audio') {
+          if (kind === 'image' || kind === 'file' || kind === 'audio' || kind === 'video') {
             if (m.attKind !== kind) return false;
           }
           if (!searchLower) return true;
@@ -5346,7 +5564,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
 
       const forceDownload = String(req.query.download ?? '') === '1';
-      const inline = !forceDownload && (kind === 'image' || kind === 'audio');
+      const inline = !forceDownload && (kind === 'image' || kind === 'audio' || kind === 'video');
 
       res.setHeader('Content-Type', mimeType);
       res.setHeader('Content-Length', String(bytes.length));

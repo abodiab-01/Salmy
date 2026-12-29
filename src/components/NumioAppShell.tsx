@@ -37,6 +37,7 @@ import {
   ApiContact,
   ApiError,
   ApiGroupDetails,
+  ApiAttachment,
   ApiGroupInvitePreview,
   ApiMessage,
   ApiThread,
@@ -95,6 +96,7 @@ import { UserAvatar } from './UserAvatar';
 import {
   ImageLightbox,
   MessageAttachmentView,
+  ViewOnceViewerModal,
   getAttachmentPreviewLabel,
   triggerBlobDownload,
 } from './MessageAttachment';
@@ -342,6 +344,7 @@ export function NumioAppShell({
   const [copiedWelcome, setCopiedWelcome] = useState(false);
   const [copiedPeerNumber, setCopiedPeerNumber] = useState(false);
   const [previewImage, setPreviewImage] = useState<{ src: string; name: string } | null>(null);
+  const [viewOnceTarget, setViewOnceTarget] = useState<ApiAttachment | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -1435,6 +1438,25 @@ export function NumioAppShell({
     onMessagesRead: handleRealtimeReadReceipt,
     onUnreadChanged: handleRealtimeUnreadChanged,
     onMessageDeleted: handleRealtimeMessageDeleted,
+    onViewOnceOpened: ({ attachmentId, openedAt }) => {
+      setThreads((prev) =>
+        prev.map((t) => ({
+          ...t,
+          messages: t.messages.map((m) =>
+            m.attachment && m.attachment.id === attachmentId
+              ? {
+                  ...m,
+                  attachment: {
+                    ...m.attachment,
+                    viewOnceOpened: true,
+                    viewOnceOpenedAt: openedAt,
+                  },
+                }
+              : m
+          ),
+        }))
+      );
+    },
     onPinChanged: handleRealtimePinChanged,
     onThreadDeleted: handleRealtimeThreadDeleted,
     onBlockChanged: handleRealtimeBlockChanged,
@@ -2546,6 +2568,10 @@ export function NumioAppShell({
 
   const handleSaveMessage = async (msg: ApiMessage) => {
     if (savingMsg || msg.deletedForAll) return;
+    if (msg.attachment?.isViewOnce) {
+      showActionToast(tx('لا يمكن حفظ مرفق العرض لمرة واحدة', 'View-once media cannot be saved'));
+      return;
+    }
     if (msg.attachment) {
       setSavingMsg(true);
       try {
@@ -3705,7 +3731,8 @@ export function NumioAppShell({
                                       isDeleted
                                         ? 'border border-dashed border-[#CBD5E1] bg-white/80 px-3.5 py-2 italic text-[#64748B]'
                                         : msg.attachment &&
-                                            msg.attachment.kind === 'image' &&
+                                            !msg.attachment.isViewOnce &&
+                                            (msg.attachment.kind === 'image' || msg.attachment.kind === 'video') &&
                                             !msg.text
                                           ? 'overflow-hidden p-1'
                                           : 'px-4 py-2.5'
@@ -3740,6 +3767,7 @@ export function NumioAppShell({
                                             onPreviewImage={(src, name) =>
                                               setPreviewImage({ src, name })
                                             }
+                                            onOpenViewOnce={(att) => setViewOnceTarget(att)}
                                           />
                                         )}
                                         {msg.text && (
@@ -4850,6 +4878,31 @@ export function NumioAppShell({
       />
 
       <ImageLightbox image={previewImage} onClose={() => setPreviewImage(null)} />
+      <ViewOnceViewerModal
+        token={token}
+        attachment={viewOnceTarget}
+        onConsumed={(attachmentId) => {
+          const openedAt = new Date().toISOString();
+          setThreads((prev) =>
+            prev.map((t) => ({
+              ...t,
+              messages: t.messages.map((m) =>
+                m.attachment && m.attachment.id === attachmentId
+                  ? {
+                      ...m,
+                      attachment: {
+                        ...m.attachment,
+                        viewOnceOpened: true,
+                        viewOnceOpenedAt: m.attachment.viewOnceOpenedAt ?? openedAt,
+                      },
+                    }
+                  : m
+              ),
+            }))
+          );
+        }}
+        onClose={() => setViewOnceTarget(null)}
+      />
 
       {/* Long-Press Message Action Sheet */}
       <MessageContextMenu

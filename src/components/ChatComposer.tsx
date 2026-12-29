@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
+  CircleDot,
   FileAudio,
   FileText,
   Image as ImageIcon,
@@ -8,6 +9,7 @@ import {
   Plus,
   SendHorizontal,
   Trash2,
+  Video as VideoIcon,
   X,
 } from 'lucide-react';
 import { AttachmentKind } from '../lib/api';
@@ -15,6 +17,7 @@ import { formatDuration, formatFileSize } from './MessageAttachment';
 import { tx as txGlobal, useLanguage } from '../lib/i18n';
 
 const MAX_CLIENT_FILE_BYTES = 4 * 1024 * 1024; // 4 MB
+const MAX_CLIENT_VIDEO_BYTES = 6 * 1024 * 1024; // 6 MB
 const HOLD_THRESHOLD_MS = 320;
 const CANCEL_SLIDE_THRESHOLD_PX = 76;
 
@@ -27,6 +30,7 @@ export interface OutgoingAttachmentPayload {
   dataBase64: string;
   caption?: string;
   durationSec?: number;
+  viewOnce?: boolean;
 }
 
 interface PendingAttachment {
@@ -112,7 +116,14 @@ export function ChatComposer({
   const { isEn, tx } = useLanguage();
   const [menuOpen, setMenuOpen] = useState(false);
   const [pending, setPending] = useState<PendingAttachment | null>(null);
+  const [viewOnce, setViewOnce] = useState(false);
+  const viewOnceRef = useRef(false);
   const [uploading, setUploading] = useState(false);
+
+  const setViewOnceSync = (next: boolean) => {
+    viewOnceRef.current = next;
+    setViewOnce(next);
+  };
 
   // Voice recording state
   const [recordMode, setRecordMode] = useState<RecordMode>('idle');
@@ -139,6 +150,7 @@ export function ChatComposer({
 
   const menuContainerRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
 
@@ -174,6 +186,7 @@ export function ChatComposer({
       if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
       return null;
     });
+    setViewOnceSync(false);
   };
 
   // Close popover on outside click or Escape
@@ -222,18 +235,27 @@ export function ChatComposer({
       onError(tx('الملف المختار فارغ.', 'The selected file is empty.'));
       return;
     }
-    if (file.size > MAX_CLIENT_FILE_BYTES) {
-      onError(tx('الحد الأقصى لحجم المرفق هو 4 MB.', 'Maximum attachment size is 4 MB.'));
+    const maxBytes = kind === 'video' ? MAX_CLIENT_VIDEO_BYTES : MAX_CLIENT_FILE_BYTES;
+    const maxLabel = kind === 'video' ? '6 MB' : '4 MB';
+    if (file.size > maxBytes) {
+      onError(
+        tx(
+          `الحد الأقصى لحجم المرفق هو ${maxLabel}.`,
+          `Maximum attachment size is ${maxLabel}.`
+        )
+      );
       return;
     }
 
     onError('');
+    setViewOnceSync(false);
     setPending((prev) => {
       if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
       return {
         kind,
         file,
-        previewUrl: kind === 'image' ? URL.createObjectURL(file) : null,
+        previewUrl:
+          kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : null,
       };
     });
   };
@@ -321,6 +343,8 @@ export function ChatComposer({
 
         const ext = extForAudioMime(recordedType);
         const fileName = `voice-${Date.now()}.${ext}`;
+        const sendAsViewOnce = viewOnceRef.current;
+        setViewOnceSync(false);
 
         setUploading(true);
         readBlobAsBase64(blob)
@@ -331,6 +355,7 @@ export function ChatComposer({
               mimeType: recordedType.split(';')[0],
               dataBase64,
               durationSec,
+              viewOnce: sendAsViewOnce,
             })
           )
           .catch((err) => {
@@ -365,6 +390,7 @@ export function ChatComposer({
       setRecordMode('idle');
       setRecordSeconds(0);
     }
+    setViewOnceSync(false);
   };
 
   const handleSendRecording = () => {
@@ -488,12 +514,15 @@ export function ChatComposer({
       onError('');
       try {
         const dataBase64 = await readBlobAsBase64(pending.file);
+        const supportsViewOnce =
+          pending.kind === 'image' || pending.kind === 'video' || pending.kind === 'audio';
         await onSendAttachment({
           kind: pending.kind,
           fileName: pending.file.name,
           mimeType: pending.file.type,
           dataBase64,
           caption: draft.trim() || undefined,
+          viewOnce: supportsViewOnce ? viewOnceRef.current : false,
         });
         clearPending();
       } catch (err) {
@@ -525,6 +554,13 @@ export function ChatComposer({
         onChange={(e) => handleFilePicked('image', e)}
       />
       <input
+        ref={videoInputRef}
+        type="file"
+        accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v"
+        className="hidden"
+        onChange={(e) => handleFilePicked('video', e)}
+      />
+      <input
         ref={fileInputRef}
         type="file"
         accept=".pdf,.txt,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip"
@@ -541,13 +577,20 @@ export function ChatComposer({
 
       {/* Selected Attachment Preview Strip */}
       {pending && !isRecording && (
-        <div className="mb-2.5 flex items-center justify-between gap-3 border-b border-[#EEF1F5] pb-2.5">
+        <div className="mb-2.5 flex items-center justify-between gap-2.5 border-b border-[#EEF1F5] pb-2.5">
           <div className="flex min-w-0 items-center gap-3">
             {pending.kind === 'image' && pending.previewUrl ? (
               <img
                 src={pending.previewUrl}
                 alt={pending.file.name}
                 className="h-12 w-12 shrink-0 rounded-lg border border-[#E4E8EE] object-cover"
+              />
+            ) : pending.kind === 'video' && pending.previewUrl ? (
+              <video
+                src={pending.previewUrl}
+                muted
+                playsInline
+                className="h-12 w-12 shrink-0 rounded-lg border border-[#E4E8EE] bg-black object-cover"
               />
             ) : (
               <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EEF4FF] text-[#1D63ED]">
@@ -568,26 +611,50 @@ export function ChatComposer({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={clearPending}
-            disabled={uploading}
-            aria-label={tx('إزالة المرفق', 'Remove attachment')}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#687382] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117] disabled:opacity-50"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {(pending.kind === 'image' || pending.kind === 'video' || pending.kind === 'audio') && (
+              <button
+                type="button"
+                onClick={() => setViewOnceSync(!viewOnce)}
+                disabled={uploading}
+                aria-pressed={viewOnce}
+                title={tx('إرسال للعرض مرة واحدة فقط', 'Send as view-once')}
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-semibold transition-colors disabled:opacity-50 ${
+                  viewOnce
+                    ? 'border-[#1D63ED] bg-[#1D63ED] text-white'
+                    : 'border-[#DCE2EA] bg-white text-[#475569] hover:border-[#1D63ED]/50 hover:text-[#1D63ED]'
+                }`}
+              >
+                <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-current text-[10px] font-bold leading-none tabular-nums">
+                  1
+                </span>
+                <span className="hidden sm:inline">
+                  {viewOnce ? tx('مرة واحدة', 'View once') : tx('مرة واحدة', 'View once')}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={clearPending}
+              disabled={uploading}
+              aria-label={tx('إزالة المرفق', 'Remove attachment')}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#687382] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117] disabled:opacity-50"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       )}
 
       {/* Hands-Free Locked Voice Recording Bar */}
       {recordMode === 'locked' ? (
-        <div className="flex w-full items-center gap-2.5">
+        <div className="flex w-full items-center gap-2">
           <button
             type="button"
             onClick={handleCancelRecording}
             aria-label={tx('إلغاء التسجيل', 'Cancel recording')}
-            className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#F0D4D1] bg-white px-3 text-[12.5px] font-medium text-[#C0362C] transition-colors hover:bg-[#FFF6F5]"
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#F0D4D1] bg-white px-2.5 text-[12.5px] font-medium text-[#C0362C] transition-colors hover:bg-[#FFF6F5]"
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
             <span className="hidden sm:inline">{tx('إلغاء', 'Cancel')}</span>
@@ -596,12 +663,33 @@ export function ChatComposer({
           <div className="flex h-10 min-w-0 flex-1 items-center justify-between gap-3 rounded-xl bg-[#FFF6F5] px-3.5 ring-1 ring-[#F0D4D1]">
             <div className="flex items-center gap-2 text-[12.5px] font-medium text-[#C0362C]">
               <span className="h-2 w-2 animate-pulse rounded-full bg-[#C0362C]" aria-hidden="true" />
-              <span>{tx('جاري التسجيل...', 'Recording...')}</span>
+              <span className="truncate">{tx('جاري التسجيل...', 'Recording...')}</span>
             </div>
             <span className="text-[13px] font-semibold text-[#0D1117] tabular-nums" dir="ltr">
               {formatDuration(recordSeconds)}
             </span>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setViewOnceSync(!viewOnce)}
+            aria-pressed={viewOnce}
+            title={tx('الاستماع مرة واحدة فقط', 'Play once only')}
+            aria-label={tx('تفعيل الاستماع مرة واحدة للتسجيل الصوتي', 'Toggle view-once voice note')}
+            className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border text-[12px] font-bold transition-colors ${
+              viewOnce
+                ? 'border-[#1D63ED] bg-[#1D63ED] text-white'
+                : 'border-[#DCE2EA] bg-white text-[#475569] hover:border-[#1D63ED]/50 hover:text-[#1D63ED]'
+            }`}
+          >
+            {viewOnce ? (
+              <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-white text-[11px] font-bold tabular-nums">
+                1
+              </span>
+            ) : (
+              <CircleDot className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
 
           <button
             type="button"
@@ -660,6 +748,15 @@ export function ChatComposer({
                   >
                     <ImageIcon className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
                     <span>{tx('صورة', 'Image')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => videoInputRef.current?.click()}
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
+                  >
+                    <VideoIcon className="h-4 w-4 text-[#7C3AED]" aria-hidden="true" />
+                    <span>{tx('فيديو', 'Video')}</span>
                   </button>
                   <button
                     type="button"

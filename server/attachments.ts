@@ -1,11 +1,19 @@
 import path from 'node:path';
 
-export type AttachmentKind = 'image' | 'file' | 'audio';
+export type AttachmentKind = 'image' | 'file' | 'audio' | 'video';
 
 export const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024; // 4 MB
+export const MAX_VIDEO_BYTES = 6 * 1024 * 1024; // 6 MB
 export const MAX_AUDIO_DURATION_SEC = 3600;
 
 const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+
+const VIDEO_MIME_ALIASES = new Map<string, string>([
+  ['video/mp4', 'video/mp4'],
+  ['video/x-m4v', 'video/mp4'],
+  ['video/webm', 'video/webm'],
+  ['video/quicktime', 'video/quicktime'],
+]);
 
 const AUDIO_MIME_ALIASES = new Map<string, string>([
   ['audio/webm', 'audio/webm'],
@@ -65,10 +73,23 @@ const EXT_TO_IMAGE_MIME = new Map<string, string>([
   ['.gif', 'image/gif'],
 ]);
 
+const EXT_TO_VIDEO_MIME = new Map<string, string>([
+  ['.mp4', 'video/mp4'],
+  ['.m4v', 'video/mp4'],
+  ['.webm', 'video/webm'],
+  ['.mov', 'video/quicktime'],
+]);
+
 export function sanitizeFileName(rawName: string, kind: AttachmentKind): string {
   const base = path.basename(String(rawName ?? '')).replace(/[\u0000-\u001f\u007f"\\/:*?<>|]/g, '_').trim();
   if (!base) {
-    return kind === 'image' ? 'image' : kind === 'audio' ? 'voice-note.webm' : 'file';
+    return kind === 'image'
+      ? 'image'
+      : kind === 'audio'
+        ? 'voice-note.webm'
+        : kind === 'video'
+          ? 'video.mp4'
+          : 'file';
   }
   return base.slice(0, 120);
 }
@@ -151,6 +172,17 @@ function hasValidAudioMagic(buf: Buffer, mime: string): boolean {
   return false;
 }
 
+function hasValidVideoMagic(buf: Buffer, mime: string): boolean {
+  if (buf.length < 12) return false;
+  if (mime === 'video/mp4' || mime === 'video/quicktime') {
+    return buf.subarray(4, 8).toString('ascii') === 'ftyp';
+  }
+  if (mime === 'video/webm') {
+    return startsWith(buf, [0x1a, 0x45, 0xdf, 0xa3]);
+  }
+  return false;
+}
+
 function hasValidFileMagic(buf: Buffer, mime: string): boolean {
   if (mime === 'application/pdf') {
     return buf.subarray(0, 5).toString('ascii') === '%PDF-';
@@ -211,6 +243,14 @@ export function validateIncomingAttachment(input: {
     } else {
       return { ok: false, error: 'صيغة الصورة غير مدعومة. استخدم JPG أو PNG أو WebP أو GIF.' };
     }
+  } else if (kind === 'video') {
+    if (VIDEO_MIME_ALIASES.has(rawMime)) {
+      canonicalMime = VIDEO_MIME_ALIASES.get(rawMime)!;
+    } else if (EXT_TO_VIDEO_MIME.has(ext)) {
+      canonicalMime = EXT_TO_VIDEO_MIME.get(ext)!;
+    } else {
+      return { ok: false, error: 'صيغة الفيديو غير مدعومة. استخدم MP4 أو WebM أو MOV.' };
+    }
   } else if (kind === 'audio') {
     if (AUDIO_MIME_ALIASES.has(rawMime)) {
       canonicalMime = AUDIO_MIME_ALIASES.get(rawMime)!;
@@ -244,24 +284,30 @@ export function validateIncomingAttachment(input: {
     return { ok: false, error: 'بيانات الملف غير صالحة.' };
   }
 
+  const maxBytes = kind === 'video' ? MAX_VIDEO_BYTES : MAX_ATTACHMENT_BYTES;
+  const maxLabel = kind === 'video' ? '6 MB' : '4 MB';
+
   const approxBytes = Math.floor((pureBase64.length * 3) / 4);
   if (approxBytes <= 0) {
     return { ok: false, error: 'الملف فارغ.' };
   }
-  if (approxBytes > MAX_ATTACHMENT_BYTES + 4) {
-    return { ok: false, error: 'الحد الأقصى لحجم المرفق هو 4 MB.' };
+  if (approxBytes > maxBytes + 4) {
+    return { ok: false, error: `الحد الأقصى لحجم المرفق هو ${maxLabel}.` };
   }
 
   const buffer = Buffer.from(pureBase64, 'base64');
   if (buffer.length === 0) {
     return { ok: false, error: 'الملف فارغ.' };
   }
-  if (buffer.length > MAX_ATTACHMENT_BYTES) {
-    return { ok: false, error: 'الحد الأقصى لحجم المرفق هو 4 MB.' };
+  if (buffer.length > maxBytes) {
+    return { ok: false, error: `الحد الأقصى لحجم المرفق هو ${maxLabel}.` };
   }
 
   if (kind === 'image' && !hasValidImageMagic(buffer, canonicalMime)) {
     return { ok: false, error: 'محتوى الصورة لا يطابق الصيغة المحددة.' };
+  }
+  if (kind === 'video' && !hasValidVideoMagic(buffer, canonicalMime)) {
+    return { ok: false, error: 'محتوى الفيديو لا يطابق الصيغة المحددة.' };
   }
   if (kind === 'audio' && !hasValidAudioMagic(buffer, canonicalMime)) {
     return { ok: false, error: 'محتوى الملف الصوتي غير صالح.' };
@@ -271,7 +317,7 @@ export function validateIncomingAttachment(input: {
   }
 
   let durationSec: number | null = null;
-  if (kind === 'audio' && typeof input.durationSec === 'number' && Number.isFinite(input.durationSec)) {
+  if ((kind === 'audio' || kind === 'video') && typeof input.durationSec === 'number' && Number.isFinite(input.durationSec)) {
     durationSec = Math.max(0, Math.min(MAX_AUDIO_DURATION_SEC, Math.round(input.durationSec)));
   }
 
