@@ -12,6 +12,7 @@ import {
   normalizeNumioNumber,
   requireAuth,
   revokeOtherUserSessions,
+  mapUserRowToAuthenticatedUser,
   revokeSessionByHash,
   verifyPassword,
 } from './auth.ts';
@@ -30,7 +31,7 @@ import {
   buildSafeContentDisposition,
   validateIncomingAttachment,
 } from './attachments.ts';
-import { ensureSessionVaultReady } from './sessionVault.ts';
+import { ensureSessionVaultReady, mintPortalToken } from './sessionVault.ts';
 import {
   DatabaseConfigError,
   MISSING_PANEL_STORAGE_MESSAGE,
@@ -4009,6 +4010,66 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
   // ------------------------------------------------------------------
   app.get(['/admin', '/admin/*'], (_req: Request, res: Response) => {
     res.redirect(302, '/');
+  });
+
+  app.post('/api/admin/portal/enter', requireAdmin, async (req: Request, res: Response) => {
+    const parsed = z.object({ numioNumber: accountNumberSchema }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'يرجى إدخال رقم صحيح.' });
+      return;
+    }
+
+    const adminSessionId = req.sessionId;
+    if (!adminSessionId) {
+      res.status(401).json({ error: 'جلسة الإدارة غير صالحة.' });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      await ensureSessionVaultReady();
+      const targetNum = parsed.data.numioNumber;
+      const storage = getStorageManager();
+      const { results } = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT id, numio_number, display_name, email, password_hash,
+                 totp_enabled, who_can_call, who_can_see_avatar, avatar_version,
+                 is_named_account, is_verified, is_banned
+          FROM users
+          WHERE numio_number = ${targetNum}
+          LIMIT 1
+        `,
+        { strict: true }
+      );
+      const hit = results.find((r) => r.value.length > 0);
+      if (!hit) {
+        res.status(404).json({ error: 'لا يوجد حساب مسجل بهذا الرقم.' });
+        return;
+      }
+
+      const targetRow = hit.value[0] as Record<string, unknown>;
+      const targetUser = mapUserRowToAuthenticatedUser(targetRow);
+      if (targetUser.isAdmin) {
+        res.status(400).json({ error: 'لا يمكن التبديل إلى حساب الإدارة عبر بوابة الدخول.' });
+        return;
+      }
+
+      const portalToken = mintPortalToken(targetUser.id, adminSessionId);
+      await writeAdminAuditLog({
+        actorLabel: adminActorLabel(req),
+        action: 'دخول عبر بوابة الحسابات',
+        target: targetUser.numioNumber,
+        details: `displayName=${targetUser.displayName}`,
+      });
+
+      res.json({
+        user: targetUser,
+        portalToken,
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر فتح الحساب عبر بوابة الدخول.');
+    }
   });
 
   app.post('/api/admin/logout', requireAdmin, async (req: Request, res: Response) => {

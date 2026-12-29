@@ -196,6 +196,61 @@ export function verifyAndHashSessionToken(
   return { sessionId, tokenHash };
 }
 
+const PORTAL_TOKEN_PREFIX = 'np1';
+const PORTAL_TOKEN_TTL_SECONDS = 30 * 60; // 30 minutes
+
+/**
+ * Mints a short-lived HMAC-signed token allowing an authenticated admin session
+ * to view an existing user account without creating a session for that user.
+ */
+export function mintPortalToken(
+  targetUserId: string,
+  adminSessionId: string
+): string {
+  const { tokenSigKey } = getKeyRing();
+  const exp = Math.floor(Date.now() / 1000) + PORTAL_TOKEN_TTL_SECONDS;
+  const body = `${PORTAL_TOKEN_PREFIX}.${targetUserId}.${adminSessionId}.${exp}`;
+  const sig = hmacBase64Url(tokenSigKey, `portal:${body}`);
+  return `${body}.${sig}`;
+}
+
+/**
+ * Verifies a portal token's signature, structure, expiration, and binding to the live admin session.
+ */
+export function verifyPortalToken(
+  rawToken: string,
+  liveAdminSessionId: string
+): { targetUserId: string } | null {
+  const parts = rawToken.trim().split('.');
+  if (parts.length !== 5 || parts[0] !== PORTAL_TOKEN_PREFIX) {
+    return null;
+  }
+  const [, targetUserId, adminSessionId, expStr, sig] = parts;
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (
+    !uuidRe.test(targetUserId) ||
+    !uuidRe.test(adminSessionId) ||
+    !/^\d{10,12}$/.test(expStr) ||
+    sig.length < 32
+  ) {
+    return null;
+  }
+  if (!safeEqualStrings(adminSessionId, liveAdminSessionId)) {
+    return null;
+  }
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) {
+    return null;
+  }
+  const { tokenSigKey } = getKeyRing();
+  const body = `${PORTAL_TOKEN_PREFIX}.${targetUserId}.${adminSessionId}.${expStr}`;
+  const expectedSig = hmacBase64Url(tokenSigKey, `portal:${body}`);
+  if (!safeEqualStrings(sig, expectedSig)) {
+    return null;
+  }
+  return { targetUserId };
+}
+
 /**
  * Builds privacy-preserving keyed digests for request context.
  */

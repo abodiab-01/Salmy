@@ -126,6 +126,7 @@ interface NumioAppShellProps {
   onDismissWelcome: () => void;
   onUserUpdated: (user: ApiUser) => void;
   onOpenAdmin?: () => void;
+  onExitPortal?: () => void;
   onLogout: () => void;
 }
 
@@ -317,6 +318,7 @@ export function NumioAppShell({
   onDismissWelcome,
   onUserUpdated,
   onOpenAdmin,
+  onExitPortal,
   onLogout,
 }: NumioAppShellProps) {
   const { lang, isEn, tx } = useLanguage();
@@ -1425,7 +1427,7 @@ export function NumioAppShell({
     requestPresenceSync,
   } = useRealtime({
     token,
-    enabled: Boolean(user?.id),
+    enabled: Boolean(user?.id) && !onExitPortal,
     onNewMessage: handleRealtimeMessage,
     onMessagesRead: handleRealtimeReadReceipt,
     onUnreadChanged: handleRealtimeUnreadChanged,
@@ -2773,6 +2775,29 @@ export function NumioAppShell({
 
   return (
     <div className="fixed inset-x-0 top-[var(--app-vv-top,0px)] flex h-[var(--app-vv-height,100dvh)] w-full flex-col overflow-hidden overscroll-none bg-[#F6F8FB] text-[#0D1117]">
+      {/* Shown strictly when entered via the Admin Dashboard Login Portal */}
+      {onExitPortal && (
+        <div className="relative z-50 flex shrink-0 items-center justify-between gap-3 border-b border-[#1E3A8A] bg-[#0B1221] px-3 py-1.5 text-[12px] text-white sm:px-5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-[#3B82F6]" aria-hidden="true" />
+            <span className="truncate font-medium text-white/90">
+              {tx('عرض عبر بوابة الدخول:', 'Viewing via Login Portal:')}{' '}
+              <span className="font-id font-semibold text-[#93C5FD]" dir="ltr">
+                {user.numioNumber}
+              </span>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onExitPortal}
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#1D63ED] px-3 text-[11.5px] font-semibold text-white transition-colors hover:bg-[#1652C9]"
+          >
+            <ArrowRight className="h-3.5 w-3.5 ltr:rotate-180" aria-hidden="true" />
+            <span>{tx('العودة إلى لوحة التحكم', 'Return to Admin Dashboard')}</span>
+          </button>
+        </div>
+      )}
+
       {/* Redesigned Salmy Top Command Bar */}
       <header
         className={`relative shrink-0 border-b border-[#E2E8F0] bg-white/95 backdrop-blur-md dark:border-white/10 dark:bg-[#0A0F1C]/95 ${

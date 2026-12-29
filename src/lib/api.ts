@@ -402,6 +402,18 @@ export class ApiError extends Error {
   }
 }
 
+let activePortalToken: string | null = null;
+
+export function setAdminPortalToken(portalToken: string | null): void {
+  activePortalToken = portalToken && portalToken.length > 0 ? portalToken : null;
+}
+
+function buildPortalHeaders(url: string): Record<string, string> {
+  if (!activePortalToken) return {};
+  if (url.startsWith('/api/admin/') || url.startsWith('/api/auth/logout')) return {};
+  return { 'X-Admin-Portal-Token': activePortalToken };
+}
+
 function buildAuthHeaders(token?: string | null): Record<string, string> {
   if (token && token.length >= 32) {
     return { Authorization: `Bearer ${token}` };
@@ -416,6 +428,7 @@ async function requestJson<T>(url: string, options: RequestInit = {}): Promise<T
     headers: {
       'Content-Type': 'application/json',
       'X-Requested-With': 'Salmy',
+      ...buildPortalHeaders(url),
       ...(options.headers ?? {}),
     },
   });
@@ -624,6 +637,7 @@ export async function fetchAttachmentBlob(token: string, url: string): Promise<B
     credentials: 'include',
     headers: {
       'X-Requested-With': 'Salmy',
+      ...buildPortalHeaders(url),
       ...buildAuthHeaders(token),
     },
   });
@@ -1060,6 +1074,17 @@ export async function saveAdminSiteConfig(
     body: JSON.stringify(patch),
   });
   return data.config;
+}
+
+export async function enterAdminPortal(
+  token: string,
+  numioNumber: string
+): Promise<{ user: ApiUser; portalToken: string }> {
+  return requestJson<{ user: ApiUser; portalToken: string }>('/api/admin/portal/enter', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify({ numioNumber }),
+  });
 }
 
 export async function fetchAdminLogs(token: string): Promise<AdminAuditLog[]> {

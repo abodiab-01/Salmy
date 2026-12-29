@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpLeft, Smartphone, Wrench } from 'lucide-react';
-import { AdminDashboard } from './components/AdminDashboard';
+import { AdminDashboard, AdminTab } from './components/AdminDashboard';
 import { AuthModal, AuthMode, AuthSessionResult } from './components/AuthModal';
 import { InfoModal } from './components/InfoModal';
 import { NumioAppShell } from './components/NumioAppShell';
@@ -10,8 +10,16 @@ import {
   InfoModalType,
   LIFESTYLE_IMAGE,
 } from './data/numioData';
-import { ApiUser, SiteConfig, fetchSiteConfig, logoutWithApi, restoreSession } from './lib/api';
+import {
+  ApiUser,
+  SiteConfig,
+  fetchSiteConfig,
+  logoutWithApi,
+  restoreSession,
+  setAdminPortalToken,
+} from './lib/api';
 import { clearAttachmentBlobCache } from './components/MessageAttachment';
+import { clearUserAvatarCache } from './components/UserAvatar';
 import { useLanguage } from './lib/i18n';
 
 const NUMBER_SEGMENTS = [
@@ -99,6 +107,9 @@ export default function App() {
   const [activeSegment, setActiveSegment] = useState<(typeof NUMBER_SEGMENTS)[number]['id']>('prefix');
 
   const [adminOpen, setAdminOpen] = useState(false);
+  const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('overview');
+  const [portalAdminUser, setPortalAdminUser] = useState<ApiUser | null>(null);
+  const [portalTargetUser, setPortalTargetUser] = useState<ApiUser | null>(null);
 
   // Strip any legacy #admin hash or /admin path silently without opening the dashboard.
   useEffect(() => {
@@ -149,6 +160,7 @@ export default function App() {
 
   const openAdminPage = () => {
     if (!activeUser?.isAdmin) return;
+    setAdminInitialTab('overview');
     setAdminOpen(true);
     setAuthOpen(false);
   };
@@ -157,12 +169,38 @@ export default function App() {
     setAdminOpen(false);
   };
 
+  const handleEnterPortal = (targetUser: ApiUser, portalToken: string) => {
+    if (!activeUser?.isAdmin) return;
+    clearAttachmentBlobCache();
+    clearUserAvatarCache();
+    setAdminPortalToken(portalToken);
+    setPortalAdminUser(activeUser);
+    setPortalTargetUser(targetUser);
+    setAdminOpen(false);
+  };
+
+  const handleExitPortal = () => {
+    setAdminPortalToken(null);
+    clearAttachmentBlobCache();
+    clearUserAvatarCache();
+    if (portalAdminUser) {
+      setActiveUser(portalAdminUser);
+    }
+    setPortalAdminUser(null);
+    setPortalTargetUser(null);
+    setAdminInitialTab('portal');
+    setAdminOpen(true);
+  };
+
   const openAuth = (mode: AuthMode) => {
     setAuthMode(mode);
     setAuthOpen(true);
   };
 
   const handleAuthSuccess = (session: AuthSessionResult) => {
+    setAdminPortalToken(null);
+    setPortalAdminUser(null);
+    setPortalTargetUser(null);
     setAuthToken(session.token);
     setActiveUser(session.user);
     setJustSignedUp(session.mode === 'signup');
@@ -171,12 +209,20 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    if (portalTargetUser) {
+      handleExitPortal();
+      return;
+    }
     const token = authToken;
+    setAdminPortalToken(null);
+    setPortalAdminUser(null);
+    setPortalTargetUser(null);
     setAuthToken(null);
     setActiveUser(null);
     setJustSignedUp(false);
     setAdminOpen(false);
     clearAttachmentBlobCache();
+    clearUserAvatarCache();
     await logoutWithApi(token).catch(() => {
       // Session cleared locally even if network disconnects.
     });
@@ -193,11 +239,13 @@ export default function App() {
   }
 
   // Dedicated full-screen Admin Dashboard strictly gated to authenticated ADMIN_NUMBER account
-  if (adminOpen && activeUser?.isAdmin) {
+  if (adminOpen && activeUser?.isAdmin && !portalTargetUser) {
     return (
       <AdminDashboard
         sessionAuthenticated
         authToken={authToken ?? ''}
+        initialTab={adminInitialTab}
+        onEnterPortal={handleEnterPortal}
         onBackToApp={exitAdminPage}
       />
     );
@@ -260,10 +308,28 @@ export default function App() {
     );
   }
 
+  // Portal view: remount app cleanly with target account data and no login session created
+  if (portalTargetUser && portalAdminUser?.isAdmin) {
+    return (
+      <NumioAppShell
+        key={`portal-${portalTargetUser.id}`}
+        token={authToken ?? ''}
+        user={portalTargetUser}
+        justSignedUp={false}
+        siteConfig={siteConfig}
+        onDismissWelcome={() => {}}
+        onUserUpdated={(updated) => setPortalTargetUser(updated)}
+        onExitPortal={handleExitPortal}
+        onLogout={handleExitPortal}
+      />
+    );
+  }
+
   // Immediately show the main Chats app screen after Login, Signup, or restored session
   if (activeUser) {
     return (
       <NumioAppShell
+        key={activeUser.id}
         token={authToken ?? ''}
         user={activeUser}
         justSignedUp={justSignedUp}

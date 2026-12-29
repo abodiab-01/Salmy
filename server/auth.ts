@@ -22,6 +22,7 @@ import {
   setSessionCookie,
   verifyAndHashSessionToken,
   verifyCookieCsrf,
+  verifyPortalToken,
 } from './sessionVault.ts';
 
 const SCRYPT_KEY_LENGTH = 64;
@@ -69,6 +70,7 @@ declare global {
       user?: AuthenticatedUser;
       sessionId?: string;
       sessionTokenHash?: string;
+      isAdminPortalSession?: boolean;
     }
   }
 }
@@ -194,7 +196,16 @@ async function findSessionAndUser(
   const userId = String(sessionRow.user_id);
 
   // 2. Resolve user independently from its owning shard (zero cross-shard SQL JOINs)
-  let userRow: Record<string, unknown> | null = null;
+  const userRow = await findUserRowById(userId);
+  if (!userRow) return null;
+
+  return { sessionNodeId, sessionRow, userRow };
+}
+
+export async function findUserRowById(
+  userId: string
+): Promise<Record<string, unknown> | null> {
+  const storage = getStorageManager();
   const userResolved = await storage.resolveNodeForRecord('site_data', 'user', userId);
   const ownedUserRows = await storage.executeOnNode(
     'site_data',
@@ -210,8 +221,9 @@ async function findSessionAndUser(
     `
   );
   if (ownedUserRows.length > 0) {
-    userRow = ownedUserRows[0] as Record<string, unknown>;
-  } else if (!userResolved.registered) {
+    return ownedUserRows[0] as Record<string, unknown>;
+  }
+  if (!userResolved.registered) {
     const { results } = await storage.queryAll(
       'site_data',
       (sql) => sql`
@@ -226,13 +238,31 @@ async function findSessionAndUser(
     );
     const hit = results.find((r) => r.value.length > 0);
     if (hit) {
-      userRow = hit.value[0] as Record<string, unknown>;
+      return hit.value[0] as Record<string, unknown>;
     }
   }
+  return null;
+}
 
-  if (!userRow) return null;
-
-  return { sessionNodeId, sessionRow, userRow };
+export function mapUserRowToAuthenticatedUser(
+  userRow: Record<string, unknown>
+): AuthenticatedUser {
+  const userId = String(userRow.id);
+  const numioNumber = String(userRow.numio_number ?? '');
+  return {
+    id: userId,
+    numioNumber,
+    displayName: String(userRow.display_name),
+    email: userRow.email ? String(userRow.email) : null,
+    hasPassword: Boolean(userRow.password_hash),
+    totpEnabled: Boolean(userRow.totp_enabled),
+    whoCanCall: normalizeCallPrivacy(userRow.who_can_call),
+    whoCanSeeAvatar: normalizeAvatarPrivacy(userRow.who_can_see_avatar),
+    avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
+    isNamedAccount: Boolean(userRow.is_named_account),
+    isVerified: Boolean(userRow.is_verified),
+    isAdmin: isAdminNumber(numioNumber),
+  };
 }
 
 /**
@@ -547,20 +577,38 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       }
     }
 
-    req.user = {
-      id: userId,
-      numioNumber: String(userRow.numio_number ?? ''),
-      displayName: String(userRow.display_name),
-      email: userRow.email ? String(userRow.email) : null,
-      hasPassword: Boolean(userRow.password_hash),
-      totpEnabled: Boolean(userRow.totp_enabled),
-      whoCanCall: normalizeCallPrivacy(userRow.who_can_call),
-      whoCanSeeAvatar: normalizeAvatarPrivacy(userRow.who_can_see_avatar),
-      avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
-      isNamedAccount: Boolean(userRow.is_named_account),
-      isVerified: Boolean(userRow.is_verified),
-      isAdmin: isAdminNumber(String(userRow.numio_number ?? '')),
-    };
+    const callerIsAdmin = isAdminNumber(String(userRow.numio_number ?? ''));
+    const portalHeaderRaw = req.headers['x-admin-portal-token'];
+    const portalToken = Array.isArray(portalHeaderRaw)
+      ? portalHeaderRaw[0]
+      : typeof portalHeaderRaw === 'string'
+        ? portalHeaderRaw.trim()
+        : '';
+
+    if (portalToken) {
+      if (!callerIsAdmin) {
+        res.status(403).json({ error: 'غير مصرح لك باستخدام بوابة الدخول.' });
+        return;
+      }
+      const verifiedPortal = verifyPortalToken(portalToken, sessionId);
+      if (!verifiedPortal) {
+        res.status(401).json({ error: 'انتهت صلاحية جلسة بوابة الدخول، يرجى العودة للوحة التحكم.' });
+        return;
+      }
+      const targetRow = await findUserRowById(verifiedPortal.targetUserId);
+      if (!targetRow) {
+        res.status(404).json({ error: 'الحساب المطلوب غير موجود.' });
+        return;
+      }
+      req.user = mapUserRowToAuthenticatedUser(targetRow);
+      req.sessionId = sessionId;
+      req.sessionTokenHash = verified.tokenHash;
+      req.isAdminPortalSession = true;
+      next();
+      return;
+    }
+
+    req.user = mapUserRowToAuthenticatedUser(userRow);
     req.sessionId = sessionId;
     req.sessionTokenHash = verified.tokenHash;
     next();

@@ -18,10 +18,12 @@ import {
   FileText,
   HardDrive,
   Hash,
+  HeartPulse,
   Image as ImageIcon,
   KeyRound,
   LayoutDashboard,
   Lock,
+  LogIn,
   LogOut,
   Menu,
   MessageSquare,
@@ -56,7 +58,9 @@ import {
   AdminTrashUserSummary,
   AdminUserItem,
   ApiError,
+  ApiUser,
   SiteConfig,
+  enterAdminPortal,
   clearAdminTrash,
   createAdminUser,
   deleteAdminAttachment,
@@ -94,14 +98,18 @@ interface AdminDashboardProps {
   onBackToApp: () => void;
   sessionAuthenticated?: boolean;
   authToken?: string;
+  initialTab?: AdminTab;
+  onEnterPortal?: (targetUser: ApiUser, portalToken: string) => void;
 }
 
-type AdminTab =
+export type AdminTab =
   | 'overview'
   | 'users'
   | 'moderation'
   | 'storage'
   | 'sharding'
+  | 'health'
+  | 'portal'
   | 'calls'
   | 'sessions'
   | 'settings'
@@ -122,6 +130,8 @@ const NAV_ITEMS: Array<{ id: AdminTab; label: string; labelEn: string; icon: typ
   { id: 'moderation', label: 'المحادثات والرسائل', labelEn: 'Chats & Messages', icon: MessageSquare },
   { id: 'storage', label: 'المرفقات والتخزين', labelEn: 'Attachments & Storage', icon: HardDrive },
   { id: 'sharding', label: 'قواعد البيانات والتوزيع', labelEn: 'Databases & Sharding', icon: Database },
+  { id: 'health', label: 'سلامة الأنظمة ومراقبة الأداء', labelEn: 'System Health & Performance', icon: HeartPulse },
+  { id: 'portal', label: 'بوابة الدخول', labelEn: 'Login Portal', icon: LogIn },
   { id: 'calls', label: 'المكالمات والحظر', labelEn: 'Calls & Blocks', icon: PhoneCall },
   { id: 'sessions', label: 'الجلسات النشطة', labelEn: 'Active Sessions', icon: Activity },
   { id: 'settings', label: 'الأرقام والإعدادات', labelEn: 'Numbers & Settings', icon: Settings },
@@ -252,10 +262,45 @@ function ToggleSwitch({
 export function AdminDashboard({
   onBackToApp,
   authToken = '',
+  initialTab = 'overview',
+  onEnterPortal,
 }: AdminDashboardProps) {
   const { isEn, dir, tx } = useLanguage();
-  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  // Login Portal
+  const [portalNumber, setPortalNumber] = useState('');
+  const [portalBusy, setPortalBusy] = useState(false);
+  const [portalError, setPortalError] = useState('');
+
+  const handlePortalSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = toEnglishDigits(portalNumber).replace(/\D/g, '');
+    if (!clean) {
+      setPortalError(tx('يرجى إدخال رقم الحساب أولاً.', 'Please enter the account number first.'));
+      return;
+    }
+    if (!onEnterPortal) {
+      setPortalError(tx('بوابة الدخول غير متاحة حالياً.', 'Login Portal is not available right now.'));
+      return;
+    }
+    setPortalBusy(true);
+    setPortalError('');
+    try {
+      const res = await enterAdminPortal(authToken, clean);
+      setPortalNumber('');
+      onEnterPortal(res.user, res.portalToken);
+    } catch (err) {
+      setPortalError(
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر فتح الحساب المطلوب.', 'Could not open the requested account.')
+      );
+    } finally {
+      setPortalBusy(false);
+    }
+  };
 
   // Overview
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
@@ -2340,6 +2385,102 @@ export function AdminDashboard({
 
           {activeTab === 'sharding' && (
             <AdminShardingSection authToken={authToken} onToast={showToast} />
+          )}
+
+          {activeTab === 'health' && (
+            <div className="flex min-h-[360px] flex-col items-center justify-center rounded-xl border border-[#E4E8EE] bg-white px-6 py-16 text-center">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#DCE6FA] bg-[#F4F8FF] text-[#1D63ED]">
+                <HeartPulse className="h-6 w-6" strokeWidth={1.75} aria-hidden="true" />
+              </div>
+              <h2 className="mt-4 text-[17px] font-bold text-[#0D1117]">
+                {tx('سلامة الأنظمة ومراقبة الأداء', 'System Health & Performance')}
+              </h2>
+              <p className="mt-1.5 max-w-[340px] text-[13px] leading-relaxed text-[#687382]">
+                {tx(
+                  'هذا القسم مضاف حالياً كواجهة فارغة دون أي ميزات بعد.',
+                  'This section is currently added as a placeholder with no features yet.'
+                )}
+              </p>
+            </div>
+          )}
+
+          {activeTab === 'portal' && (
+            <div className="mx-auto w-full max-w-[520px] py-4">
+              <section className="rounded-xl border border-[#E4E8EE] bg-white p-5 sm:p-6">
+                <div className="flex items-center gap-3 border-b border-[#EEF1F5] pb-4">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#DCE6FA] bg-[#F4F8FF] text-[#1D63ED]">
+                    <LogIn className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h2 className="text-[15.5px] font-bold text-[#0D1117]">
+                      {tx('بوابة الدخول', 'Login Portal')}
+                    </h2>
+                    <p className="text-[12px] text-[#687382]">
+                      {tx(
+                        'التبديل مباشرة إلى أي حساب موجود بإدخال رقمه فقط دون إنشاء جلسة للمستخدم.',
+                        'Switch directly into any existing account by number without creating a user session.'
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={(e) => void handlePortalSubmit(e)} className="mt-5 space-y-4">
+                  <div>
+                    <label
+                      htmlFor="admin-portal-number"
+                      className="mb-1.5 block text-[12.5px] font-semibold text-[#0D1117]"
+                    >
+                      {tx('رقم الحساب', 'Account number')}
+                    </label>
+                    <input
+                      id="admin-portal-number"
+                      type="text"
+                      inputMode="numeric"
+                      dir="ltr"
+                      maxLength={20}
+                      autoComplete="off"
+                      value={portalNumber}
+                      onChange={(e) => {
+                        setPortalNumber(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 20));
+                        if (portalError) setPortalError('');
+                      }}
+                      placeholder="01012345678"
+                      className="font-id h-11 w-full rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] px-3.5 text-center text-[16px] font-semibold tracking-[0.08em] text-[#0D1117] placeholder:text-[#94A3B8] focus:border-[#1D63ED] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
+                    />
+                  </div>
+
+                  {portalError && (
+                    <div
+                      role="alert"
+                      className="flex items-center gap-2 rounded-lg border border-[#F0D4D1] bg-[#FFF5F4] px-3 py-2 text-[12.5px] font-medium text-[#B42318]"
+                    >
+                      <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>{portalError}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={portalBusy}
+                    className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#1D63ED] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#1652C9] disabled:opacity-60"
+                  >
+                    <LogIn className="h-4 w-4" aria-hidden="true" />
+                    <span>
+                      {portalBusy
+                        ? tx('جاري فتح الحساب...', 'Opening account...')
+                        : tx('دخول إلى الحساب', 'Enter account')}
+                    </span>
+                  </button>
+                </form>
+
+                <p className="mt-4 rounded-lg bg-[#F4F6FA] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-[#525D6A]">
+                  {tx(
+                    'يفتح التطبيق مباشرة ببيانات الحساب المدخل دون تسجيل دخول أو إضافة أي جلسة جديدة إلى قائمة أجهزة المستخدم، ويظهر في الأعلى زر «العودة إلى لوحة التحكم» طوال فترة العرض.',
+                    'The app opens fresh with the entered account data without logging in or creating any session on the user’s devices, and a "Return to Admin Dashboard" button remains at the top.'
+                  )}
+                </p>
+              </section>
+            </div>
           )}
 
           {activeTab === 'trash' && (
