@@ -98,16 +98,17 @@ export default function App() {
   const [lifestyleFailed, setLifestyleFailed] = useState(false);
   const [activeSegment, setActiveSegment] = useState<(typeof NUMBER_SEGMENTS)[number]['id']>('prefix');
 
-  const [isAdminRoute, setIsAdminRoute] = useState(
-    () => typeof window !== 'undefined' && window.location.hash === '#admin'
-  );
+  const [adminOpen, setAdminOpen] = useState(false);
 
+  // Strip any legacy #admin hash or /admin path silently without opening the dashboard.
   useEffect(() => {
-    const syncHash = () => {
-      setIsAdminRoute(window.location.hash === '#admin');
-    };
-    window.addEventListener('hashchange', syncHash);
-    return () => window.removeEventListener('hashchange', syncHash);
+    if (typeof window === 'undefined') return;
+    const hasAdminHash = window.location.hash.toLowerCase() === '#admin';
+    const hasAdminPath = /^\/admin(?:\/|$)/i.test(window.location.pathname);
+    if (hasAdminHash || hasAdminPath) {
+      const nextPath = hasAdminPath ? '/' : window.location.pathname;
+      window.history.replaceState(null, '', nextPath + window.location.search);
+    }
   }, []);
 
   useEffect(() => {
@@ -139,31 +140,24 @@ export default function App() {
     };
   }, []);
 
-  // Silently clear #admin hash for non-admin visitors after session restore completes.
+  // Ensure admin panel state is always closed if session is not an admin account.
   useEffect(() => {
-    if (!restoringSession && isAdminRoute && !activeUser?.isAdmin) {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      setIsAdminRoute(false);
+    if (!restoringSession && adminOpen && !activeUser?.isAdmin) {
+      setAdminOpen(false);
     }
-  }, [restoringSession, isAdminRoute, activeUser]);
+  }, [restoringSession, adminOpen, activeUser]);
 
   const openAdminPage = () => {
     if (!activeUser?.isAdmin) return;
-    window.location.hash = '#admin';
-    setIsAdminRoute(true);
+    setAdminOpen(true);
     setAuthOpen(false);
   };
 
   const exitAdminPage = () => {
-    window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    setIsAdminRoute(false);
+    setAdminOpen(false);
   };
 
   const openAuth = (mode: AuthMode) => {
-    if (window.location.hash === '#admin') {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      setIsAdminRoute(false);
-    }
     setAuthMode(mode);
     setAuthOpen(true);
   };
@@ -173,10 +167,7 @@ export default function App() {
     setActiveUser(session.user);
     setJustSignedUp(session.mode === 'signup');
     setAuthOpen(false);
-    if (window.location.hash === '#admin') {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      setIsAdminRoute(false);
-    }
+    setAdminOpen(false);
   };
 
   const handleLogout = async () => {
@@ -184,7 +175,7 @@ export default function App() {
     setAuthToken(null);
     setActiveUser(null);
     setJustSignedUp(false);
-    setIsAdminRoute(false);
+    setAdminOpen(false);
     clearAttachmentBlobCache();
     await logoutWithApi(token).catch(() => {
       // Session cleared locally even if network disconnects.
@@ -201,8 +192,8 @@ export default function App() {
     );
   }
 
-  // Dedicated full-screen Admin Dashboard strictly gated to ADMIN_NUMBER account
-  if (isAdminRoute && activeUser?.isAdmin) {
+  // Dedicated full-screen Admin Dashboard strictly gated to authenticated ADMIN_NUMBER account
+  if (adminOpen && activeUser?.isAdmin) {
     return (
       <AdminDashboard
         sessionAuthenticated

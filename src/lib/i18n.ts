@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 export type Language = 'ar' | 'en';
 
@@ -84,7 +84,10 @@ export function useLanguage() {
   const dir: 'ltr' | 'rtl' = isEn ? 'ltr' : 'rtl';
   const locale = isEn ? 'en-US' : 'ar-EG';
 
-  const translate = (ar: string, en: string): string => (isEn ? en : ar);
+  const translate = useCallback(
+    (ar: string, en: string): string => (isEn ? en : ar),
+    [isEn]
+  );
 
   return {
     lang,

@@ -15,7 +15,7 @@ import {
   ShardingRegistryEntry,
   fetchAdminShardRegistry,
 } from '../../lib/api';
-import { useLanguage } from '../../lib/i18n';
+import { tx as txGlobal, useLanguage } from '../../lib/i18n';
 import {
   POOL_GROUP_META,
   REGISTRY_STATUS_META,
@@ -78,12 +78,12 @@ export function RegistryExplorerTab({
       setError(
         err instanceof ApiError
           ? err.message
-          : tx('تعذر جلب سجل مواقع البيانات.', 'Could not load shard registry entries.')
+          : txGlobal('تعذر جلب سجل مواقع البيانات.', 'Could not load shard registry entries.')
       );
     } finally {
       setLoading(false);
     }
-  }, [authToken, poolFilter, statusFilter, shardFilter, debouncedSearch, pageSize, page, tx]);
+  }, [authToken, poolFilter, statusFilter, shardFilter, debouncedSearch, pageSize, page]);
 
   useEffect(() => {
     void loadEntries();

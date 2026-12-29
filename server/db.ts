@@ -129,7 +129,15 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
 };
 
 export function sanitizeSiteConfig(input: unknown): SiteConfig {
-  const src = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
+  let parsed = input;
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      parsed = null;
+    }
+  }
+  const src = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
   return {
     registrationOpen:
       typeof src.registrationOpen === 'boolean'
@@ -173,9 +181,17 @@ export function isPanelDatabaseConfigured(): boolean {
 }
 
 export function sanitizePrefixes(input: unknown): string[] {
-  if (!Array.isArray(input)) return [...DEFAULT_ALLOWED_PREFIXES];
+  let parsed = input;
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      parsed = null;
+    }
+  }
+  if (!Array.isArray(parsed)) return [...DEFAULT_ALLOWED_PREFIXES];
   const unique = new Set<string>();
-  for (const item of input) {
+  for (const item of parsed) {
     if (typeof item !== 'string') continue;
     const clean = item.trim();
     if (/^\d{1,3}$/.test(clean)) {

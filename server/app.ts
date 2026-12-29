@@ -16,12 +16,8 @@ import {
   verifyPassword,
 } from './auth.ts';
 import {
-  createAdminSession,
-  getAdminSetupStatus,
-  getEnvAdminPasscode,
   requireAdmin,
   revokeAdminSessionByHash,
-  verifyAdminPasscode,
 } from './admin.ts';
 import {
   buildOtpAuthUri,
@@ -89,10 +85,6 @@ const accountNumberSchema = z
     (val) => /^\d{1,20}$/.test(val),
     'يجب إدخال أرقام فقط (0-9) بطول خانة واحدة على الأقل.'
   );
-
-const adminPasscodeSchema = z.object({
-  passcode: z.string().min(6, 'كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.').max(128),
-});
 
 const adminPrefixesSchema = z.object({
   prefixes: z
@@ -4013,103 +4005,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   // ------------------------------------------------------------------
   // Comprehensive Admin Dashboard Endpoints (control plane -> panel_data)
+  // Access strictly via authenticated ADMIN_NUMBER account session.
   // ------------------------------------------------------------------
-  app.get('/api/admin/status', async (_req: Request, res: Response) => {
-    try {
-      const status = await getAdminSetupStatus();
-      res.json({
-        ...status,
-        databaseConfigured: isDatabaseConfigured(),
-        panelConfigured: isPanelDatabaseConfigured(),
-      });
-    } catch (err) {
-      handleDbError(res, err, 'تعذر فحص حالة لوحة التحكم.');
-    }
-  });
-
-  app.post('/api/admin/setup', async (req: Request, res: Response) => {
-    if (getEnvAdminPasscode()) {
-      res.status(409).json({
-        error: 'تم ضبط كلمة مرور الإدارة مسبقاً عبر متغير البيئة ADMIN_PASSCODE.',
-      });
-      return;
-    }
-    if (!isPanelDatabaseConfigured()) {
-      res.status(503).json({ error: getStorageUnavailableMessage('panel_data') });
-      return;
-    }
-
-    const parsed = adminPasscodeSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'كلمة مرور غير صالحة.' });
-      return;
-    }
-
-    try {
-      await ensurePanelSchema();
-      const storage = getStorageManager();
-      const existing = await storage.queryAll(
-        'panel_data',
-        (sql) => sql`SELECT id FROM admin_credentials WHERE id = 1 LIMIT 1`,
-        { strict: true }
-      );
-      if (existing.results.some((r) => r.value.length > 0)) {
-        res.status(409).json({ error: 'تم إعداد كلمة مرور لوحة التحكم مسبقاً.' });
-        return;
-      }
-      const hash = await hashPassword(parsed.data.passcode);
-      const written = await storage.write({
-        poolGroup: 'panel_data',
-        entityType: 'admin_credential',
-        recordId: '1',
-        idempotencyKey: 'admin_credential:1',
-        payloadSizeBytes: 128,
-        writeFn: async ({ client }) => {
-          if (!client) throw new DatabaseConfigError(MISSING_PANEL_STORAGE_MESSAGE);
-          const inserted = await client`
-            INSERT INTO admin_credentials (id, password_hash)
-            VALUES (1, ${hash})
-            ON CONFLICT (id) DO NOTHING
-            RETURNING id
-          `;
-          return inserted.length > 0;
-        },
-      });
-      if (!written.result) {
-        res.status(409).json({ error: 'تم إعداد كلمة مرور لوحة التحكم مسبقاً.' });
-        return;
-      }
-
-      const token = await createAdminSession(req, res);
-      res.status(201).json({ token });
-    } catch (err) {
-      handleDbError(res, err, 'تعذر إعداد لوحة التحكم.');
-    }
-  });
-
-  app.post('/api/admin/login', async (req: Request, res: Response) => {
-    if (!isPanelDatabaseConfigured() && !getEnvAdminPasscode()) {
-      res.status(503).json({ error: getStorageUnavailableMessage('panel_data') });
-      return;
-    }
-
-    const parsed = adminPasscodeSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'يرجى إدخال كلمة مرور لوحة التحكم.' });
-      return;
-    }
-
-    try {
-      const ok = await verifyAdminPasscode(parsed.data.passcode);
-      if (!ok) {
-        res.status(401).json({ error: 'كلمة مرور لوحة التحكم غير صحيحة.' });
-        return;
-      }
-      const token = await createAdminSession(req, res);
-      res.json({ token });
-    } catch (err) {
-      handleDbError(res, err, 'تعذر تسجيل الدخول إلى لوحة التحكم.');
-    }
+  app.get(['/admin', '/admin/*'], (_req: Request, res: Response) => {
+    res.redirect(302, '/');
   });
 
   app.post('/api/admin/logout', requireAdmin, async (req: Request, res: Response) => {

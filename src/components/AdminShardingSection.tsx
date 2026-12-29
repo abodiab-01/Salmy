@@ -38,7 +38,7 @@ import {
   toggleAdminShardDrain,
   validateAdminShardingConfig,
 } from '../lib/api';
-import { useLanguage } from '../lib/i18n';
+import { tx as txGlobal, useLanguage } from '../lib/i18n';
 import { ConsistencyRebalanceTab } from './sharding/ConsistencyRebalanceTab';
 import { NodeDetailModal } from './sharding/NodeDetailModal';
 import { RegistryExplorerTab } from './sharding/RegistryExplorerTab';
@@ -109,13 +109,13 @@ export function AdminShardingSection({ authToken, onToast }: AdminShardingSectio
       const msg =
         err instanceof ApiError
           ? err.message
-          : tx('تعذر جلب بيانات منظومة قواعد البيانات والتخزين.', 'Could not load database & storage cluster data.');
+          : txGlobal('تعذر جلب بيانات منظومة قواعد البيانات والتخزين.', 'Could not load database & storage cluster data.');
       setLoadError(msg);
       onToast(msg, 'err');
     } finally {
       setLoading(false);
     }
-  }, [authToken, onToast, tx]);
+  }, [authToken, onToast]);
 
   useEffect(() => {
     void loadOverview();

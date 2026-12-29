@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -332,6 +332,9 @@ export function AdminDashboard({
     siteNotice: '',
   });
   const [savingConfig, setSavingConfig] = useState(false);
+  const prefixesDirtyRef = useRef(false);
+  const configDirtyRef = useRef(false);
+  const overviewReqIdRef = useRef(0);
 
   // Audit logs
   const [logs, setLogs] = useState<AdminAuditLog[]>([]);
@@ -364,20 +367,33 @@ export function AdminDashboard({
   }, []);
 
   const loadOverview = useCallback(async () => {
+    const reqId = ++overviewReqIdRef.current;
     setLoadingOverview(true);
     setGlobalError('');
     try {
       const data = await fetchAdminOverview(authToken);
+      if (reqId !== overviewReqIdRef.current) return;
       setOverview(data);
-      setPrefixesDraft(data.allowedPrefixes);
-      setConfigDraft(data.siteConfig);
-      setPreviewNumber(generatePreviewNumber(data.allowedPrefixes));
+      if (!prefixesDirtyRef.current) {
+        setPrefixesDraft(data.allowedPrefixes);
+        setPreviewNumber(generatePreviewNumber(data.allowedPrefixes));
+      }
+      if (!configDirtyRef.current) {
+        setConfigDraft(data.siteConfig);
+      }
     } catch (err) {
-      setGlobalError(err instanceof ApiError ? err.message : tx('تعذر تحميل بيانات لوحة التحكم.', 'Could not load admin dashboard data.'));
+      if (reqId !== overviewReqIdRef.current) return;
+      setGlobalError(
+        err instanceof ApiError
+          ? err.message
+          : txGlobal('تعذر تحميل بيانات لوحة التحكم.', 'Could not load admin dashboard data.')
+      );
     } finally {
-      setLoadingOverview(false);
+      if (reqId === overviewReqIdRef.current) {
+        setLoadingOverview(false);
+      }
     }
-  }, [authToken, tx]);
+  }, [authToken]);
 
   const loadUsers = useCallback(async () => {
     setUsersLoading(true);
@@ -391,11 +407,11 @@ export function AdminDashboard({
       setUsers(data.users);
       setUsersTotal(data.total);
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : tx('تعذر جلب المستخدمين.', 'Could not load users.'), 'err');
+      showToast(err instanceof ApiError ? err.message : txGlobal('تعذر جلب المستخدمين.', 'Could not load users.'), 'err');
     } finally {
       setUsersLoading(false);
     }
-  }, [authToken, userSearch, userStatusFilter, usersPage, showToast, tx]);
+  }, [authToken, userSearch, userStatusFilter, usersPage, showToast]);
 
   const loadModeration = useCallback(async () => {
     setModLoading(true);
@@ -411,11 +427,11 @@ export function AdminDashboard({
         setThreads(list);
       }
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : tx('تعذر جلب بيانات المحادثات.', 'Could not load chats data.'), 'err');
+      showToast(err instanceof ApiError ? err.message : txGlobal('تعذر جلب بيانات المحادثات.', 'Could not load chats data.'), 'err');
     } finally {
       setModLoading(false);
     }
-  }, [authToken, modSubTab, msgSearch, msgKind, threadSearch, showToast, tx]);
+  }, [authToken, modSubTab, msgSearch, msgKind, threadSearch, showToast]);
 
   const loadStorage = useCallback(async () => {
     setStorageLoading(true);
@@ -423,11 +439,11 @@ export function AdminDashboard({
       const list = await fetchAdminAttachments(authToken);
       setAttachments(list);
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : tx('تعذر جلب المرفقات.', 'Could not load attachments.'), 'err');
+      showToast(err instanceof ApiError ? err.message : txGlobal('تعذر جلب المرفقات.', 'Could not load attachments.'), 'err');
     } finally {
       setStorageLoading(false);
     }
-  }, [authToken, showToast, tx]);
+  }, [authToken, showToast]);
 
   const loadCallsAndBlocks = useCallback(async () => {
     setCallsLoading(true);
@@ -440,11 +456,11 @@ export function AdminDashboard({
         setBlocks(list);
       }
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : tx('تعذر جلب السجل.', 'Could not load records.'), 'err');
+      showToast(err instanceof ApiError ? err.message : txGlobal('تعذر جلب السجل.', 'Could not load records.'), 'err');
     } finally {
       setCallsLoading(false);
     }
-  }, [authToken, callsSubTab, showToast, tx]);
+  }, [authToken, callsSubTab, showToast]);
 
   const loadSessions = useCallback(async () => {
     setSessionsLoading(true);
@@ -452,11 +468,11 @@ export function AdminDashboard({
       const list = await fetchAdminSessions(authToken);
       setSessions(list);
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : tx('تعذر جلب الجلسات.', 'Could not load sessions.'), 'err');
+      showToast(err instanceof ApiError ? err.message : txGlobal('تعذر جلب الجلسات.', 'Could not load sessions.'), 'err');
     } finally {
       setSessionsLoading(false);
     }
-  }, [authToken, showToast, tx]);
+  }, [authToken, showToast]);
 
   const loadLogs = useCallback(async () => {
     setLogsLoading(true);
@@ -464,11 +480,11 @@ export function AdminDashboard({
       const list = await fetchAdminLogs(authToken);
       setLogs(list);
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : tx('تعذر جلب سجل العمليات.', 'Could not load audit logs.'), 'err');
+      showToast(err instanceof ApiError ? err.message : txGlobal('تعذر جلب سجل العمليات.', 'Could not load audit logs.'), 'err');
     } finally {
       setLogsLoading(false);
     }
-  }, [authToken, showToast, tx]);
+  }, [authToken, showToast]);
 
   const loadTrash = useCallback(async () => {
     setTrashLoading(true);
@@ -488,11 +504,11 @@ export function AdminDashboard({
         setTrashOwnerFilter('all');
       }
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : tx('تعذر جلب قسم المهملات.', 'Could not load trash.'), 'err');
+      showToast(err instanceof ApiError ? err.message : txGlobal('تعذر جلب قسم المهملات.', 'Could not load trash.'), 'err');
     } finally {
       setTrashLoading(false);
     }
-  }, [authToken, trashOwnerFilter, trashTypeFilter, trashSearch, showToast, tx]);
+  }, [authToken, trashOwnerFilter, trashTypeFilter, trashSearch, showToast]);
 
   useEffect(() => {
     void loadOverview();
@@ -777,6 +793,7 @@ export function AdminDashboard({
       return;
     }
     const next = [...prefixesDraft, clean].sort((a, b) => a.length - b.length || a.localeCompare(b));
+    prefixesDirtyRef.current = true;
     setPrefixesDraft(next);
     setNewPrefix('');
     setPreviewNumber(generatePreviewNumber(next));
@@ -788,18 +805,26 @@ export function AdminDashboard({
       return;
     }
     const next = prefixesDraft.filter((item) => item !== p);
+    prefixesDirtyRef.current = true;
     setPrefixesDraft(next);
     setPreviewNumber(generatePreviewNumber(next));
   };
 
   const handleSavePrefixes = async () => {
+    if (savingPrefixes) return;
+    if (prefixesDraft.length === 0) {
+      showToast(tx('يجب الإبقاء على بداية واحدة على الأقل.', 'At least one prefix must remain.'), 'err');
+      return;
+    }
     setSavingPrefixes(true);
     try {
       const saved = await saveAdminPrefixes(authToken, prefixesDraft);
+      overviewReqIdRef.current += 1;
+      prefixesDirtyRef.current = false;
       setPrefixesDraft(saved);
       setPreviewNumber(generatePreviewNumber(saved));
+      setOverview((prev) => (prev ? { ...prev, allowedPrefixes: saved } : prev));
       showToast(tx('تم حفظ بدايات الأرقام بنجاح.', 'Number prefixes saved successfully.'));
-      void loadOverview();
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : tx('تعذر حفظ البدايات.', 'Could not save prefixes.'), 'err');
     } finally {
@@ -808,9 +833,12 @@ export function AdminDashboard({
   };
 
   const handleSaveSiteConfig = async () => {
+    if (savingConfig) return;
     setSavingConfig(true);
     try {
       const saved = await saveAdminSiteConfig(authToken, configDraft);
+      overviewReqIdRef.current += 1;
+      configDirtyRef.current = false;
       setConfigDraft(saved);
       setOverview((prev) => (prev ? { ...prev, siteConfig: saved } : prev));
       showToast(tx('تم حفظ إعدادات الموقع بنجاح.', 'Site settings saved successfully.'));
@@ -2226,9 +2254,10 @@ export function AdminDashboard({
                         label={item.title}
                         isEn={isEn}
                         checked={configDraft[item.key]}
-                        onChange={(next) =>
-                          setConfigDraft((prev) => ({ ...prev, [item.key]: next }))
-                        }
+                        onChange={(next) => {
+                          configDirtyRef.current = true;
+                          setConfigDraft((prev) => ({ ...prev, [item.key]: next }));
+                        }}
                       />
                     </div>
                   ))}
@@ -2243,7 +2272,10 @@ export function AdminDashboard({
                     type="text"
                     maxLength={240}
                     value={configDraft.siteNotice}
-                    onChange={(e) => setConfigDraft((prev) => ({ ...prev, siteNotice: e.target.value }))}
+                    onChange={(e) => {
+                      configDirtyRef.current = true;
+                      setConfigDraft((prev) => ({ ...prev, siteNotice: e.target.value }));
+                    }}
                     placeholder={tx('مثال: تحديث جديد للمكالمات متاح الآن...', 'Example: A new calling update is live...')}
                     className="h-9.5 w-full rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] px-3 text-[13px] text-[#0D1117] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
                   />

@@ -16,7 +16,7 @@ import {
   ShardingSchemaReport,
   fetchAdminShardingMigrations,
 } from '../../lib/api';
-import { useLanguage } from '../../lib/i18n';
+import { tx as txGlobal, useLanguage } from '../../lib/i18n';
 import {
   POOL_GROUP_META,
   SCHEMA_ACTION_META,
@@ -61,13 +61,13 @@ export function SchemaMigrationsTab({
       const msg =
         err instanceof ApiError
           ? err.message
-          : tx('تعذر جلب سجل الترحيلات البنيوية.', 'Could not load schema migration history.');
+          : txGlobal('تعذر جلب سجل الترحيلات البنيوية.', 'Could not load schema migration history.');
       setMigrationsError(msg);
       onToast(msg, 'err');
     } finally {
       setMigrationsLoading(false);
     }
-  }, [authToken, onToast, tx]);
+  }, [authToken, onToast]);
 
   useEffect(() => {
     if (!migrationsLoaded) {

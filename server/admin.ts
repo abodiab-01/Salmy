@@ -221,155 +221,31 @@ export async function requireAdmin(
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  // First check if an authenticated regular user session belongs to ADMIN_NUMBER
   const userExtracted = extractTokenWithSource(req, 'user');
-  if (userExtracted) {
-    if (userExtracted.source === 'cookie' && !verifyCookieCsrf(req)) {
-      res.status(403).json({ error: 'تم رفض الطلب لأسباب أمنية.' });
-      return;
-    }
-    try {
-      const userAuth = await authenticateSessionToken(userExtracted.token);
-      if (userAuth && isAdminNumber(userAuth.user.numioNumber)) {
-        req.user = userAuth.user;
-        req.sessionId = userAuth.sessionId;
-        req.sessionTokenHash = userAuth.tokenHash;
-        next();
-        return;
-      }
-    } catch {
-      // Fall through to admin session check
-    }
-  }
-
-  const extracted = extractTokenWithSource(req, 'admin');
-  if (!extracted) {
+  if (!userExtracted) {
     res.status(401).json({ error: 'غير مصرح لك بالوصول إلى لوحة التحكم.' });
     return;
   }
 
-  if (extracted.source === 'cookie' && !verifyCookieCsrf(req)) {
+  if (userExtracted.source === 'cookie' && !verifyCookieCsrf(req)) {
     res.status(403).json({ error: 'تم رفض الطلب لأسباب أمنية.' });
     return;
   }
 
-  const token = extracted.token;
-
   try {
-    await ensurePanelSchema();
-    await ensureSessionVaultReady();
-
-    const verified = verifyAndHashSessionToken(token, 'admin');
-    if (!verified) {
-      clearSessionCookie(req, res, 'admin');
-      res.status(401).json({ error: 'انتهت جلسة لوحة التحكم، يرجى الدخول مجدداً.' });
+    const userAuth = await authenticateSessionToken(userExtracted.token);
+    if (!userAuth) {
+      res.status(401).json({ error: 'غير مصرح لك بالوصول إلى لوحة التحكم.' });
+      return;
+    }
+    if (!isAdminNumber(userAuth.user.numioNumber)) {
+      res.status(403).json({ error: 'غير مصرح لك بالوصول إلى لوحة التحكم.' });
       return;
     }
 
-    const storage = getStorageManager();
-    const resolved = await storage.resolveNodeForRecord(
-      'panel_data',
-      'admin_session',
-      verified.sessionId
-    );
-    let sessionNodeId = resolved.nodeId;
-    let rows = await storage.executeOnNode('panel_data', resolved.nodeId, 'read', (sql) => sql`
-      SELECT id, token_hash, encrypted_payload, last_active_at
-      FROM admin_sessions
-      WHERE id = ${verified.sessionId}
-        AND token_hash = ${verified.tokenHash}
-        AND revoked_at IS NULL
-        AND expires_at > NOW()
-      LIMIT 1
-    `);
-
-    if (rows.length === 0 && !resolved.registered) {
-      const { results } = await storage.queryAll(
-        'panel_data',
-        (sql) => sql`
-          SELECT id, token_hash, encrypted_payload, last_active_at
-          FROM admin_sessions
-          WHERE id = ${verified.sessionId}
-            AND token_hash = ${verified.tokenHash}
-            AND revoked_at IS NULL
-            AND expires_at > NOW()
-          LIMIT 1
-        `,
-        { strict: true }
-      );
-      const hit = results.find((r) => r.value.length > 0);
-      if (hit) {
-        sessionNodeId = hit.nodeId;
-        rows = hit.value;
-      }
-    }
-
-    if (rows.length === 0) {
-      clearSessionCookie(req, res, 'admin');
-      res.status(401).json({ error: 'انتهت جلسة لوحة التحكم، يرجى الدخول مجدداً.' });
-      return;
-    }
-
-    const row = rows[0];
-    const sessionId = String(row.id);
-
-    if (!timingSafeHashEquals(String(row.token_hash), verified.tokenHash)) {
-      clearSessionCookie(req, res, 'admin');
-      res.status(401).json({ error: 'انتهت جلسة لوحة التحكم، يرجى الدخول مجدداً.' });
-      return;
-    }
-
-    const metadata = decryptSessionMetadata(
-      row.encrypted_payload ? String(row.encrypted_payload) : null,
-      sessionId,
-      ADMIN_OWNER_AAD,
-      'admin'
-    );
-    if (!metadata) {
-      await storage
-        .executeOnNode('panel_data', sessionNodeId, 'write', (sql) =>
-          sql`DELETE FROM admin_sessions WHERE id = ${sessionId}`
-        )
-        .catch(() => {});
-      clearSessionCookie(req, res, 'admin');
-      res.status(401).json({ error: 'انتهت جلسة لوحة التحكم، يرجى الدخول مجدداً.' });
-      return;
-    }
-
-    const lastActiveMs = new Date(String(row.last_active_at)).getTime();
-    const nowMs = Date.now();
-    if (Number.isFinite(lastActiveMs) && nowMs - lastActiveMs > ADMIN_IDLE_MS) {
-      await storage
-        .executeOnNode('panel_data', sessionNodeId, 'write', (sql) =>
-          sql`DELETE FROM admin_sessions WHERE id = ${sessionId}`
-        )
-        .catch(() => {});
-      clearSessionCookie(req, res, 'admin');
-      res.status(401).json({ error: 'انتهت جلسة الإدارة بسبب عدم النشاط.' });
-      return;
-    }
-
-    if (!Number.isFinite(lastActiveMs) || nowMs - lastActiveMs >= ADMIN_REFRESH_INTERVAL_MS) {
-      const nowIso = new Date(nowMs).toISOString();
-      const { uaHash, ipHash } = buildRequestContextHashes(req);
-      const refreshedEnvelope = encryptSessionMetadata(sessionId, ADMIN_OWNER_AAD, {
-        ...metadata,
-        uaHash: uaHash || metadata.uaHash,
-        ipHash: ipHash || metadata.ipHash,
-        lastActiveAt: nowIso,
-      });
-      void storage
-        .executeOnNode('panel_data', sessionNodeId, 'write', (sql) => sql`
-          UPDATE admin_sessions
-          SET last_active_at = ${nowIso},
-              encrypted_payload = ${refreshedEnvelope}
-          WHERE id = ${sessionId}
-        `)
-        .catch(() => {});
-    }
-
-    req.adminSessionId = sessionId;
-    req.adminSessionTokenHash = verified.tokenHash;
+    req.user = userAuth.user;
+    req.sessionId = userAuth.sessionId;
+    req.sessionTokenHash = userAuth.tokenHash;
     next();
   } catch (err) {
     if (err instanceof DatabaseConfigError) {
@@ -380,7 +256,7 @@ export async function requireAdmin(
       res.status(503).json({ error: err.message });
       return;
     }
-    console.error('Admin session verification failed:', JSON.stringify(formatDatabaseError(err)));
-    res.status(500).json({ error: 'تعذر التحقق من جلسة الإدارة.' });
+    console.error('Admin account verification failed:', JSON.stringify(formatDatabaseError(err)));
+    res.status(500).json({ error: 'تعذر التحقق من صلاحيات الإدارة.' });
   }
 }
