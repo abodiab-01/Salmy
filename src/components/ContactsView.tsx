@@ -7,12 +7,10 @@ import {
   MoreVertical,
   Phone,
   Plus,
-  Search,
   ShieldCheck,
   Trash2,
   Users,
   Video,
-  X,
 } from 'lucide-react';
 import { ApiBlockedUser, ApiContact, ApiError } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
@@ -43,6 +41,7 @@ interface ContactsViewProps {
   loadingBlocks: boolean;
   contactsError: string;
   openingChatId: string | null;
+  searchQuery?: string;
   onOpenAddContact: () => void;
   onMessageContact: (contactId: string) => void;
   onStartCall: (type: CallType, peer: CallPeerTarget) => void;
@@ -108,6 +107,7 @@ export function ContactsView({
   loadingBlocks,
   contactsError,
   openingChatId,
+  searchQuery = '',
   onOpenAddContact,
   onMessageContact,
   onStartCall,
@@ -119,7 +119,7 @@ export function ContactsView({
 }: ContactsViewProps) {
   const { lang, locale, tx } = useLanguage();
   const [filter, setFilter] = useState<ContactsFilter>('all');
-  const [search, setSearch] = useState('');
+  const search = searchQuery;
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -551,41 +551,12 @@ export function ContactsView({
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-white">
-      {/* Fixed Compact Toolbar: Search + Underline Filter Tabs */}
+      {/* Fixed Compact Toolbar: Underline Filter Tabs (search lives in top bar) */}
       <div className="z-20 shrink-0 border-b border-[#DCE0E7] bg-white">
-        <div className="mx-auto w-full max-w-[1040px] px-3 pt-2.5 sm:px-5 lg:px-6">
-          <div className="relative min-w-0 flex-1">
-            <Search
-              className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={
-                filter === 'blocked'
-                  ? tx('ابحث في المحظورين...', 'Search blocked...')
-                  : tx('ابحث بالاسم أو رقم Salmy...', 'Search by name or Salmy number...')
-              }
-              aria-label={tx('ابحث في جهات إتصالك', 'Search your contacts')}
-              className="h-9 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pe-8 ps-8 text-[12.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch('')}
-                aria-label={tx('مسح البحث', 'Clear search')}
-                className="absolute end-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] hover:bg-[#E2E6EC] hover:text-[#080B12]"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-
+        <div className="mx-auto w-full max-w-[1040px] px-3 sm:px-5 lg:px-6">
           {/* Crisp Underline Filter Bar */}
           <div
-            className="mt-1 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             role="tablist"
             aria-label={tx('تصفية جهات الاتصال', 'Filter contacts')}
           >

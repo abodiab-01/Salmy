@@ -10,7 +10,7 @@ import {
   LogOut,
   Megaphone,
   MessageSquare,
-  Moon,
+  Newspaper,
   Phone,
   PhoneIncoming,
   PhoneMissed,
@@ -23,7 +23,6 @@ import {
   ScanLine,
   Search,
   ShieldCheck,
-  Sun,
   Trash2,
   UserPlus,
   UserRound,
@@ -106,16 +105,10 @@ import { QrScannerModal } from './QrScannerModal';
 import { CreateGroupModal } from './CreateGroupModal';
 import { GroupInfoModal } from './GroupInfoModal';
 import { GroupInvitePreviewModal } from './GroupInvitePreviewModal';
-import {
-  getThemeMode,
-  resolveIsDark,
-  setThemeMode,
-  subscribeThemeChange,
-} from '../lib/theme';
 import { formatLastSeen } from '../lib/presence';
 import { tx as txGlobal, useLanguage } from '../lib/i18n';
 
-type AppTab = 'chats' | 'calls' | 'contacts' | 'account';
+type AppTab = 'chats' | 'calls' | 'feed' | 'contacts' | 'account';
 type ChatFilter = 'all' | 'unread';
 
 function formatInlineCallDuration(sec: number): string {
@@ -351,6 +344,7 @@ export function NumioAppShell({
 
   // Contacts state
   const [contacts, setContacts] = useState<ApiContact[]>([]);
+  const [contactsSearch, setContactsSearch] = useState('');
   const [loadingContacts, setLoadingContacts] = useState(false);
   const [contactsError, setContactsError] = useState('');
   const [newContactNumber, setNewContactNumber] = useState('');
@@ -374,14 +368,7 @@ export function NumioAppShell({
 
   // Unified Group Chat state
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
-  const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => resolveIsDark(getThemeMode()));
   const [copiedHeaderNum, setCopiedHeaderNum] = useState(false);
-
-  useEffect(() => {
-    return subscribeThemeChange((_mode, isDark) => {
-      setIsDarkTheme(isDark);
-    });
-  }, []);
   const [groupInfoId, setGroupInfoId] = useState<string | null>(null);
   const [groupPreviewOpen, setGroupPreviewOpen] = useState(false);
   const [groupPreviewLoading, setGroupPreviewLoading] = useState(false);
@@ -2742,9 +2729,11 @@ export function NumioAppShell({
       ? tx('الدردشات', 'Chats')
       : activeTab === 'calls'
         ? tx('المكالمات', 'Calls')
-        : activeTab === 'contacts'
-          ? tx('جهات إتصالي', 'Contacts')
-          : tx('حسابي', 'My account');
+        : activeTab === 'feed'
+          ? tx('المستجدات', 'Feed')
+          : activeTab === 'contacts'
+            ? tx('جهات إتصالي', 'Contacts')
+            : tx('حسابي', 'My account');
 
   const hideBottomBarOnMobileThread = activeTab === 'chats' && mobileThreadOpen;
   const activePeerOnline = Boolean(
@@ -2796,7 +2785,7 @@ export function NumioAppShell({
         />
         <div className="flex h-12 w-full items-center justify-between gap-3 px-3 sm:px-5 lg:gap-6 lg:px-6">
           {/* Zone 1: Brand wordmark + quiet active section context */}
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => {
@@ -2817,14 +2806,56 @@ export function NumioAppShell({
             </h1>
           </div>
 
-          {/* Zone 3: Practical quick actions & click-to-copy identity */}
-          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          {/* Zone 2: Contextual search bar for Chats & Contacts */}
+          {(activeTab === 'chats' || activeTab === 'contacts') && (
+            <div className="relative min-w-0 flex-1 sm:max-w-[340px] lg:max-w-[420px]">
+              <Search
+                className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B] dark:text-[#94A3B8]"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={activeTab === 'chats' ? searchQuery : contactsSearch}
+                onChange={(e) =>
+                  activeTab === 'chats'
+                    ? setSearchQuery(e.target.value)
+                    : setContactsSearch(e.target.value)
+                }
+                placeholder={
+                  activeTab === 'chats'
+                    ? tx('ابحث بالاسم أو الرقم...', 'Search by name or number...')
+                    : tx('ابحث بالاسم أو رقم Salmy...', 'Search by name or Salmy number...')
+                }
+                aria-label={
+                  activeTab === 'chats'
+                    ? tx('ابحث في الدردشات', 'Search chats')
+                    : tx('ابحث في جهات إتصالك', 'Search your contacts')
+                }
+                className="h-8 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pe-8 ps-8 text-[12.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15 dark:border-white/12 dark:bg-white/[0.06] dark:text-white dark:placeholder:text-[#94A3B8] dark:focus:border-[#60A5FA]/60 dark:focus:bg-white/[0.1]"
+              />
+              {(activeTab === 'chats' ? searchQuery : contactsSearch) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    activeTab === 'chats' ? setSearchQuery('') : setContactsSearch('')
+                  }
+                  aria-label={tx('مسح البحث', 'Clear search')}
+                  className="absolute end-1 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] hover:bg-[#E2E6EC] hover:text-[#080B12] dark:text-[#94A3B8] dark:hover:bg-white/10 dark:hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Zone 3: Click-to-copy identity */}
+          <div className="hidden shrink-0 items-center md:flex">
             <button
               type="button"
               onClick={() => void copyText(user.numioNumber, setCopiedHeaderNum)}
               title={tx('نسخ رقم Salmy', 'Copy Salmy number')}
               aria-label={tx(`نسخ رقم Salmy ${user.numioNumber}`, `Copy Salmy number ${user.numioNumber}`)}
-              className="font-id hidden h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium tracking-[0.04em] text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED] dark:text-[#CBD5E1] dark:hover:bg-white/[0.06] dark:hover:text-white md:inline-flex"
+              className="font-id inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[11.5px] font-medium tracking-[0.04em] text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED] dark:text-[#CBD5E1] dark:hover:bg-white/[0.06] dark:hover:text-white"
               dir="ltr"
             >
               {copiedHeaderNum ? (
@@ -2840,50 +2871,6 @@ export function NumioAppShell({
                   {user.numioNumber.slice(3, 7)} {user.numioNumber.slice(7)}
                 </span>
               </span>
-            </button>
-
-            <span
-              aria-hidden="true"
-              className="hidden h-3.5 w-px bg-[#E2E8F0] dark:bg-white/12 md:block"
-            />
-
-            <button
-              type="button"
-              onClick={() => setCreateGroupOpen(true)}
-              aria-label={tx('إنشاء مجموعة جديدة', 'Create new group')}
-              title={tx('إنشاء مجموعة جديدة', 'Create new group')}
-              className="inline-flex h-8 min-w-[32px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-[#1D63ED] px-2 text-[11.5px] font-semibold text-white transition-colors hover:bg-[#1652C9] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED] sm:px-2.5"
-            >
-              <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">{tx('مجموعة جديدة', 'New group')}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setQrModalOpen(true)}
-              aria-label={tx('رمز QR الشخصي', 'Personal QR code')}
-              title={tx('رمز QR الشخصي', 'Personal QR code')}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED] dark:text-[#94A3B8] dark:hover:bg-white/[0.06] dark:hover:text-white"
-            >
-              <QrCode className="h-4 w-4" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setThemeMode(isDarkTheme ? 'light' : 'dark')}
-              aria-label={
-                isDarkTheme
-                  ? tx('التبديل إلى الوضع النهاري', 'Switch to light mode')
-                  : tx('التبديل إلى الوضع الليلي', 'Switch to dark mode')
-              }
-              title={isDarkTheme ? tx('الوضع النهاري', 'Light mode') : tx('الوضع الليلي', 'Dark mode')}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED] dark:text-[#94A3B8] dark:hover:bg-white/[0.06] dark:hover:text-white"
-            >
-              {isDarkTheme ? (
-                <Sun className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Moon className="h-4 w-4" aria-hidden="true" />
-              )}
             </button>
           </div>
         </div>
@@ -2963,35 +2950,10 @@ export function NumioAppShell({
                 </div>
               )}
 
-              {/* Compact Search & Filter Bar */}
-              <div className="border-b border-[#DCE0E7] px-2.5 pb-0 pt-2.5">
-                <div className="relative">
-                  <Search
-                    className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={tx('ابحث بالاسم أو الرقم...', 'Search by name or number...')}
-                    aria-label={tx('ابحث في الدردشات', 'Search chats')}
-                    className="h-9 w-full rounded-lg border border-[#DCE0E7] bg-[#F4F5F7] pe-8 ps-8 text-[12.5px] text-[#080B12] placeholder:text-[#7A8699] transition-colors focus:border-[#080B12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery('')}
-                      aria-label={tx('مسح البحث', 'Clear search')}
-                      className="absolute end-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] hover:bg-[#E2E6EC] hover:text-[#080B12]"
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-
+              {/* Compact Filter Bar (search lives in top bar) */}
+              <div className="border-b border-[#DCE0E7] px-2.5 py-0">
                 {/* All / Unread underline tabs + Mark all read */}
-                <div className="mt-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-4">
                     <button
                       type="button"
@@ -4126,6 +4088,7 @@ export function NumioAppShell({
             loadingBlocks={loadingBlocks}
             contactsError={contactsError}
             openingChatId={openingChatId}
+            searchQuery={contactsSearch}
             onOpenAddContact={() => setDialpadOpen(true)}
             onMessageContact={(contactId) => void handleMessageContact(contactId)}
             onStartCall={startCall}
@@ -4135,6 +4098,24 @@ export function NumioAppShell({
             onRequestDeleteContact={setDeleteContactTarget}
             onNotify={showActionToast}
           />
+        )}
+
+        {/* FEED TAB — Placeholder only (no features yet) */}
+        {activeTab === 'feed' && (
+          <div className="flex h-full min-h-0 w-full flex-col items-center justify-center bg-[#F6F8FB] px-6 text-center dark:bg-[#080B12]">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#E2E8F0] bg-white text-[#1D63ED] dark:border-white/10 dark:bg-white/[0.05] dark:text-[#60A5FA]">
+              <Newspaper className="h-6 w-6" strokeWidth={1.75} aria-hidden="true" />
+            </div>
+            <h2 className="mt-4 text-[17px] font-bold text-[#080B12] dark:text-white">
+              {tx('المستجدات', 'Feed')}
+            </h2>
+            <p className="mt-1.5 max-w-[300px] text-[13px] leading-relaxed text-[#64748B] dark:text-[#94A3B8]">
+              {tx(
+                'سيتم إضافة المستجدات هنا قريباً.',
+                'Updates and posts will appear here soon.'
+              )}
+            </p>
+          </div>
         )}
 
         {/* ACCOUNT TAB — Modernized Profile, Protection Checklist & Settings */}
@@ -4163,7 +4144,7 @@ export function NumioAppShell({
         }`}
         aria-label={tx('التنقل السفلي', 'Bottom navigation')}
       >
-        <div className="mx-auto grid h-12 w-full max-w-[780px] grid-cols-4 items-center gap-1 px-2 sm:px-3">
+        <div className="mx-auto grid h-12 w-full max-w-[820px] grid-cols-5 items-center gap-0.5 px-1.5 sm:gap-1 sm:px-3">
           <button
             type="button"
             onClick={() => {
@@ -4171,7 +4152,7 @@ export function NumioAppShell({
               setMobileThreadOpen(false);
             }}
             aria-current={activeTab === 'chats' ? 'page' : undefined}
-            className={`group flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 transition-all duration-150 sm:h-8.5 sm:flex-row sm:gap-1.5 ${
+            className={`group flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg px-1 transition-all duration-150 sm:h-8.5 sm:flex-row sm:gap-1.5 sm:px-1.5 ${
               activeTab === 'chats'
                 ? 'bg-[#EEF4FF] text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]'
                 : 'text-[#64748B] hover:bg-[#F4F6FA] hover:text-[#080B12] dark:text-[#94A3B8] dark:hover:bg-white/[0.05] dark:hover:text-[#F1F5F9]'
@@ -4205,7 +4186,7 @@ export function NumioAppShell({
               setUnseenMissedCalls(0);
             }}
             aria-current={activeTab === 'calls' ? 'page' : undefined}
-            className={`group flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 transition-all duration-150 sm:h-8.5 sm:flex-row sm:gap-1.5 ${
+            className={`group flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg px-1 transition-all duration-150 sm:h-8.5 sm:flex-row sm:gap-1.5 sm:px-1.5 ${
               activeTab === 'calls'
                 ? 'bg-[#EEF4FF] text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]'
                 : 'text-[#64748B] hover:bg-[#F4F6FA] hover:text-[#080B12] dark:text-[#94A3B8] dark:hover:bg-white/[0.05] dark:hover:text-[#F1F5F9]'
@@ -4234,9 +4215,33 @@ export function NumioAppShell({
 
           <button
             type="button"
+            onClick={() => setActiveTab('feed')}
+            aria-current={activeTab === 'feed' ? 'page' : undefined}
+            className={`group flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg px-1 transition-all duration-150 sm:h-8.5 sm:flex-row sm:gap-1.5 sm:px-1.5 ${
+              activeTab === 'feed'
+                ? 'bg-[#EEF4FF] text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]'
+                : 'text-[#64748B] hover:bg-[#F4F6FA] hover:text-[#080B12] dark:text-[#94A3B8] dark:hover:bg-white/[0.05] dark:hover:text-[#F1F5F9]'
+            }`}
+          >
+            <Newspaper
+              className="h-4 w-4"
+              strokeWidth={activeTab === 'feed' ? 2.25 : 1.75}
+              aria-hidden="true"
+            />
+            <span
+              className={`whitespace-nowrap text-[10px] sm:text-[11.5px] ${
+                activeTab === 'feed' ? 'font-bold' : 'font-medium'
+              }`}
+            >
+              {tx('المستجدات', 'Feed')}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('contacts')}
             aria-current={activeTab === 'contacts' ? 'page' : undefined}
-            className={`group flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 transition-all duration-150 sm:h-8.5 sm:flex-row sm:gap-1.5 ${
+            className={`group flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg px-1 transition-all duration-150 sm:h-8.5 sm:flex-row sm:gap-1.5 sm:px-1.5 ${
               activeTab === 'contacts'
                 ? 'bg-[#EEF4FF] text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]'
                 : 'text-[#64748B] hover:bg-[#F4F6FA] hover:text-[#080B12] dark:text-[#94A3B8] dark:hover:bg-white/[0.05] dark:hover:text-[#F1F5F9]'
@@ -4260,7 +4265,7 @@ export function NumioAppShell({
             type="button"
             onClick={() => setActiveTab('account')}
             aria-current={activeTab === 'account' ? 'page' : undefined}
-            className={`group flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 transition-all duration-150 sm:h-8.5 sm:flex-row sm:gap-1.5 ${
+            className={`group flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg px-1 transition-all duration-150 sm:h-8.5 sm:flex-row sm:gap-1.5 sm:px-1.5 ${
               activeTab === 'account'
                 ? 'bg-[#EEF4FF] text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]'
                 : 'text-[#64748B] hover:bg-[#F4F6FA] hover:text-[#080B12] dark:text-[#94A3B8] dark:hover:bg-white/[0.05] dark:hover:text-[#F1F5F9]'
