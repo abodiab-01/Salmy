@@ -19,7 +19,6 @@ import {
   HardDrive,
   Hash,
   HeartPulse,
-  Image as ImageIcon,
   KeyRound,
   LayoutDashboard,
   Lock,
@@ -45,40 +44,20 @@ import {
   X,
 } from 'lucide-react';
 import {
-  AdminAttachmentItem,
   AdminAuditLog,
-  AdminBlockItem,
-  AdminCallItem,
-  AdminMessageItem,
   AdminOverviewResponse,
   AdminSessionItem,
-  AdminThreadItem,
-  AdminTrashItem,
-  AdminTrashItemType,
-  AdminTrashUserSummary,
   AdminUserItem,
   ApiError,
   ApiUser,
   SiteConfig,
   enterAdminPortal,
-  clearAdminTrash,
   createAdminUser,
-  deleteAdminAttachment,
-  deleteAdminBlock,
-  deleteAdminMessage,
   deleteAdminSession,
-  deleteAdminThread,
-  deleteAdminTrashItem,
   deleteAdminUser,
-  fetchAdminAttachments,
-  fetchAdminBlocks,
-  fetchAdminCalls,
   fetchAdminLogs,
-  fetchAdminMessages,
   fetchAdminOverview,
   fetchAdminSessions,
-  fetchAdminThreads,
-  fetchAdminTrash,
   fetchAdminUsers,
   generateAdminRandomNumber,
   revokeAdminUserSessions,
@@ -90,7 +69,6 @@ import {
 import { toEnglishDigits } from '../lib/digits';
 import { getLanguage, tx as txGlobal, useLanguage } from '../lib/i18n';
 import { AdminShardingSection } from './AdminShardingSection';
-import { AdminTrashSection } from './AdminTrashSection';
 import { NumioLogo } from './NumioLogo';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -105,15 +83,11 @@ interface AdminDashboardProps {
 export type AdminTab =
   | 'overview'
   | 'users'
-  | 'moderation'
-  | 'storage'
   | 'sharding'
   | 'health'
   | 'portal'
-  | 'calls'
   | 'sessions'
   | 'settings'
-  | 'trash'
   | 'logs';
 
 interface ConfirmDialogState {
@@ -127,15 +101,11 @@ interface ConfirmDialogState {
 const NAV_ITEMS: Array<{ id: AdminTab; label: string; labelEn: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'نظرة عامة', labelEn: 'Overview', icon: LayoutDashboard },
   { id: 'users', label: 'المستخدمون', labelEn: 'Users', icon: Users },
-  { id: 'moderation', label: 'المحادثات والرسائل', labelEn: 'Chats & Messages', icon: MessageSquare },
-  { id: 'storage', label: 'المرفقات والتخزين', labelEn: 'Attachments & Storage', icon: HardDrive },
   { id: 'sharding', label: 'قواعد البيانات والتوزيع', labelEn: 'Databases & Sharding', icon: Database },
   { id: 'health', label: 'سلامة الأنظمة ومراقبة الأداء', labelEn: 'System Health & Performance', icon: HeartPulse },
   { id: 'portal', label: 'بوابة الدخول', labelEn: 'Login Portal', icon: LogIn },
-  { id: 'calls', label: 'المكالمات والحظر', labelEn: 'Calls & Blocks', icon: PhoneCall },
   { id: 'sessions', label: 'الجلسات النشطة', labelEn: 'Active Sessions', icon: Activity },
   { id: 'settings', label: 'الأرقام والإعدادات', labelEn: 'Numbers & Settings', icon: Settings },
-  { id: 'trash', label: 'المهملات', labelEn: 'Trash', icon: Trash2 },
   { id: 'logs', label: 'سجل العمليات', labelEn: 'Audit Logs', icon: Shield },
 ];
 
@@ -340,25 +310,6 @@ export function AdminDashboard({
   const [generatingCreateNum, setGeneratingCreateNum] = useState(false);
   const [createError, setCreateError] = useState('');
 
-  // Moderation (messages + threads)
-  const [modSubTab, setModSubTab] = useState<'messages' | 'threads'>('messages');
-  const [messages, setMessages] = useState<AdminMessageItem[]>([]);
-  const [msgSearch, setMsgSearch] = useState('');
-  const [msgKind, setMsgKind] = useState('all');
-  const [threads, setThreads] = useState<AdminThreadItem[]>([]);
-  const [threadSearch, setThreadSearch] = useState('');
-  const [modLoading, setModLoading] = useState(false);
-
-  // Storage
-  const [attachments, setAttachments] = useState<AdminAttachmentItem[]>([]);
-  const [storageLoading, setStorageLoading] = useState(false);
-
-  // Calls & Blocks
-  const [callsSubTab, setCallsSubTab] = useState<'calls' | 'blocks'>('calls');
-  const [calls, setCalls] = useState<AdminCallItem[]>([]);
-  const [blocks, setBlocks] = useState<AdminBlockItem[]>([]);
-  const [callsLoading, setCallsLoading] = useState(false);
-
   // Sessions
   const [sessions, setSessions] = useState<AdminSessionItem[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
@@ -384,21 +335,6 @@ export function AdminDashboard({
   // Audit logs
   const [logs, setLogs] = useState<AdminAuditLog[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
-
-  // Trash archive
-  const [trashItems, setTrashItems] = useState<AdminTrashItem[]>([]);
-  const [trashUsers, setTrashUsers] = useState<AdminTrashUserSummary[]>([]);
-  const [trashCounts, setTrashCounts] = useState({
-    total: 0,
-    messages: 0,
-    threads: 0,
-    calls: 0,
-    usersCount: 0,
-  });
-  const [trashLoading, setTrashLoading] = useState(false);
-  const [trashOwnerFilter, setTrashOwnerFilter] = useState<string>('all');
-  const [trashTypeFilter, setTrashTypeFilter] = useState<'all' | AdminTrashItemType>('all');
-  const [trashSearch, setTrashSearch] = useState<string>('');
 
   // Confirm Dialog
   const [confirmState, setConfirmState] = useState<ConfirmDialogState | null>(null);
@@ -458,55 +394,6 @@ export function AdminDashboard({
     }
   }, [authToken, userSearch, userStatusFilter, usersPage, showToast]);
 
-  const loadModeration = useCallback(async () => {
-    setModLoading(true);
-    try {
-      if (modSubTab === 'messages') {
-        const list = await fetchAdminMessages(authToken, {
-          search: msgSearch.trim() || undefined,
-          kind: msgKind !== 'all' ? msgKind : undefined,
-        });
-        setMessages(list);
-      } else {
-        const list = await fetchAdminThreads(authToken, threadSearch.trim());
-        setThreads(list);
-      }
-    } catch (err) {
-      showToast(err instanceof ApiError ? err.message : txGlobal('تعذر جلب بيانات المحادثات.', 'Could not load chats data.'), 'err');
-    } finally {
-      setModLoading(false);
-    }
-  }, [authToken, modSubTab, msgSearch, msgKind, threadSearch, showToast]);
-
-  const loadStorage = useCallback(async () => {
-    setStorageLoading(true);
-    try {
-      const list = await fetchAdminAttachments(authToken);
-      setAttachments(list);
-    } catch (err) {
-      showToast(err instanceof ApiError ? err.message : txGlobal('تعذر جلب المرفقات.', 'Could not load attachments.'), 'err');
-    } finally {
-      setStorageLoading(false);
-    }
-  }, [authToken, showToast]);
-
-  const loadCallsAndBlocks = useCallback(async () => {
-    setCallsLoading(true);
-    try {
-      if (callsSubTab === 'calls') {
-        const list = await fetchAdminCalls(authToken);
-        setCalls(list);
-      } else {
-        const list = await fetchAdminBlocks(authToken);
-        setBlocks(list);
-      }
-    } catch (err) {
-      showToast(err instanceof ApiError ? err.message : txGlobal('تعذر جلب السجل.', 'Could not load records.'), 'err');
-    } finally {
-      setCallsLoading(false);
-    }
-  }, [authToken, callsSubTab, showToast]);
-
   const loadSessions = useCallback(async () => {
     setSessionsLoading(true);
     try {
@@ -531,61 +418,20 @@ export function AdminDashboard({
     }
   }, [authToken, showToast]);
 
-  const loadTrash = useCallback(async () => {
-    setTrashLoading(true);
-    try {
-      const data = await fetchAdminTrash(authToken, {
-        owner: trashOwnerFilter,
-        type: trashTypeFilter,
-        q: trashSearch,
-      });
-      setTrashItems(data.items);
-      setTrashUsers(data.users);
-      setTrashCounts(data.counts);
-      if (
-        trashOwnerFilter !== 'all' &&
-        !data.users.some((u) => u.ownerNumioNumber === trashOwnerFilter)
-      ) {
-        setTrashOwnerFilter('all');
-      }
-    } catch (err) {
-      showToast(err instanceof ApiError ? err.message : txGlobal('تعذر جلب قسم المهملات.', 'Could not load trash.'), 'err');
-    } finally {
-      setTrashLoading(false);
-    }
-  }, [authToken, trashOwnerFilter, trashTypeFilter, trashSearch, showToast]);
-
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
 
   useEffect(() => {
     if (activeTab === 'users') void loadUsers();
-    if (activeTab === 'moderation') void loadModeration();
-    if (activeTab === 'storage') void loadStorage();
-    if (activeTab === 'calls') void loadCallsAndBlocks();
     if (activeTab === 'sessions') void loadSessions();
-    if (activeTab === 'trash') void loadTrash();
     if (activeTab === 'logs') void loadLogs();
-  }, [
-    activeTab,
-    loadUsers,
-    loadModeration,
-    loadStorage,
-    loadCallsAndBlocks,
-    loadSessions,
-    loadTrash,
-    loadLogs,
-  ]);
+  }, [activeTab, loadUsers, loadSessions, loadLogs]);
 
   const refreshActiveTab = () => {
     void loadOverview();
     if (activeTab === 'users') void loadUsers();
-    if (activeTab === 'moderation') void loadModeration();
-    if (activeTab === 'storage') void loadStorage();
-    if (activeTab === 'calls') void loadCallsAndBlocks();
     if (activeTab === 'sessions') void loadSessions();
-    if (activeTab === 'trash') void loadTrash();
     if (activeTab === 'logs') void loadLogs();
   };
 
@@ -1592,468 +1438,6 @@ export function AdminDashboard({
             </div>
           )}
 
-          {/* 3. MODERATION */}
-          {activeTab === 'moderation' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E4E8EE] bg-white p-3.5">
-                <div className="flex items-center gap-1 rounded-lg bg-[#F5F7FA] p-1">
-                  <button
-                    type="button"
-                    onClick={() => setModSubTab('messages')}
-                    className={`rounded-md px-3 py-1.5 text-[12.5px] font-medium ${
-                      modSubTab === 'messages' ? 'bg-white text-[#0D1117] shadow-xs' : 'text-[#525D6A]'
-                    }`}
-                  >
-                    {tx('الرسائل', 'Messages')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setModSubTab('threads')}
-                    className={`rounded-md px-3 py-1.5 text-[12.5px] font-medium ${
-                      modSubTab === 'threads' ? 'bg-white text-[#0D1117] shadow-xs' : 'text-[#525D6A]'
-                    }`}
-                  >
-                    {tx('المحادثات', 'Chats')}
-                  </button>
-                </div>
-
-                {modSubTab === 'messages' ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void loadModeration();
-                      }}
-                      className="relative"
-                    >
-                      <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#687382]" />
-                      <input
-                        type="text"
-                        value={msgSearch}
-                        onChange={(e) => setMsgSearch(e.target.value)}
-                        placeholder={tx('بحث في نص الرسائل أو الرقم...', 'Search message text or number...')}
-                        className="h-8.5 w-56 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pe-3 ps-8 text-[12.5px] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
-                      />
-                    </form>
-                    <select
-                      value={msgKind}
-                      onChange={(e) => setMsgKind(e.target.value)}
-                      aria-label={tx('نوع الرسالة', 'Message type')}
-                      className="h-8.5 rounded-lg border border-[#DCE2EA] bg-white px-2.5 text-[12.5px] text-[#0D1117]"
-                    >
-                      <option value="all">{tx('جميع الأنواع', 'All types')}</option>
-                      <option value="text">{tx('نص فقط', 'Text only')}</option>
-                      <option value="image">{tx('صور', 'Images')}</option>
-                      <option value="file">{tx('ملفات', 'Files')}</option>
-                      <option value="audio">{tx('صوتيات', 'Audio')}</option>
-                      <option value="deleted">{tx('محذوفة', 'Deleted')}</option>
-                    </select>
-                  </div>
-                ) : (
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void loadModeration();
-                    }}
-                    className="relative"
-                  >
-                    <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#687382]" />
-                    <input
-                      type="text"
-                      value={threadSearch}
-                      onChange={(e) => setThreadSearch(e.target.value)}
-                      placeholder={tx('بحث باسم المحادثة أو الرقم...', 'Search chat name or number...')}
-                      className="h-8.5 w-60 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pe-3 ps-8 text-[12.5px] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
-                    />
-                  </form>
-                )}
-              </div>
-
-              <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
-                {modSubTab === 'messages' ? (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-start text-[12.5px]">
-                      <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
-                        <tr>
-                          <th className="px-4 py-2.5 font-medium">{tx('المرسل / الطرف', 'Sender / Peer')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('المحتوى', 'Content')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('المرفق', 'Attachment')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('التاريخ', 'Date')}</th>
-                          <th className="px-4 py-2.5 text-end font-medium">{tx('إجراء', 'Action')}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#EEF1F5]">
-                        {messages.map((m) => (
-                          <tr key={m.id} className="hover:bg-[#FAFBFD]">
-                            <td className="px-4 py-2.5">
-                              <p className="font-medium text-[#0D1117] tabular-nums" dir="ltr">
-                                {m.ownerNumber}
-                              </p>
-                              <p className="text-[11px] text-[#687382]">{m.threadName}</p>
-                            </td>
-                            <td className="max-w-[360px] px-4 py-2.5">
-                              {m.deletedForAll ? (
-                                <span className="italic text-[#687382]">{tx('تم حذف هذه الرسالة', 'This message was deleted')}</span>
-                              ) : (
-                                <p className="truncate text-[#0D1117]">{m.body || '—'}</p>
-                              )}
-                            </td>
-                            <td className="px-4 py-2.5 text-[11.5px] text-[#525D6A]">
-                              {m.attKind ? `${m.attKind}: ${m.attName || ''}` : '—'}
-                            </td>
-                            <td className="px-4 py-2.5 text-[#687382] tabular-nums">
-                              {formatDateTime(m.createdAt)}
-                            </td>
-                            <td className="px-4 py-2.5 text-end">
-                              {!m.deletedForAll && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setConfirmState({
-                                      title: tx('حذف الرسالة لدى الجميع', 'Delete message for everyone'),
-                                      description: tx('سيتم إخفاء محتوى هذه الرسالة لدى جميع الأطراف بشكل دائم.', 'This message will be permanently hidden for all participants.'),
-                                      confirmLabel: tx('حذف الرسالة', 'Delete message'),
-                                      danger: true,
-                                      onConfirm: async () => {
-                                        await deleteAdminMessage(authToken, m.id);
-                                        showToast(tx('تم حذف الرسالة بنجاح.', 'Message deleted successfully.'));
-                                        void loadModeration();
-                                        void loadOverview();
-                                      },
-                                    })
-                                  }
-                                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#F0D4D1] text-[#C0362C] hover:bg-[#FFF5F4]"
-                                  title={tx('حذف الرسالة', 'Delete message')}
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                        {!modLoading && messages.length === 0 && (
-                          <tr>
-                            <td colSpan={5} className="px-4 py-10 text-center text-[#687382]">
-                              {tx('لا توجد رسائل مطابقة', 'No matching messages')}
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-start text-[12.5px]">
-                      <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
-                        <tr>
-                          <th className="px-4 py-2.5 font-medium">{tx('المحادثة', 'Chat')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('المالك', 'Owner')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('الطرف الآخر', 'Peer')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('الرسائل', 'Messages')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('آخر رسالة', 'Last message')}</th>
-                          <th className="px-4 py-2.5 text-end font-medium">{tx('إجراء', 'Action')}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#EEF1F5]">
-                        {threads.map((t) => (
-                          <tr key={t.id} className="hover:bg-[#FAFBFD]">
-                            <td className="px-4 py-2.5 font-medium text-[#0D1117]">
-                              <span className="inline-flex items-center gap-1.5">
-                                {t.name}
-                                {t.hasPin && <Pin className="h-3 w-3 text-[#1D63ED]" />}
-                              </span>
-                            </td>
-                            <td className="px-4 py-2.5 text-[#525D6A] tabular-nums" dir="ltr">
-                              {t.ownerNumber}
-                            </td>
-                            <td className="px-4 py-2.5 text-[#525D6A] tabular-nums" dir="ltr">
-                              {t.peerNumber || '—'}
-                            </td>
-                            <td className="px-4 py-2.5 text-[#0D1117] tabular-nums">{t.messagesCount}</td>
-                            <td className="px-4 py-2.5 text-[#687382] tabular-nums">
-                              {formatDateTime(t.lastMessageAt || t.createdAt)}
-                            </td>
-                            <td className="px-4 py-2.5 text-end">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setConfirmState({
-                                    title: tx('حذف المحادثة نهائياً', 'Delete chat permanently'),
-                                    description: tx(`سيتم حذف المحادثة "${t.name}" وجميع رسائلها لدى مالكها.`, `Chat "${t.name}" and all its messages will be deleted for its owner.`),
-                                    confirmLabel: tx('حذف المحادثة', 'Delete chat'),
-                                    danger: true,
-                                    onConfirm: async () => {
-                                      await deleteAdminThread(authToken, t.id);
-                                      showToast(tx('تم حذف المحادثة.', 'Chat deleted.'));
-                                      void loadModeration();
-                                      void loadOverview();
-                                    },
-                                  })
-                                }
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#F0D4D1] text-[#C0362C] hover:bg-[#FFF5F4]"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                        {!modLoading && threads.length === 0 && (
-                          <tr>
-                            <td colSpan={6} className="px-4 py-10 text-center text-[#687382]">
-                              {tx('لا توجد محادثات مطابقة', 'No matching chats')}
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* 4. STORAGE */}
-          {activeTab === 'storage' && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {[
-                  { label: tx('الصور', 'Images'), value: stats?.imagesCount ?? 0, icon: ImageIcon, tone: 'text-[#1D63ED] bg-[#EEF4FF]' },
-                  { label: tx('الملفات', 'Files'), value: stats?.filesCount ?? 0, icon: FileText, tone: 'text-[#0F766E] bg-[#ECFDF5]' },
-                  { label: tx('الصوتيات', 'Audio'), value: stats?.audioCount ?? 0, icon: FileAudio, tone: 'text-[#5B21B6] bg-[#F5F3FF]' },
-                  { label: tx('إجمالي الحجم', 'Total Size'), value: formatBytes(stats?.totalAttachmentBytes ?? 0), icon: HardDrive, tone: 'text-[#0D1117] bg-[#F1F5F9]', raw: true },
-                ].map((c) => {
-                  const Icon = c.icon;
-                  return (
-                    <div key={c.label} className="rounded-xl border border-[#E4E8EE] bg-white p-3.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[12px] text-[#525D6A]">{c.label}</span>
-                        <span className={`inline-flex h-7 w-7 items-center justify-center rounded-lg ${c.tone}`}>
-                          <Icon className="h-3.5 w-3.5" />
-                        </span>
-                      </div>
-                      <p className="mt-2 text-[20px] font-bold text-[#0D1117] tabular-nums">
-                        {c.raw ? c.value : Number(c.value).toLocaleString('en-US')}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-start text-[12.5px]">
-                    <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
-                      <tr>
-                        <th className="px-4 py-2.5 font-medium">{tx('الملف', 'File')}</th>
-                        <th className="px-4 py-2.5 font-medium">{tx('النوع', 'Type')}</th>
-                        <th className="px-4 py-2.5 font-medium">{tx('الحجم', 'Size')}</th>
-                        <th className="px-4 py-2.5 font-medium">{tx('المالك', 'Owner')}</th>
-                        <th className="px-4 py-2.5 font-medium">{tx('التاريخ', 'Date')}</th>
-                        <th className="px-4 py-2.5 text-end font-medium">{tx('حذف', 'Delete')}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#EEF1F5]">
-                      {attachments.map((att) => (
-                        <tr key={att.id} className="hover:bg-[#FAFBFD]">
-                          <td className="max-w-[260px] truncate px-4 py-2.5 font-medium text-[#0D1117]" dir="auto">
-                            {att.name}
-                          </td>
-                          <td className="px-4 py-2.5 text-[#525D6A]">{att.kind}</td>
-                          <td className="px-4 py-2.5 text-[#0D1117] tabular-nums" dir="ltr">
-                            {formatBytes(att.sizeBytes)}
-                          </td>
-                          <td className="px-4 py-2.5 text-[#525D6A] tabular-nums" dir="ltr">
-                            {att.ownerNumber}
-                          </td>
-                          <td className="px-4 py-2.5 text-[#687382] tabular-nums">
-                            {formatDateTime(att.createdAt)}
-                          </td>
-                          <td className="px-4 py-2.5 text-end">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setConfirmState({
-                                  title: tx('حذف المرفق نهائياً', 'Delete attachment permanently'),
-                                  description: tx(`سيتم حذف "${att.name}" من قاعدة البيانات بشكل دائم.`, `"${att.name}" will be permanently deleted from the database.`),
-                                  confirmLabel: tx('حذف المرفق', 'Delete attachment'),
-                                  danger: true,
-                                  onConfirm: async () => {
-                                    await deleteAdminAttachment(authToken, att.id);
-                                    showToast(tx('تم حذف المرفق بنجاح.', 'Attachment deleted successfully.'));
-                                    void loadStorage();
-                                    void loadOverview();
-                                  },
-                                })
-                              }
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#F0D4D1] text-[#C0362C] hover:bg-[#FFF5F4]"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                      {!storageLoading && attachments.length === 0 && (
-                        <tr>
-                          <td colSpan={6} className="px-4 py-10 text-center text-[#687382]">
-                            {tx('لا توجد مرفقات مخزنة حالياً', 'No stored attachments yet')}
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 5. CALLS & BLOCKS */}
-          {activeTab === 'calls' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between rounded-xl border border-[#E4E8EE] bg-white p-3.5">
-                <div className="flex items-center gap-1 rounded-lg bg-[#F5F7FA] p-1">
-                  <button
-                    type="button"
-                    onClick={() => setCallsSubTab('calls')}
-                    className={`rounded-md px-3 py-1.5 text-[12.5px] font-medium ${
-                      callsSubTab === 'calls' ? 'bg-white text-[#0D1117] shadow-xs' : 'text-[#525D6A]'
-                    }`}
-                  >
-                    {tx('سجل المكالمات', 'Call log')} ({stats?.totalCalls ?? 0})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCallsSubTab('blocks')}
-                    className={`rounded-md px-3 py-1.5 text-[12.5px] font-medium ${
-                      callsSubTab === 'blocks' ? 'bg-white text-[#0D1117] shadow-xs' : 'text-[#525D6A]'
-                    }`}
-                  >
-                    {tx('عمليات الحظر', 'Blocks')} ({stats?.totalBlocks ?? 0})
-                  </button>
-                </div>
-              </div>
-
-              <div className="overflow-hidden rounded-xl border border-[#E4E8EE] bg-white">
-                {callsSubTab === 'calls' ? (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-start text-[12.5px]">
-                      <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
-                        <tr>
-                          <th className="px-4 py-2.5 font-medium">{tx('النوع', 'Type')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('المتصل', 'Caller')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('المستقبل', 'Recipient')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('الحالة', 'Status')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('المدة', 'Duration')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('التاريخ', 'Date')}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#EEF1F5]">
-                        {calls.map((c) => {
-                          const st = callStatusLabel(c.status);
-                          return (
-                            <tr key={c.id} className="hover:bg-[#FAFBFD]">
-                              <td className="px-4 py-2.5">
-                                <span className="inline-flex items-center gap-1.5 text-[#0D1117]">
-                                  {c.callType === 'video' ? (
-                                    <Video className="h-3.5 w-3.5 text-[#1D63ED]" />
-                                  ) : (
-                                    <Phone className="h-3.5 w-3.5 text-[#0F766E]" />
-                                  )}
-                                  {c.callType === 'video' ? tx('فيديو', 'Video') : tx('صوتية', 'Audio')}
-                                </span>
-                              </td>
-                              <td className="px-4 py-2.5 font-medium text-[#0D1117] tabular-nums" dir="ltr">
-                                {c.callerNumber}
-                              </td>
-                              <td className="px-4 py-2.5 font-medium text-[#0D1117] tabular-nums" dir="ltr">
-                                {c.calleeNumber}
-                              </td>
-                              <td className="px-4 py-2.5">
-                                <span className={`rounded px-2 py-0.5 text-[11px] font-medium ${st.tone}`}>
-                                  {st.text}
-                                </span>
-                              </td>
-                              <td className="px-4 py-2.5 text-[#525D6A] tabular-nums" dir="ltr">
-                                {formatDuration(c.durationSec)}
-                              </td>
-                              <td className="px-4 py-2.5 text-[#687382] tabular-nums">
-                                {formatDateTime(c.createdAt)}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                        {!callsLoading && calls.length === 0 && (
-                          <tr>
-                            <td colSpan={6} className="px-4 py-10 text-center text-[#687382]">
-                              {tx('لا توجد مكالمات مسجلة بعد', 'No recorded calls yet')}
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-start text-[12.5px]">
-                      <thead className="border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11.5px] text-[#687382]">
-                        <tr>
-                          <th className="px-4 py-2.5 font-medium">{tx('الحاظر', 'Blocker')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('المحظور', 'Blocked')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('ملاحظة', 'Note')}</th>
-                          <th className="px-4 py-2.5 font-medium">{tx('التاريخ', 'Date')}</th>
-                          <th className="px-4 py-2.5 text-end font-medium">{tx('إلغاء', 'Action')}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#EEF1F5]">
-                        {blocks.map((b) => (
-                          <tr key={b.id} className="hover:bg-[#FAFBFD]">
-                            <td className="px-4 py-2.5 font-medium text-[#0D1117] tabular-nums" dir="ltr">
-                              {b.blockerNumber}
-                            </td>
-                            <td className="px-4 py-2.5 font-medium text-[#B42318] tabular-nums" dir="ltr">
-                              {b.blockedNumber}
-                            </td>
-                            <td className="px-4 py-2.5 text-[#525D6A]">{b.label || '—'}</td>
-                            <td className="px-4 py-2.5 text-[#687382] tabular-nums">
-                              {formatDateTime(b.createdAt)}
-                            </td>
-                            <td className="px-4 py-2.5 text-end">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setConfirmState({
-                                    title: tx('إلغاء الحظر', 'Unblock user'),
-                                    description: tx(`إزالة الحظر بين ${b.blockerNumber} و ${b.blockedNumber}؟`, `Remove block between ${b.blockerNumber} and ${b.blockedNumber}?`),
-                                    confirmLabel: tx('إزالة الحظر', 'Remove block'),
-                                    onConfirm: async () => {
-                                      await deleteAdminBlock(authToken, b.id);
-                                      showToast(tx('تم رفع الحظر.', 'Block removed.'));
-                                      void loadCallsAndBlocks();
-                                      void loadOverview();
-                                    },
-                                  })
-                                }
-                                className="rounded-lg border border-[#DCE2EA] px-2.5 py-1 text-[11.5px] font-medium text-[#0D1117] hover:bg-[#F5F7FA]"
-                              >
-                                {tx('رفع الحظر', 'Unblock')}
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                        {!callsLoading && blocks.length === 0 && (
-                          <tr>
-                            <td colSpan={5} className="px-4 py-10 text-center text-[#687382]">
-                              {tx('لا توجد عمليات حظر حالياً', 'No blocks currently')}
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
           {/* 6. SESSIONS */}
           {activeTab === 'sessions' && (
             <div className="space-y-4">
@@ -2483,43 +1867,6 @@ export function AdminDashboard({
             </div>
           )}
 
-          {activeTab === 'trash' && (
-            <AdminTrashSection
-              authToken={authToken}
-              items={trashItems}
-              users={trashUsers}
-              counts={trashCounts}
-              loading={trashLoading}
-              ownerFilter={trashOwnerFilter}
-              typeFilter={trashTypeFilter}
-              searchQuery={trashSearch}
-              onOwnerFilterChange={setTrashOwnerFilter}
-              onTypeFilterChange={setTrashTypeFilter}
-              onSearchQueryChange={setTrashSearch}
-              onRefresh={() => void loadTrash()}
-              onDeleteItem={async (id) => {
-                await deleteAdminTrashItem(authToken, id);
-                showToast(tx('تم حذف العنصر نهائياً من المهملات.', 'Item permanently deleted from trash.'));
-                await loadTrash();
-              }}
-              onClearUser={async (ownerNumioNumber) => {
-                const res = await clearAdminTrash(authToken, { owner: ownerNumioNumber });
-                showToast(tx(`تم حذف ${res.deletedCount} عنصر نهائياً.`, `Permanently deleted ${res.deletedCount} item(s).`));
-                if (trashOwnerFilter === ownerNumioNumber) setTrashOwnerFilter('all');
-                await loadTrash();
-                return res.deletedCount;
-              }}
-              onClearAll={async () => {
-                const res = await clearAdminTrash(authToken, { all: true });
-                showToast(tx(`تم إفراغ المهملات (${res.deletedCount} عنصر).`, `Trash emptied (${res.deletedCount} item(s)).`));
-                setTrashOwnerFilter('all');
-                await loadTrash();
-                return res.deletedCount;
-              }}
-              onRequestConfirm={(state) => setConfirmState(state)}
-              onToast={showToast}
-            />
-          )}
         </main>
       </div>
 
