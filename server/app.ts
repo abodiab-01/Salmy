@@ -6149,6 +6149,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   app.delete('/api/admin/trash', requireAdmin, async (req: Request, res: Response) => {
     const rawOwner = String(req.query.owner ?? '').trim();
+    const rawType = String(req.query.type ?? '').trim();
+    const typeFilter: '' | AdminTrashItemType =
+      rawType === 'message' || rawType === 'thread' || rawType === 'call' ? rawType : '';
     const clearAll = String(req.query.all ?? '') === 'true';
 
     try {
@@ -6167,17 +6170,35 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         }
         const delRes = await storage.queryAll(
           'panel_data',
-          (sql) => sql`
-            DELETE FROM admin_trash
-            WHERE owner_numio_number = ${ownerNum}
-            RETURNING id
-          `,
+          (sql) =>
+            typeFilter
+              ? sql`
+                  DELETE FROM admin_trash
+                  WHERE owner_numio_number = ${ownerNum}
+                    AND item_type = ${typeFilter}
+                  RETURNING id
+                `
+              : sql`
+                  DELETE FROM admin_trash
+                  WHERE owner_numio_number = ${ownerNum}
+                  RETURNING id
+                `,
           { strict: true, kind: 'write' }
         );
         const deletedIds = delRes.results.flatMap((r) => r.value.map((row) => String(row.id)));
+        await Promise.all(
+          deletedIds.map((id) =>
+            storage.getRegistry().markDeleted('panel_data', 'admin_trash', id).catch(() => {})
+          )
+        );
         await writeAdminAuditLog({
           actorLabel: adminActorLabel(req),
-          action: 'تفريغ مهملات مستخدم',
+          action:
+            typeFilter === 'call'
+              ? 'إفراغ سجل المكالمات المحذوفة لمستخدم'
+              : typeFilter === 'message'
+                ? 'إفراغ الرسائل المحذوفة لمستخدم'
+                : 'تفريغ مهملات مستخدم',
           target: ownerNum,
           details: `عدد العناصر المحذوفة نهائياً: ${deletedIds.length}`,
         });
@@ -6188,13 +6209,19 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       if (clearAll) {
         const delRes = await storage.queryAll(
           'panel_data',
-          (sql) => sql`DELETE FROM admin_trash RETURNING id`,
+          (sql) =>
+            typeFilter
+              ? sql`DELETE FROM admin_trash WHERE item_type = ${typeFilter} RETURNING id`
+              : sql`DELETE FROM admin_trash RETURNING id`,
           { strict: true, kind: 'write' }
         );
         const deletedCount = delRes.results.reduce((acc, r) => acc + r.value.length, 0);
         await writeAdminAuditLog({
           actorLabel: adminActorLabel(req),
-          action: 'إفراغ سلة المهملات بالكامل',
+          action:
+            typeFilter === 'call'
+              ? 'إفراغ سجل المكالمات المحذوفة بالكامل'
+              : 'إفراغ سلة المهملات بالكامل',
           target: 'all',
           details: `عدد العناصر المحذوفة نهائياً: ${deletedCount}`,
         });

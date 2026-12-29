@@ -18,6 +18,7 @@ import {
   AdminTrashItem,
   AdminViewOnceItem,
   ApiError,
+  clearAdminTrash,
   deleteAdminAttachment,
   deleteAdminTrashItem,
   fetchAdminTrash,
@@ -35,9 +36,10 @@ interface SecurityNotesModalProps {
   onNotify?: (message: string) => void;
 }
 
-type SecurityNotesTab = 'deleted' | 'viewOnce';
+type SecurityNotesTab = 'deleted' | 'viewOnce' | 'calls';
 type ScopeFilter = 'all' | 'everyone' | 'me';
 type ViewOnceFilter = 'all' | 'opened' | 'unopened' | 'deleted';
+type CallFilter = 'all' | 'audio' | 'video' | 'missed';
 
 interface DeletedAttachmentMeta {
   id?: string;
@@ -227,26 +229,35 @@ export function SecurityNotesModal({
   const [tab, setTab] = useState<SecurityNotesTab>('deleted');
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>('all');
   const [viewOnceFilter, setViewOnceFilter] = useState<ViewOnceFilter>('all');
+  const [callFilter, setCallFilter] = useState<CallFilter>('all');
   const [search, setSearch] = useState('');
   const [items, setItems] = useState<AdminTrashItem[]>([]);
   const [viewOnceItems, setViewOnceItems] = useState<AdminViewOnceItem[]>([]);
+  const [deletedCalls, setDeletedCalls] = useState<AdminTrashItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletingViewOnceId, setDeletingViewOnceId] = useState<string | null>(null);
+  const [clearingCalls, setClearingCalls] = useState(false);
+  const [confirmClearCalls, setConfirmClearCalls] = useState(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [trashRes, viewOnceRes] = await Promise.all([
+      const [trashRes, callsRes, viewOnceRes] = await Promise.all([
         fetchAdminTrash(authToken, {
           owner: targetNumioNumber,
           type: 'message',
         }),
+        fetchAdminTrash(authToken, {
+          owner: targetNumioNumber,
+          type: 'call',
+        }),
         fetchAdminViewOnceAttachments(authToken, targetNumioNumber),
       ]);
       setItems(trashRes.items);
+      setDeletedCalls(callsRes.items);
       setViewOnceItems(viewOnceRes);
     } catch (err) {
       setError(
@@ -261,6 +272,7 @@ export function SecurityNotesModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    setConfirmClearCalls(false);
     void loadAll();
   }, [isOpen, loadAll]);
 
@@ -288,6 +300,52 @@ export function SecurityNotesModal({
       );
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleDeleteCallItem = async (id: string) => {
+    if (deletingId) return;
+    setDeletingId(id);
+    try {
+      await deleteAdminTrashItem(authToken, id);
+      setDeletedCalls((prev) => prev.filter((item) => item.id !== id));
+      onNotify?.(tx('تم حذف سجل المكالمة نهائياً.', 'Deleted call record removed.'));
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر حذف سجل المكالمة.', 'Could not delete call record.')
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleClearDeletedCalls = async () => {
+    if (clearingCalls || deletedCalls.length === 0) return;
+    setClearingCalls(true);
+    setError('');
+    try {
+      const { deletedCount } = await clearAdminTrash(authToken, {
+        owner: targetNumioNumber,
+        type: 'call',
+      });
+      setDeletedCalls([]);
+      setConfirmClearCalls(false);
+      onNotify?.(
+        tx(
+          `تم إفراغ قائمة المكالمات المحذوفة (${deletedCount}).`,
+          `Deleted calls list cleared (${deletedCount}).`
+        )
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : tx('تعذر إفراغ قائمة المكالمات المحذوفة.', 'Could not clear deleted calls list.')
+      );
+    } finally {
+      setClearingCalls(false);
     }
   };
 
@@ -367,6 +425,46 @@ export function SecurityNotesModal({
     });
   }, [viewOnceItems, viewOnceFilter, search]);
 
+  const callCounts = useMemo(() => {
+    let audio = 0;
+    let video = 0;
+    let missed = 0;
+    for (const item of deletedCalls) {
+      const callType = String(item.payload?.callType ?? 'audio');
+      const status = String(item.payload?.status ?? '');
+      if (callType === 'video') video += 1;
+      else audio += 1;
+      if (status === 'missed' || status === 'declined' || status === 'busy' || status === 'cancelled') {
+        missed += 1;
+      }
+    }
+    return { total: deletedCalls.length, audio, video, missed };
+  }, [deletedCalls]);
+
+  const filteredCalls = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return deletedCalls.filter((item) => {
+      const callType = String(item.payload?.callType ?? 'audio');
+      const status = String(item.payload?.status ?? '');
+      if (callFilter === 'audio' && callType !== 'audio') return false;
+      if (callFilter === 'video' && callType !== 'video') return false;
+      if (
+        callFilter === 'missed' &&
+        status !== 'missed' &&
+        status !== 'declined' &&
+        status !== 'busy' &&
+        status !== 'cancelled'
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = [item.title, item.peerName ?? '', item.peerNumioNumber ?? '', status, callType]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [deletedCalls, callFilter, search]);
+
   if (!isOpen) return null;
 
   return (
@@ -428,11 +526,11 @@ export function SecurityNotesModal({
         </div>
 
         {/* Section Tabs */}
-        <div className="flex shrink-0 items-center gap-5 border-b border-[#E2E8F0] px-4 dark:border-white/10 sm:px-5">
+        <div className="flex shrink-0 items-center gap-4 overflow-x-auto border-b border-[#E2E8F0] px-4 dark:border-white/10 sm:gap-5 sm:px-5">
           <button
             type="button"
             onClick={() => setTab('deleted')}
-            className={`relative -mb-px inline-flex items-center gap-1.5 border-b-2 py-2.5 text-[12.5px] transition-colors ${
+            className={`relative -mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 py-2.5 text-[12.5px] transition-colors ${
               tab === 'deleted'
                 ? 'border-[#1D63ED] font-bold text-[#0D1117] dark:text-white'
                 : 'border-transparent font-medium text-[#64748B] hover:text-[#0D1117] dark:text-[#94A3B8] dark:hover:text-white'
@@ -458,6 +556,25 @@ export function SecurityNotesModal({
             <span>{tx('مرفقات مرة واحدة فقط', 'View-Once Attachments')}</span>
             <span className="font-id rounded-full bg-[#EFF4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]">
               {viewOnceCounts.total}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmClearCalls(false);
+              setTab('calls');
+            }}
+            className={`relative -mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 py-2.5 text-[12.5px] transition-colors ${
+              tab === 'calls'
+                ? 'border-[#1D63ED] font-bold text-[#0D1117] dark:text-white'
+                : 'border-transparent font-medium text-[#64748B] hover:text-[#0D1117] dark:text-[#94A3B8] dark:hover:text-white'
+            }`}
+          >
+            <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{tx('المكالمات المحذوفة', 'Deleted Calls')}</span>
+            <span className="font-id rounded-full bg-[#EFF4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]">
+              {callCounts.total}
             </span>
           </button>
         </div>
@@ -652,6 +769,208 @@ export function SecurityNotesModal({
                           {originalCreatedAt && (
                             <span>
                               {tx('وقت الرسالة:', 'Sent:')}{' '}
+                              {formatDateTime(originalCreatedAt, locale)}
+                            </span>
+                          )}
+                          <span>
+                            {tx('وقت الحذف:', 'Deleted:')}{' '}
+                            {formatDateTime(item.deletedAt, locale)}
+                          </span>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : tab === 'calls' ? (
+            <div className="space-y-3">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {([
+                    { id: 'all', label: tx(`الكل (${callCounts.total})`, `All (${callCounts.total})`) },
+                    { id: 'audio', label: tx(`صوتية (${callCounts.audio})`, `Audio (${callCounts.audio})`) },
+                    { id: 'video', label: tx(`فيديو (${callCounts.video})`, `Video (${callCounts.video})`) },
+                    { id: 'missed', label: tx(`فائتة/ملغاة (${callCounts.missed})`, `Missed/Ended (${callCounts.missed})`) },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setCallFilter(opt.id)}
+                      className={`h-7 rounded-lg px-2.5 text-[11.5px] font-medium transition-colors ${
+                        callFilter === opt.id
+                          ? 'bg-[#1D63ED] text-white'
+                          : 'bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] dark:bg-white/[0.06] dark:text-[#CBD5E1] dark:hover:bg-white/[0.1]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 sm:w-48">
+                    <Search
+                      className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="text"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder={tx('بحث في المكالمات...', 'Search calls...')}
+                      className="h-8 w-full rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] pe-3 ps-8 text-[12px] text-[#0D1117] focus:border-[#1D63ED] focus:bg-white focus:outline-none dark:border-white/12 dark:bg-white/[0.06] dark:text-white"
+                    />
+                  </div>
+
+                  {deletedCalls.length > 0 && !confirmClearCalls && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearCalls(true)}
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[#F0D4D1] bg-[#FFF5F4] px-2.5 text-[11.5px] font-semibold text-[#B42318] transition-colors hover:bg-[#FEE4E2] dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 dark:hover:bg-red-500/20"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tx('إفراغ القائمة', 'Clear list')}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {confirmClearCalls && deletedCalls.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F0D4D1] bg-[#FFF5F4] px-3.5 py-2.5 text-[12px] text-[#7A271A] dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
+                  <span>
+                    {tx(
+                      `هل تريد إفراغ جميع سجلات المكالمات المحذوفة (${deletedCalls.length}) نهائياً؟`,
+                      `Permanently clear all ${deletedCalls.length} deleted call records?`
+                    )}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={clearingCalls}
+                      onClick={() => void handleClearDeletedCalls()}
+                      className="h-7 rounded-lg bg-[#B42318] px-3 text-[11.5px] font-semibold text-white hover:bg-[#912018] disabled:opacity-50"
+                    >
+                      {clearingCalls ? tx('جاري الإفراغ...', 'Clearing...') : tx('تأكيد الإفراغ', 'Confirm clear')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clearingCalls}
+                      onClick={() => setConfirmClearCalls(false)}
+                      className="h-7 rounded-lg border border-[#DCE2EA] bg-white px-2.5 text-[11.5px] font-medium text-[#334155] hover:bg-[#F1F5F9] dark:border-white/15 dark:bg-white/[0.06] dark:text-white"
+                    >
+                      {tx('إلغاء', 'Cancel')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {loading && deletedCalls.length === 0 ? (
+                <p className="py-12 text-center text-[12.5px] text-[#64748B] dark:text-[#94A3B8]">
+                  {tx('جاري تحميل سجل المكالمات المحذوفة...', 'Loading deleted calls log...')}
+                </p>
+              ) : filteredCalls.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#CBD5E1] px-5 py-12 text-center dark:border-white/15">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[#DCE6FA] bg-[#EFF4FF] text-[#1D63ED] dark:border-[#1D63ED]/30 dark:bg-[#1D63ED]/15 dark:text-[#60A5FA]">
+                    <Phone className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <h3 className="mt-3 text-[14px] font-bold text-[#0D1117] dark:text-white">
+                    {tx('لا توجد مكالمات محذوفة', 'No deleted calls')}
+                  </h3>
+                  <p className="mx-auto mt-1.5 max-w-[420px] text-[12.5px] leading-relaxed text-[#64748B] dark:text-[#94A3B8]">
+                    {tx(
+                      'عند قيام المستخدم بمسح سجل المكالمات ستظهر هنا بياناتها فقط (النوع، الحالة، المدة، والتوقيت).',
+                      'When the user clears their call history, metadata records (type, status, duration, and timestamps) will appear here.'
+                    )}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredCalls.map((item) => {
+                    const callType = String(item.payload?.callType ?? 'audio') === 'video' ? 'video' : 'audio';
+                    const direction = String(item.payload?.direction ?? 'outgoing') === 'incoming' ? 'incoming' : 'outgoing';
+                    const status = String(item.payload?.status ?? 'missed');
+                    const durationSec = Number(item.payload?.durationSec ?? 0);
+                    const originalCreatedAt =
+                      typeof item.payload?.createdAt === 'string' ? item.payload.createdAt : '';
+                    const statusLabel =
+                      status === 'completed'
+                        ? tx('مكتملة', 'Completed')
+                        : status === 'declined'
+                          ? tx('مرفوضة', 'Declined')
+                          : status === 'busy'
+                            ? tx('مشغول', 'Busy')
+                            : status === 'cancelled'
+                              ? tx('ملغاة', 'Cancelled')
+                              : tx('فائتة', 'Missed');
+                    const statusStyle =
+                      status === 'completed'
+                        ? 'bg-[#DCFCE7] text-[#166534] dark:bg-emerald-500/20 dark:text-emerald-300'
+                        : 'bg-[#FEE4E2] text-[#B42318] dark:bg-red-500/20 dark:text-red-300';
+
+                    return (
+                      <article
+                        key={item.id}
+                        className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 dark:border-white/10 dark:bg-white/[0.03]"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="inline-flex items-center gap-1 rounded-md bg-[#EFF4FF] px-2 py-0.5 font-semibold text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#93C5FD]">
+                              {callType === 'video' ? (
+                                <Video className="h-3 w-3" aria-hidden="true" />
+                              ) : (
+                                <Phone className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              <span>
+                                {callType === 'video'
+                                  ? tx('مكالمة فيديو', 'Video call')
+                                  : tx('مكالمة صوتية', 'Voice call')}
+                              </span>
+                            </span>
+
+                            <span className={`rounded-md px-2 py-0.5 font-semibold ${statusStyle}`}>
+                              {statusLabel}
+                            </span>
+
+                            <span className="rounded-md bg-[#F1F5F9] px-2 py-0.5 font-medium text-[#475569] dark:bg-white/[0.08] dark:text-[#CBD5E1]">
+                              {direction === 'outgoing' ? tx('صادرة', 'Outgoing') : tx('واردة', 'Incoming')}
+                            </span>
+
+                            {durationSec > 0 && (
+                              <span className="font-id rounded-md bg-[#F8FAFC] px-2 py-0.5 font-semibold text-[#334155] dark:bg-white/[0.06] dark:text-[#E2E8F0]" dir="ltr">
+                                {formatDuration(durationSec)}
+                              </span>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={deletingId === item.id}
+                            onClick={() => void handleDeleteCallItem(item.id)}
+                            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[#F0D4D1] bg-[#FFF5F4] px-2.5 text-[11px] font-semibold text-[#B42318] transition-colors hover:bg-[#FEE4E2] disabled:opacity-50 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 dark:hover:bg-red-500/20"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            <span>
+                              {deletingId === item.id
+                                ? tx('جاري الحذف...', 'Deleting...')
+                                : tx('حذف', 'Delete')}
+                            </span>
+                          </button>
+                        </div>
+
+                        <p className="mt-2 text-[13px] font-semibold text-[#0D1117] dark:text-white">
+                          {item.peerName || item.title}
+                          {item.peerNumioNumber && item.peerName !== item.peerNumioNumber ? (
+                            <span className="font-id ms-1.5 text-[12px] font-normal text-[#64748B]" dir="ltr">
+                              ({item.peerNumioNumber})
+                            </span>
+                          ) : null}
+                        </p>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
+                          {originalCreatedAt && (
+                            <span>
+                              {tx('وقت المكالمة:', 'Call time:')}{' '}
                               {formatDateTime(originalCreatedAt, locale)}
                             </span>
                           )}

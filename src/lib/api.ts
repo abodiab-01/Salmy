@@ -1173,10 +1173,11 @@ export async function deleteAdminTrashItem(token: string, id: string): Promise<v
 
 export async function clearAdminTrash(
   token: string,
-  options: { owner?: string; all?: boolean }
+  options: { owner?: string; type?: AdminTrashItemType; all?: boolean }
 ): Promise<{ deletedCount: number }> {
   const q = new URLSearchParams();
   if (options.owner) q.set('owner', options.owner);
+  if (options.type) q.set('type', options.type);
   if (options.all) q.set('all', 'true');
   const data = await requestJson<{ ok: boolean; deletedCount: number }>(
     `/api/admin/trash?${q.toString()}`,
