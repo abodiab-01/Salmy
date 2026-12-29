@@ -15,11 +15,15 @@ import { useLanguage } from '../lib/i18n';
 
 interface SoundSettingsSectionProps {
   onPrefsChanged?: (prefs: SoundPreferences) => void;
+  standalone?: boolean;
 }
 
 type SoundCategory = 'messages' | 'ringtone' | null;
 
-export function SoundSettingsSection({ onPrefsChanged }: SoundSettingsSectionProps) {
+export function SoundSettingsSection({
+  onPrefsChanged,
+  standalone = false,
+}: SoundSettingsSectionProps) {
   const { isEn, tx } = useLanguage();
   const [openCategory, setOpenCategory] = useState<SoundCategory>(null);
   const [prefs, setPrefs] = useState<SoundPreferences>(() => getSoundPreferences());
@@ -50,8 +54,8 @@ export function SoundSettingsSection({ onPrefsChanged }: SoundSettingsSectionPro
   const activeRingtone =
     RINGTONE_OPTIONS.find((t) => t.id === prefs.ringtone) ?? RINGTONE_OPTIONS[0];
 
-  const messagesExpanded = openCategory === 'messages';
-  const ringtoneExpanded = openCategory === 'ringtone';
+  const messagesExpanded = standalone || openCategory === 'messages';
+  const ringtoneExpanded = standalone || openCategory === 'ringtone';
 
   return (
     <>
@@ -84,20 +88,26 @@ export function SoundSettingsSection({ onPrefsChanged }: SoundSettingsSectionPro
                     ? activeNotificationTone.labelEn
                     : activeNotificationTone.label
                   : tx('مكتومة حالياً', 'Muted')}
-                <span aria-hidden="true"> · </span>
-                <span className="text-[#1D63ED] dark:text-[#60A5FA]">
-                  {messagesExpanded
-                    ? tx('إخفاء النغمات', 'Hide tones')
-                    : tx('تغيير النغمة', 'Change tone')}
-                </span>
+                {!standalone && (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span className="text-[#1D63ED] dark:text-[#60A5FA]">
+                      {messagesExpanded
+                        ? tx('إخفاء النغمات', 'Hide tones')
+                        : tx('تغيير النغمة', 'Change tone')}
+                    </span>
+                  </>
+                )}
               </p>
             </div>
-            <ChevronDown
-              className={`h-4 w-4 shrink-0 text-[#64748B] transition-transform duration-150 dark:text-[#94A3B8] ${
-                messagesExpanded ? 'rotate-180 text-[#1D63ED] dark:text-[#60A5FA]' : ''
-              }`}
-              aria-hidden="true"
-            />
+            {!standalone && (
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-[#64748B] transition-transform duration-150 dark:text-[#94A3B8] ${
+                  messagesExpanded ? 'rotate-180 text-[#1D63ED] dark:text-[#60A5FA]' : ''
+                }`}
+                aria-hidden="true"
+              />
+            )}
           </button>
 
           <button
@@ -205,20 +215,26 @@ export function SoundSettingsSection({ onPrefsChanged }: SoundSettingsSectionPro
                     ? activeRingtone.labelEn
                     : activeRingtone.label
                   : tx('مكتومة حالياً', 'Muted')}
-                <span aria-hidden="true"> · </span>
-                <span className="text-[#1D63ED] dark:text-[#60A5FA]">
-                  {ringtoneExpanded
-                    ? tx('إخفاء النغمات', 'Hide tones')
-                    : tx('تغيير النغمة', 'Change tone')}
-                </span>
+                {!standalone && (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span className="text-[#1D63ED] dark:text-[#60A5FA]">
+                      {ringtoneExpanded
+                        ? tx('إخفاء النغمات', 'Hide tones')
+                        : tx('تغيير النغمة', 'Change tone')}
+                    </span>
+                  </>
+                )}
               </p>
             </div>
-            <ChevronDown
-              className={`h-4 w-4 shrink-0 text-[#64748B] transition-transform duration-150 dark:text-[#94A3B8] ${
-                ringtoneExpanded ? 'rotate-180 text-[#1D63ED] dark:text-[#60A5FA]' : ''
-              }`}
-              aria-hidden="true"
-            />
+            {!standalone && (
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-[#64748B] transition-transform duration-150 dark:text-[#94A3B8] ${
+                  ringtoneExpanded ? 'rotate-180 text-[#1D63ED] dark:text-[#60A5FA]' : ''
+                }`}
+                aria-hidden="true"
+              />
+            )}
           </button>
 
           <button
