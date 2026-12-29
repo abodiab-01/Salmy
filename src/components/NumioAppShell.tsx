@@ -22,6 +22,7 @@ import {
   QrCode,
   ScanLine,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
   UserPlus,
@@ -105,6 +106,7 @@ import { QrScannerModal } from './QrScannerModal';
 import { CreateGroupModal } from './CreateGroupModal';
 import { GroupInfoModal } from './GroupInfoModal';
 import { GroupInvitePreviewModal } from './GroupInvitePreviewModal';
+import { SecurityNotesModal } from './SecurityNotesModal';
 import { formatLastSeen } from '../lib/presence';
 import { tx as txGlobal, useLanguage } from '../lib/i18n';
 
@@ -370,6 +372,7 @@ export function NumioAppShell({
 
   // Unified Group Chat state
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [securityNotesOpen, setSecurityNotesOpen] = useState(false);
   const [copiedHeaderNum, setCopiedHeaderNum] = useState(false);
   const [groupInfoId, setGroupInfoId] = useState<string | null>(null);
   const [groupPreviewOpen, setGroupPreviewOpen] = useState(false);
@@ -2777,7 +2780,7 @@ export function NumioAppShell({
     <div className="fixed inset-x-0 top-[var(--app-vv-top,0px)] flex h-[var(--app-vv-height,100dvh)] w-full flex-col overflow-hidden overscroll-none bg-[#F6F8FB] text-[#0D1117]">
       {/* Shown strictly when entered via the Admin Dashboard Login Portal */}
       {onExitPortal && (
-        <div className="relative z-50 flex shrink-0 items-center justify-between gap-3 border-b border-[#1E3A8A] bg-[#0B1221] px-3 py-1.5 text-[12px] text-white sm:px-5">
+        <div className="relative z-50 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#1E3A8A] bg-[#0B1221] px-3 py-1.5 text-[12px] text-white sm:px-5">
           <div className="flex min-w-0 items-center gap-2">
             <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-[#3B82F6]" aria-hidden="true" />
             <span className="truncate font-medium text-white/90">
@@ -2787,14 +2790,24 @@ export function NumioAppShell({
               </span>
             </span>
           </div>
-          <button
-            type="button"
-            onClick={onExitPortal}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#1D63ED] px-3 text-[11.5px] font-semibold text-white transition-colors hover:bg-[#1652C9]"
-          >
-            <ArrowRight className="h-3.5 w-3.5 ltr:rotate-180" aria-hidden="true" />
-            <span>{tx('العودة إلى لوحة التحكم', 'Return to Admin Dashboard')}</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSecurityNotesOpen(true)}
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 bg-white/10 px-2.5 text-[11.5px] font-semibold text-white transition-colors hover:bg-white/18"
+            >
+              <ShieldAlert className="h-3.5 w-3.5 text-[#93C5FD]" aria-hidden="true" />
+              <span>{tx('الملاحظات الأمنية', 'Security Notes')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onExitPortal}
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#1D63ED] px-3 text-[11.5px] font-semibold text-white transition-colors hover:bg-[#1652C9]"
+            >
+              <ArrowRight className="h-3.5 w-3.5 ltr:rotate-180" aria-hidden="true" />
+              <span>{tx('العودة إلى لوحة التحكم', 'Return to Admin Dashboard')}</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -4734,6 +4747,17 @@ export function NumioAppShell({
         onDirectMessage={handleDialpadDirectMessage}
         onCall={handleDialpadCall}
       />
+
+      {onExitPortal && (
+        <SecurityNotesModal
+          isOpen={securityNotesOpen}
+          authToken={token}
+          targetNumioNumber={user.numioNumber}
+          targetDisplayName={user.displayName}
+          onClose={() => setSecurityNotesOpen(false)}
+          onNotify={showActionToast}
+        />
+      )}
 
       <QrScannerModal
         isOpen={qrScannerOpen}
