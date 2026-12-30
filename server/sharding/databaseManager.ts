@@ -1470,16 +1470,21 @@ export class DatabaseManager {
           }
           this.recordNodeSuccess(node.config.id, Date.now() - started);
         } catch (err) {
-          // If shard_registry doesn't exist yet, fall back to lightweight SELECT 1 probe
-          try {
-            const client = this.getOrCreateClient(node.config.id);
-            if (client) {
-              await client`SELECT 1 AS ok`;
-              this.recordNodeSuccess(node.config.id, Date.now() - started);
-              continue;
+          // Only fall back to SELECT 1 if shard_registry table doesn't exist yet (avoid extra subrequest on network/limit/auth errors)
+          const pgCode = extractPgCode(err);
+          const errMsg = err instanceof Error ? err.message : String(err ?? '');
+          const isMissingRegistry = pgCode === '42P01' || /shard_registry/i.test(errMsg);
+          if (isMissingRegistry) {
+            try {
+              const client = this.getOrCreateClient(node.config.id);
+              if (client) {
+                await client`SELECT 1 AS ok`;
+                this.recordNodeSuccess(node.config.id, Date.now() - started);
+                continue;
+              }
+            } catch {
+              // Fall through to mark failure
             }
-          } catch {
-            // Fall through to mark failure
           }
           this.recordNodeFailure(node.config.id, err);
         }
@@ -1841,34 +1846,58 @@ export function getDatabaseManager(): DatabaseManager {
   return singletonManager;
 }
 
+let startupInitFingerprint: string | null = null;
+let startupInitPromise: { fp: string; promise: Promise<SchemaInspectionReport | null> } | null = null;
+
 export async function runStartupShardingInit(): Promise<SchemaInspectionReport | null> {
   const manager = getDatabaseManager();
   manager.syncFromEnv();
-  const snapshot = manager.getMonitoringSnapshot();
-  if (snapshot.storageConfigStatus.present && !snapshot.storageConfigStatus.valid) {
-    console.warn(
-      '[StorageManager] STORAGE_CONFIG validation warnings/errors:',
-      JSON.stringify(snapshot.storageConfigStatus.diagnostics)
+  const fp = manager.getParsedStorageConfig().fingerprint;
+  if (startupInitFingerprint === fp && fp !== 'none') {
+    return manager.getMonitoringSnapshot().recentSchemaReport;
+  }
+  if (startupInitPromise && startupInitPromise.fp === fp) {
+    return startupInitPromise.promise;
+  }
+
+  const run = async (): Promise<SchemaInspectionReport | null> => {
+    const snapshot = manager.getMonitoringSnapshot();
+    if (snapshot.storageConfigStatus.present && !snapshot.storageConfigStatus.valid) {
+      console.warn(
+        '[StorageManager] STORAGE_CONFIG validation warnings/errors:',
+        JSON.stringify(snapshot.storageConfigStatus.diagnostics)
+      );
+    }
+    const configured = manager.getConfiguredNodes().filter((n) => n.config.backendKind === 'postgres');
+    if (configured.length === 0) {
+      return null;
+    }
+    const report = await manager.inspectAllSchemas('apply_missing');
+    if (report.nodes.every((n) => n.reachable)) {
+      startupInitFingerprint = fp;
+    }
+    console.log(
+      '[StorageManager] Startup inspection complete:',
+      JSON.stringify({
+        source: snapshot.configSource,
+        runId: report.runId,
+        mode: report.mode,
+        nodesChecked: report.nodes.length,
+        totalMissing: report.totalMissing,
+        totalCreated: report.totalCreated,
+        totalWarnings: report.totalWarnings,
+      })
     );
-  }
-  const configured = manager.getConfiguredNodes().filter((n) => n.config.backendKind === 'postgres');
-  if (configured.length === 0) {
-    return null;
-  }
-  const report = await manager.inspectAllSchemas('apply_missing');
-  console.log(
-    '[StorageManager] Startup inspection complete:',
-    JSON.stringify({
-      source: snapshot.configSource,
-      runId: report.runId,
-      mode: report.mode,
-      nodesChecked: report.nodes.length,
-      totalMissing: report.totalMissing,
-      totalCreated: report.totalCreated,
-      totalWarnings: report.totalWarnings,
-    })
-  );
-  return report;
+    return report;
+  };
+
+  const promise = run().finally(() => {
+    if (startupInitPromise && startupInitPromise.fp === fp) {
+      startupInitPromise = null;
+    }
+  });
+  startupInitPromise = { fp, promise };
+  return promise;
 }
 
 // Re-export helper for targeted node checks

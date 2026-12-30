@@ -301,18 +301,28 @@ export async function inspectNodeSchema(
   try {
     const sql = node.getClient();
 
-    const existingTablesRows = (await sql`
-      SELECT table_name
-      FROM information_schema.tables
-      WHERE table_schema = 'public'
-    `) as Array<Record<string, unknown>>;
+    const [existingTablesRows, existingColsRows, existingIdxRows] = (await sql.transaction([
+      sql`
+        SELECT table_name
+        FROM information_schema.tables
+        WHERE table_schema = 'public'
+      `,
+      sql`
+        SELECT table_name, column_name, data_type
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+      `,
+      sql`
+        SELECT tablename, indexname
+        FROM pg_indexes
+        WHERE schemaname = 'public'
+      `,
+    ])) as [
+      Array<Record<string, unknown>>,
+      Array<Record<string, unknown>>,
+      Array<Record<string, unknown>>,
+    ];
     const existingTables = new Set(existingTablesRows.map((r) => String(r.table_name)));
-
-    const existingColsRows = (await sql`
-      SELECT table_name, column_name, data_type
-      FROM information_schema.columns
-      WHERE table_schema = 'public'
-    `) as Array<Record<string, unknown>>;
     const colMap = new Map<string, Map<string, string>>();
     for (const row of existingColsRows) {
       const tName = String(row.table_name);
@@ -321,12 +331,6 @@ export async function inspectNodeSchema(
       if (!colMap.has(tName)) colMap.set(tName, new Map());
       colMap.get(tName)!.set(cName, cType);
     }
-
-    const existingIdxRows = (await sql`
-      SELECT tablename, indexname
-      FROM pg_indexes
-      WHERE schemaname = 'public'
-    `) as Array<Record<string, unknown>>;
     const existingIndexes = new Set(existingIdxRows.map((r) => String(r.indexname)));
 
     // Check additive sharding metadata layer
@@ -409,11 +413,10 @@ export async function inspectNodeSchema(
     }
 
     if (mode === 'apply_missing' && pendingStatements.length > 0) {
-      await sql.transaction(pendingStatements);
       const uniqueMigIds = Array.from(new Set(pendingMigrationIds));
-      for (const migId of uniqueMigIds) {
+      const migrationStatements = uniqueMigIds.map((migId) => {
         const checksum = migrationChecksum(migId);
-        await sql`
+        return sql`
           INSERT INTO schema_migrations (id, version, description, checksum, app_version, rollback_note)
           VALUES (
             ${migId},
@@ -425,13 +428,44 @@ export async function inspectNodeSchema(
           )
           ON CONFLICT (id) DO NOTHING
         `;
-        appliedMigrations.push(migId);
-      }
+      });
+      await sql.transaction([...pendingStatements, ...migrationStatements]);
+      appliedMigrations.push(...uniqueMigIds);
     }
 
-    // Read current applied schema version & record node inspection metadata if table exists
+    // Read current applied schema version & record node inspection metadata in a single round-trip
     let appliedVersion = 0;
-    if (existingTables.has('schema_migrations') || appliedMigrations.length > 0) {
+    const hasMigrationsTable =
+      existingTables.has('schema_migrations') || appliedMigrations.length > 0;
+    const hasMetadataTable =
+      existingTables.has('shard_node_metadata') ||
+      appliedMigrations.includes('001_create_shard_node_metadata');
+
+    if (hasMigrationsTable && hasMetadataTable) {
+      try {
+        const [verRows] = (await sql.transaction([
+          sql`SELECT COALESCE(MAX(version), 0)::int AS max_ver FROM schema_migrations`,
+          sql`
+            INSERT INTO shard_node_metadata (node_id, pool_group, env_key, schema_version, last_inspected_at, updated_at)
+            VALUES (
+              ${node.nodeId},
+              ${node.poolGroup},
+              ${node.envKey},
+              ${appliedMigrations.length > 0 ? SHARD_SCHEMA_VERSION : 0},
+              NOW(),
+              NOW()
+            )
+            ON CONFLICT (node_id) DO UPDATE
+            SET schema_version = GREATEST(shard_node_metadata.schema_version, EXCLUDED.schema_version),
+                last_inspected_at = NOW(),
+                updated_at = NOW()
+          `,
+        ])) as [Array<Record<string, unknown>>, Array<Record<string, unknown>>];
+        appliedVersion = Number(verRows[0]?.max_ver ?? 0);
+      } catch {
+        appliedVersion = appliedMigrations.length > 0 ? SHARD_SCHEMA_VERSION : 0;
+      }
+    } else if (hasMigrationsTable) {
       try {
         const verRows = (await sql`
           SELECT COALESCE(MAX(version), 0)::int AS max_ver FROM schema_migrations
@@ -440,9 +474,7 @@ export async function inspectNodeSchema(
       } catch {
         appliedVersion = appliedMigrations.length > 0 ? SHARD_SCHEMA_VERSION : 0;
       }
-    }
-
-    if (existingTables.has('shard_node_metadata') || appliedMigrations.includes('001_create_shard_node_metadata')) {
+    } else if (hasMetadataTable) {
       try {
         await sql`
           INSERT INTO shard_node_metadata (node_id, pool_group, env_key, schema_version, last_inspected_at, updated_at)
@@ -450,13 +482,12 @@ export async function inspectNodeSchema(
             ${node.nodeId},
             ${node.poolGroup},
             ${node.envKey},
-            ${appliedVersion || SHARD_SCHEMA_VERSION},
+            ${SHARD_SCHEMA_VERSION},
             NOW(),
             NOW()
           )
           ON CONFLICT (node_id) DO UPDATE
-          SET schema_version = EXCLUDED.schema_version,
-              last_inspected_at = NOW(),
+          SET last_inspected_at = NOW(),
               updated_at = NOW()
         `;
       } catch {

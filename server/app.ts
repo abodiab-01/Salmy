@@ -33,6 +33,8 @@ import {
 } from './attachments.ts';
 import { ensureSessionVaultReady, mintPortalToken } from './sessionVault.ts';
 import {
+  DEFAULT_ALLOWED_PREFIXES,
+  DEFAULT_SITE_CONFIG,
   DatabaseConfigError,
   MISSING_PANEL_STORAGE_MESSAGE,
   MISSING_STORAGE_CONFIG_MESSAGE,
@@ -46,6 +48,8 @@ import {
   isDatabaseConfigured,
   isPanelDatabaseConfigured,
   matchesAllowedPrefix,
+  sanitizePrefixes,
+  sanitizeSiteConfig,
   saveAllowedPrefixes,
   saveSiteConfig,
   writeAdminAuditLog,
@@ -4305,131 +4309,82 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     try {
       await ensureSchema();
       const storage = getStorageManager();
-      const [allowedPrefixes, siteConfig] = await Promise.all([
-        getAllowedPrefixes(),
-        getSiteConfig(),
-      ]);
+      const primaryNodeId = storage.getPrimaryNode('site_data').nodeId;
 
-      const [
-        userStatsRes,
-        sessionCountRes,
-        msgStatsRes,
-        threadCountRes,
-        contactCountRes,
-        blockCountRes,
-        attStatsRes,
-        callStatsRes,
-        dailyUsersRes,
-        dailyMsgsRes,
-        prefixDistRes,
-        recentUsersRes,
-        recentLogsRes,
-      ] = await Promise.all([
+      const [siteBatchRes, recentLogsRes] = await Promise.all([
         storage.queryAll(
           'site_data',
-          (sql) => sql`
-            SELECT
-              COUNT(*)::int AS total_users,
-              COUNT(*) FILTER (WHERE email IS NOT NULL)::int AS with_email,
-              COUNT(*) FILTER (WHERE password_hash IS NOT NULL)::int AS with_password,
-              COUNT(*) FILTER (WHERE totp_enabled = TRUE)::int AS with_2fa,
-              COUNT(*) FILTER (WHERE is_banned = TRUE)::int AS banned_users,
-              COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days')::int AS new_7d
-            FROM users
-          `,
-          { strict: false }
-        ),
-        storage.queryAll(
-          'site_data',
-          (sql) => sql`SELECT COUNT(*)::int AS active_sessions FROM sessions WHERE revoked_at IS NULL AND expires_at > NOW()`,
-          { strict: false }
-        ),
-        storage.queryAll(
-          'site_data',
-          (sql) => sql`
-            SELECT
-              COUNT(*)::int AS total_messages,
-              COUNT(*) FILTER (WHERE deleted_for_all = TRUE)::int AS deleted_messages,
-              COUNT(*) FILTER (WHERE attachment_id IS NOT NULL)::int AS attachment_messages,
-              COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days')::int AS msgs_7d
-            FROM messages
-          `,
-          { strict: false }
-        ),
-        storage.queryAll(
-          'site_data',
-          (sql) => sql`SELECT COUNT(*)::int AS total_threads FROM threads WHERE owner_user_id IS NOT NULL`,
-          { strict: false }
-        ),
-        storage.queryAll('site_data', (sql) => sql`SELECT COUNT(*)::int AS total_contacts FROM contacts`, { strict: false }),
-        storage.queryAll('site_data', (sql) => sql`SELECT COUNT(*)::int AS total_blocks FROM blocked_users`, { strict: false }),
-        storage.queryAll(
-          'site_data',
-          (sql) => sql`
-            SELECT
-              COUNT(*)::int AS total_attachments,
-              COALESCE(SUM(size_bytes), 0)::bigint AS total_bytes,
-              COUNT(*) FILTER (WHERE kind = 'image')::int AS images_count,
-              COUNT(*) FILTER (WHERE kind = 'file')::int AS files_count,
-              COUNT(*) FILTER (WHERE kind = 'audio')::int AS audio_count
-            FROM message_attachments
-          `,
-          { strict: false }
-        ),
-        storage.queryAll(
-          'site_data',
-          (sql) => sql`
-            SELECT
-              COUNT(*)::int AS total_calls,
-              COUNT(*) FILTER (WHERE call_type = 'video')::int AS video_calls,
-              COUNT(*) FILTER (WHERE call_type = 'audio')::int AS audio_calls,
-              COUNT(*) FILTER (WHERE status = 'completed')::int AS completed_calls,
-              COALESCE(SUM(duration_sec), 0)::int AS total_duration_sec
-            FROM call_logs
-          `,
-          { strict: false }
-        ),
-        storage.queryAll(
-          'site_data',
-          (sql) => sql`
-            SELECT TO_CHAR(DATE_TRUNC('day', created_at), 'YYYY-MM-DD') AS day, COUNT(*)::int AS cnt
-            FROM users
-            WHERE created_at >= NOW() - INTERVAL '13 days'
-            GROUP BY 1
-          `,
-          { strict: false }
-        ),
-        storage.queryAll(
-          'site_data',
-          (sql) => sql`
-            SELECT TO_CHAR(DATE_TRUNC('day', created_at), 'YYYY-MM-DD') AS day, COUNT(*)::int AS cnt
-            FROM messages
-            WHERE created_at >= NOW() - INTERVAL '13 days'
-            GROUP BY 1
-          `,
-          { strict: false }
-        ),
-        storage.queryAll(
-          'site_data',
-          (sql) => sql`
-            SELECT LEFT(numio_number, 2) AS prefix, COUNT(*)::int AS cnt
-            FROM users
-            WHERE numio_number IS NOT NULL AND LENGTH(numio_number) >= 2
-            GROUP BY 1
-          `,
-          { strict: false }
-        ),
-        storage.queryAll(
-          'site_data',
-          (sql) => sql`
-            SELECT id, numio_number, display_name,
-                   (email IS NOT NULL) AS has_email,
-                   (password_hash IS NOT NULL) AS has_password,
-                   totp_enabled, is_banned, created_at
-            FROM users
-            ORDER BY created_at DESC
-            LIMIT 10
-          `,
+          (sql) =>
+            sql.transaction([
+              sql`
+                SELECT
+                  COUNT(*)::int AS total_users,
+                  COUNT(*) FILTER (WHERE email IS NOT NULL)::int AS with_email,
+                  COUNT(*) FILTER (WHERE password_hash IS NOT NULL)::int AS with_password,
+                  COUNT(*) FILTER (WHERE totp_enabled = TRUE)::int AS with_2fa,
+                  COUNT(*) FILTER (WHERE is_banned = TRUE)::int AS banned_users,
+                  COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days')::int AS new_7d
+                FROM users
+              `,
+              sql`SELECT COUNT(*)::int AS active_sessions FROM sessions WHERE revoked_at IS NULL AND expires_at > NOW()`,
+              sql`
+                SELECT
+                  COUNT(*)::int AS total_messages,
+                  COUNT(*) FILTER (WHERE deleted_for_all = TRUE)::int AS deleted_messages,
+                  COUNT(*) FILTER (WHERE attachment_id IS NOT NULL)::int AS attachment_messages,
+                  COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days')::int AS msgs_7d
+                FROM messages
+              `,
+              sql`SELECT COUNT(*)::int AS total_threads FROM threads WHERE owner_user_id IS NOT NULL`,
+              sql`SELECT COUNT(*)::int AS total_contacts FROM contacts`,
+              sql`SELECT COUNT(*)::int AS total_blocks FROM blocked_users`,
+              sql`
+                SELECT
+                  COUNT(*)::int AS total_attachments,
+                  COALESCE(SUM(size_bytes), 0)::bigint AS total_bytes,
+                  COUNT(*) FILTER (WHERE kind = 'image')::int AS images_count,
+                  COUNT(*) FILTER (WHERE kind = 'file')::int AS files_count,
+                  COUNT(*) FILTER (WHERE kind = 'audio')::int AS audio_count
+                FROM message_attachments
+              `,
+              sql`
+                SELECT
+                  COUNT(*)::int AS total_calls,
+                  COUNT(*) FILTER (WHERE call_type = 'video')::int AS video_calls,
+                  COUNT(*) FILTER (WHERE call_type = 'audio')::int AS audio_calls,
+                  COUNT(*) FILTER (WHERE status = 'completed')::int AS completed_calls,
+                  COALESCE(SUM(duration_sec), 0)::int AS total_duration_sec
+                FROM call_logs
+              `,
+              sql`
+                SELECT TO_CHAR(DATE_TRUNC('day', created_at), 'YYYY-MM-DD') AS day, COUNT(*)::int AS cnt
+                FROM users
+                WHERE created_at >= NOW() - INTERVAL '13 days'
+                GROUP BY 1
+              `,
+              sql`
+                SELECT TO_CHAR(DATE_TRUNC('day', created_at), 'YYYY-MM-DD') AS day, COUNT(*)::int AS cnt
+                FROM messages
+                WHERE created_at >= NOW() - INTERVAL '13 days'
+                GROUP BY 1
+              `,
+              sql`
+                SELECT LEFT(numio_number, 2) AS prefix, COUNT(*)::int AS cnt
+                FROM users
+                WHERE numio_number IS NOT NULL AND LENGTH(numio_number) >= 2
+                GROUP BY 1
+              `,
+              sql`
+                SELECT id, numio_number, display_name,
+                       (email IS NOT NULL) AS has_email,
+                       (password_hash IS NOT NULL) AS has_password,
+                       totp_enabled, is_banned, created_at
+                FROM users
+                ORDER BY created_at DESC
+                LIMIT 10
+              `,
+              sql`SELECT key, value FROM app_settings WHERE key IN ('allowed_prefixes', 'site_config')`,
+            ]),
           { strict: false }
         ),
         isPanelDatabaseConfigured()
@@ -4445,8 +4400,42 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
                 { strict: false }
               )
             )
-          : Promise.resolve({ results: [], unavailableNodes: [] }),
+          : Promise.resolve({ results: [], failedNodes: [] }),
       ]);
+
+      const extractBatch = (idx: number) => ({
+        results: siteBatchRes.results.map((r) => ({
+          value: ((r.value as Array<Array<Record<string, unknown>>>)[idx] ?? []) as Array<
+            Record<string, unknown>
+          >,
+        })),
+      });
+
+      const userStatsRes = extractBatch(0);
+      const sessionCountRes = extractBatch(1);
+      const msgStatsRes = extractBatch(2);
+      const threadCountRes = extractBatch(3);
+      const contactCountRes = extractBatch(4);
+      const blockCountRes = extractBatch(5);
+      const attStatsRes = extractBatch(6);
+      const callStatsRes = extractBatch(7);
+      const dailyUsersRes = extractBatch(8);
+      const dailyMsgsRes = extractBatch(9);
+      const prefixDistRes = extractBatch(10);
+      const recentUsersRes = extractBatch(11);
+
+      const primaryResult =
+        siteBatchRes.results.find((r) => r.nodeId === primaryNodeId) ?? siteBatchRes.results[0];
+      const settingsRows = ((primaryResult?.value as Array<Array<Record<string, unknown>>> | undefined)?.[12] ??
+        []) as Array<Record<string, unknown>>;
+      const allowedPrefixesRow = settingsRows.find((r) => String(r.key) === 'allowed_prefixes');
+      const siteConfigRow = settingsRows.find((r) => String(r.key) === 'site_config');
+      const allowedPrefixes = allowedPrefixesRow
+        ? sanitizePrefixes(allowedPrefixesRow.value)
+        : [...DEFAULT_ALLOWED_PREFIXES];
+      const siteConfig = siteConfigRow
+        ? sanitizeSiteConfig(siteConfigRow.value)
+        : { ...DEFAULT_SITE_CONFIG };
 
       const sumField = (
         resSet: { results: Array<{ value: Array<Record<string, unknown>> }> },
@@ -4579,11 +4568,11 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     try {
       await ensureSchema();
       const storage = getStorageManager();
-      const [usersRes, countRes, sessionsAggRes, msgsAggRes, contactsAggRes, blocksAggRes] =
-        await Promise.all([
-          storage.queryAll(
-            'site_data',
-            (sql) => sql`
+      const usersBatchRes = await storage.queryAll(
+        'site_data',
+        (sql) =>
+          sql.transaction([
+            sql`
               SELECT
                 id, numio_number, display_name, email,
                 (password_hash IS NOT NULL) AS has_password,
@@ -4605,11 +4594,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
               ORDER BY created_at DESC
               LIMIT ${limit + offset}
             `,
-            { strict: false }
-          ),
-          storage.queryAll(
-            'site_data',
-            (sql) => sql`
+            sql`
               SELECT COUNT(*)::int AS total FROM users
               WHERE (${search} = '' OR numio_number ILIKE ${pattern} OR display_name ILIKE ${pattern} OR COALESCE(email, '') ILIKE ${pattern})
                 AND (
@@ -4622,40 +4607,39 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
                   OR (${status} = 'verified' AND COALESCE(is_verified, FALSE) = TRUE)
                 )
             `,
-            { strict: false }
-          ),
-          storage.queryAll(
-            'site_data',
-            (sql) => sql`
+            sql`
               SELECT user_id,
                      COUNT(*) FILTER (WHERE revoked_at IS NULL AND expires_at > NOW())::int AS active_sessions,
                      MAX(last_active_at) AS last_active_at
               FROM sessions
               GROUP BY user_id
             `,
-            { strict: false }
-          ),
-          storage.queryAll(
-            'site_data',
-            (sql) => sql`
+            sql`
               SELECT user_id, COUNT(*)::int AS cnt
               FROM messages
               WHERE sender = 'me'
               GROUP BY user_id
             `,
-            { strict: false }
-          ),
-          storage.queryAll(
-            'site_data',
-            (sql) => sql`SELECT owner_user_id, COUNT(*)::int AS cnt FROM contacts GROUP BY owner_user_id`,
-            { strict: false }
-          ),
-          storage.queryAll(
-            'site_data',
-            (sql) => sql`SELECT blocker_user_id, COUNT(*)::int AS cnt FROM blocked_users GROUP BY blocker_user_id`,
-            { strict: false }
-          ),
-        ]);
+            sql`SELECT owner_user_id, COUNT(*)::int AS cnt FROM contacts GROUP BY owner_user_id`,
+            sql`SELECT blocker_user_id, COUNT(*)::int AS cnt FROM blocked_users GROUP BY blocker_user_id`,
+          ]),
+        { strict: false }
+      );
+
+      const extractUsersBatch = (idx: number) => ({
+        results: usersBatchRes.results.map((r) => ({
+          value: ((r.value as Array<Array<Record<string, unknown>>>)[idx] ?? []) as Array<
+            Record<string, unknown>
+          >,
+        })),
+      });
+
+      const usersRes = extractUsersBatch(0);
+      const countRes = extractUsersBatch(1);
+      const sessionsAggRes = extractUsersBatch(2);
+      const msgsAggRes = extractUsersBatch(3);
+      const contactsAggRes = extractUsersBatch(4);
+      const blocksAggRes = extractUsersBatch(5);
 
       const sessionsMap = new Map<string, { count: number; lastActiveAt: string | null }>();
       for (const rs of sessionsAggRes.results) {

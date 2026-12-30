@@ -163,13 +163,23 @@ export function sanitizeSiteConfig(input: unknown): SiteConfig {
   };
 }
 
-// Track initialized schema fingerprint per pool (never cache across config changes)
+// Track initialized schema fingerprint per pool & node (never cache across config changes)
 let readySiteFingerprint: string | null = null;
 let readyPanelFingerprint: string | null = null;
+let seededAdminFingerprint: string | null = null;
+const readySiteNodeKeys = new Set<string>();
+const readyPanelNodeKeys = new Set<string>();
+let siteInitPromise: { fp: string; promise: Promise<void> } | null = null;
+let panelInitPromise: { fp: string; promise: Promise<void> } | null = null;
 
 export function resetSchemaReadyCache(): void {
   readySiteFingerprint = null;
   readyPanelFingerprint = null;
+  seededAdminFingerprint = null;
+  readySiteNodeKeys.clear();
+  readyPanelNodeKeys.clear();
+  siteInitPromise = null;
+  panelInitPromise = null;
 }
 
 export function isDatabaseConfigured(): boolean {
@@ -693,88 +703,115 @@ export async function ensureSchema(): Promise<void> {
     return;
   }
 
-  try {
-    const nodes = storage.getPostgresNodes('site_data');
-    let anyReady = false;
-    for (const node of nodes) {
-      await storage.executeOnNode('site_data', node.config.id, 'write', async (sql) => {
-        await initSiteNodeSchema(sql);
-        anyReady = true;
-      });
-    }
-    if (!anyReady) {
-      throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
-    }
+  if (siteInitPromise && siteInitPromise.fp === fp) {
+    return siteInitPromise.promise;
+  }
 
-    // Seed default ADMIN_NUMBER account idempotently into the owning site_data shard
-    const rawAdminNumber = (process.env.ADMIN_NUMBER?.trim() || '00100200300').replace(/\D/g, '');
-    if (rawAdminNumber.length > 0) {
-      try {
-        const { results } = await storage.queryAll(
-          'site_data',
-          (sql) =>
-            sql`SELECT id, password_hash, is_banned FROM users WHERE numio_number = ${rawAdminNumber} LIMIT 1`,
-          { strict: true }
-        );
-        const existingMatch = results.find((r) => r.value.length > 0);
-        if (!existingMatch) {
-          const adminUserId = crypto.randomUUID();
-          const passwordHash = buildInitialAdminHash();
-          await storage.write({
-            poolGroup: 'site_data',
-            entityType: 'user',
-            recordId: adminUserId,
-            idempotencyKey: `seed-admin:${rawAdminNumber}`,
-            writeFn: async ({ client }) => {
-              if (!client) throw new DatabaseConfigError();
-              await client`
-                INSERT INTO users (id, numio_number, display_name, email, password_hash)
-                VALUES (${adminUserId}, ${rawAdminNumber}, 'إدارة Salmy', NULL, ${passwordHash})
-              `;
-              return adminUserId;
-            },
-          });
-        } else {
-          const adminRow = existingMatch.value[0];
-          const adminId = String(adminRow.id);
-          if (!adminRow.password_hash) {
-            const passwordHash = buildInitialAdminHash();
-            await storage.executeOnNode('site_data', existingMatch.nodeId, 'write', (sql) => sql`
-              UPDATE users
-              SET password_hash = ${passwordHash},
-                  is_banned = FALSE,
-                  ban_reason = NULL,
-                  banned_at = NULL
-              WHERE id = ${adminId}
-            `);
-          } else if (adminRow.is_banned) {
-            await storage.executeOnNode('site_data', existingMatch.nodeId, 'write', (sql) => sql`
-              UPDATE users
-              SET is_banned = FALSE,
-                  ban_reason = NULL,
-                  banned_at = NULL
-              WHERE id = ${adminId}
-            `);
-          }
+  const run = async () => {
+    try {
+      const nodes = storage.getPostgresNodes('site_data');
+      let anyReady = false;
+      for (const node of nodes) {
+        const nodeKey = `${fp}:${node.config.id}`;
+        if (readySiteNodeKeys.has(nodeKey)) {
+          anyReady = true;
+          continue;
         }
-      } catch (seedErr) {
-        const info = formatDatabaseError(seedErr);
-        if (info.code !== '23505') {
-          console.error('Admin seed skipped due to DB error:', JSON.stringify(info));
+        await storage.executeOnNode('site_data', node.config.id, 'write', async (sql) => {
+          await initSiteNodeSchema(sql);
+          readySiteNodeKeys.add(nodeKey);
+          anyReady = true;
+        });
+      }
+      if (!anyReady) {
+        throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
+      }
+
+      // Seed default ADMIN_NUMBER account idempotently once per config fingerprint
+      if (seededAdminFingerprint !== fp) {
+        const rawAdminNumber = (process.env.ADMIN_NUMBER?.trim() || '00100200300').replace(/\D/g, '');
+        if (rawAdminNumber.length > 0) {
+          try {
+            const { results } = await storage.queryAll(
+              'site_data',
+              (sql) =>
+                sql`SELECT id, password_hash, is_banned FROM users WHERE numio_number = ${rawAdminNumber} LIMIT 1`,
+              { strict: true }
+            );
+            const existingMatch = results.find((r) => r.value.length > 0);
+            if (!existingMatch) {
+              const adminUserId = crypto.randomUUID();
+              const passwordHash = buildInitialAdminHash();
+              await storage.write({
+                poolGroup: 'site_data',
+                entityType: 'user',
+                recordId: adminUserId,
+                idempotencyKey: `seed-admin:${rawAdminNumber}`,
+                writeFn: async ({ client }) => {
+                  if (!client) throw new DatabaseConfigError();
+                  await client`
+                    INSERT INTO users (id, numio_number, display_name, email, password_hash)
+                    VALUES (${adminUserId}, ${rawAdminNumber}, 'إدارة Salmy', NULL, ${passwordHash})
+                  `;
+                  return adminUserId;
+                },
+              });
+            } else {
+              const adminRow = existingMatch.value[0];
+              const adminId = String(adminRow.id);
+              if (!adminRow.password_hash) {
+                const passwordHash = buildInitialAdminHash();
+                await storage.executeOnNode('site_data', existingMatch.nodeId, 'write', (sql) => sql`
+                  UPDATE users
+                  SET password_hash = ${passwordHash},
+                      is_banned = FALSE,
+                      ban_reason = NULL,
+                      banned_at = NULL
+                  WHERE id = ${adminId}
+                `);
+              } else if (adminRow.is_banned) {
+                await storage.executeOnNode('site_data', existingMatch.nodeId, 'write', (sql) => sql`
+                  UPDATE users
+                  SET is_banned = FALSE,
+                      ban_reason = NULL,
+                      banned_at = NULL
+                  WHERE id = ${adminId}
+                `);
+              }
+            }
+            seededAdminFingerprint = fp;
+          } catch (seedErr) {
+            const info = formatDatabaseError(seedErr);
+            if (info.code !== '23505') {
+              console.error('Admin seed skipped due to DB error:', JSON.stringify(info));
+            } else {
+              seededAdminFingerprint = fp;
+            }
+          }
+        } else {
+          seededAdminFingerprint = fp;
         }
       }
-    }
 
-    readySiteFingerprint = fp;
-  } catch (err) {
-    readySiteFingerprint = null;
-    if (err instanceof DatabaseConfigError || err instanceof ShardUnavailableError) {
-      throw err;
+      readySiteFingerprint = fp;
+    } catch (err) {
+      readySiteFingerprint = null;
+      if (err instanceof DatabaseConfigError || err instanceof ShardUnavailableError) {
+        throw err;
+      }
+      const info = formatDatabaseError(err);
+      console.error('Database schema initialization failed:', JSON.stringify(info));
+      throw new DatabaseQueryError('Failed to initialize site_data schema', { cause: err });
+    } finally {
+      if (siteInitPromise && siteInitPromise.fp === fp) {
+        siteInitPromise = null;
+      }
     }
-    const info = formatDatabaseError(err);
-    console.error('Database schema initialization failed:', JSON.stringify(info));
-    throw new DatabaseQueryError('Failed to initialize site_data schema', { cause: err });
-  }
+  };
+
+  const promise = run();
+  siteInitPromise = { fp, promise };
+  return promise;
 }
 
 /**
@@ -793,28 +830,48 @@ export async function ensurePanelSchema(): Promise<void> {
     return;
   }
 
-  try {
-    const nodes = storage.getPostgresNodes('panel_data');
-    let anyReady = false;
-    for (const node of nodes) {
-      await storage.executeOnNode('panel_data', node.config.id, 'write', async (sql) => {
-        await initPanelNodeSchema(sql);
-        anyReady = true;
-      });
-    }
-    if (!anyReady) {
-      throw new DatabaseConfigError(MISSING_PANEL_STORAGE_MESSAGE);
-    }
-    readyPanelFingerprint = fp;
-  } catch (err) {
-    readyPanelFingerprint = null;
-    if (err instanceof DatabaseConfigError || err instanceof ShardUnavailableError) {
-      throw err;
-    }
-    const info = formatDatabaseError(err);
-    console.error('Panel schema initialization failed:', JSON.stringify(info));
-    throw new DatabaseQueryError('Failed to initialize panel_data schema', { cause: err });
+  if (panelInitPromise && panelInitPromise.fp === fp) {
+    return panelInitPromise.promise;
   }
+
+  const run = async () => {
+    try {
+      const nodes = storage.getPostgresNodes('panel_data');
+      let anyReady = false;
+      for (const node of nodes) {
+        const nodeKey = `${fp}:${node.config.id}`;
+        if (readyPanelNodeKeys.has(nodeKey)) {
+          anyReady = true;
+          continue;
+        }
+        await storage.executeOnNode('panel_data', node.config.id, 'write', async (sql) => {
+          await initPanelNodeSchema(sql);
+          readyPanelNodeKeys.add(nodeKey);
+          anyReady = true;
+        });
+      }
+      if (!anyReady) {
+        throw new DatabaseConfigError(MISSING_PANEL_STORAGE_MESSAGE);
+      }
+      readyPanelFingerprint = fp;
+    } catch (err) {
+      readyPanelFingerprint = null;
+      if (err instanceof DatabaseConfigError || err instanceof ShardUnavailableError) {
+        throw err;
+      }
+      const info = formatDatabaseError(err);
+      console.error('Panel schema initialization failed:', JSON.stringify(info));
+      throw new DatabaseQueryError('Failed to initialize panel_data schema', { cause: err });
+    } finally {
+      if (panelInitPromise && panelInitPromise.fp === fp) {
+        panelInitPromise = null;
+      }
+    }
+  };
+
+  const promise = run();
+  panelInitPromise = { fp, promise };
+  return promise;
 }
 
 export { getDatabaseManager } from './sharding/databaseManager.ts';

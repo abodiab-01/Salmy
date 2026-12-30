@@ -38,6 +38,9 @@
   "vars": {
     "NODE_ENV": "production"
   },
+  "limits": {
+    "subrequests": 1000
+  },
   "observability": {
     "enabled": true
   }

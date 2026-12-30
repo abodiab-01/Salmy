@@ -88,6 +88,12 @@ export class ShardRegistry {
   private contentHashIndex = new Map<string, ShardRegistryEntry>(); // key: `${poolGroup}:${contentHash}`
   private idempotencyCache = new Map<string, IdempotencyRecord>();
   private rebuiltAt: string | null = null;
+  private lastRebuildAtMs = 0;
+  private rebuildInFlight: Promise<{
+    nodesScanned: number;
+    entriesLoaded: number;
+    conflictsResolved: number;
+  }> | null = null;
   private replicationTarget = 2;
 
   private backendsProvider: (poolGroup?: PoolGroup) => RegistryBackendHandle[];
@@ -149,54 +155,69 @@ export class ShardRegistry {
     entriesLoaded: number;
     conflictsResolved: number;
   }> {
-    const backends = this.getReadBackends();
-    let nodesScanned = 0;
-    let entriesLoaded = 0;
-    let conflictsResolved = 0;
-
-    for (const backend of backends) {
-      const started = Date.now();
-      try {
-        const sql = backend.getClient();
-        const rows = (await sql`
-          SELECT
-            record_id, entity_type, pool_group, shard_id, location_uri,
-            schema_version, content_hash, size_bytes, status, version,
-            replica_shards, created_at, updated_at
-          FROM shard_registry
-          ORDER BY updated_at DESC
-          LIMIT ${limitPerNode}
-        `) as Array<Record<string, unknown>>;
-
-        backend.markSuccess(Date.now() - started);
-        nodesScanned += 1;
-
-        for (const row of rows) {
-          const incoming = mapRegistryRow(row);
-          const key = registryCacheKey(incoming.poolGroup, incoming.entityType, incoming.recordId);
-          const current = this.entries.get(key);
-          if (current) {
-            if (current.shardId !== incoming.shardId || current.version !== incoming.version) {
-              conflictsResolved += 1;
-            }
-            if (
-              incoming.version > current.version ||
-              (incoming.version === current.version && incoming.updatedAt > current.updatedAt)
-            ) {
-              this.indexEntry(incoming);
-            }
-          } else {
-            this.indexEntry(incoming);
-            entriesLoaded += 1;
-          }
-        }
-      } catch (err) {
-        backend.markFailure(err);
-      }
+    if (this.rebuildInFlight) {
+      return this.rebuildInFlight;
+    }
+    if (this.lastRebuildAtMs > 0 && Date.now() - this.lastRebuildAtMs < 30_000) {
+      return { nodesScanned: 0, entriesLoaded: 0, conflictsResolved: 0 };
     }
 
-    this.rebuiltAt = new Date().toISOString();
-    return { nodesScanned, entriesLoaded, conflictsResolved };
+    const task = (async () => {
+      const backends = this.getReadBackends();
+      let nodesScanned = 0;
+      let entriesLoaded = 0;
+      let conflictsResolved = 0;
+
+      for (const backend of backends) {
+        const started = Date.now();
+        try {
+          const sql = backend.getClient();
+          const rows = (await sql`
+            SELECT
+              record_id, entity_type, pool_group, shard_id, location_uri,
+              schema_version, content_hash, size_bytes, status, version,
+              replica_shards, created_at, updated_at
+            FROM shard_registry
+            ORDER BY updated_at DESC
+            LIMIT ${limitPerNode}
+          `) as Array<Record<string, unknown>>;
+
+          backend.markSuccess(Date.now() - started);
+          nodesScanned += 1;
+
+          for (const row of rows) {
+            const incoming = mapRegistryRow(row);
+            const key = registryCacheKey(incoming.poolGroup, incoming.entityType, incoming.recordId);
+            const current = this.entries.get(key);
+            if (current) {
+              if (current.shardId !== incoming.shardId || current.version !== incoming.version) {
+                conflictsResolved += 1;
+              }
+              if (
+                incoming.version > current.version ||
+                (incoming.version === current.version && incoming.updatedAt > current.updatedAt)
+              ) {
+                this.indexEntry(incoming);
+              }
+            } else {
+              this.indexEntry(incoming);
+              entriesLoaded += 1;
+            }
+          }
+        } catch (err) {
+          backend.markFailure(err);
+        }
+      }
+
+      this.rebuiltAt = new Date().toISOString();
+      this.lastRebuildAtMs = Date.now();
+      return { nodesScanned, entriesLoaded, conflictsResolved };
+    })().finally(() => {
+      this.rebuildInFlight = null;
+    });
+
+    this.rebuildInFlight = task;
+    return task;
   }
 
   /**
