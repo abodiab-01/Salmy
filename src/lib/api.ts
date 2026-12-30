@@ -75,6 +75,11 @@ export interface ApiMessage {
   senderName?: string | null;
   senderIsVerified?: boolean;
   isSystem?: boolean;
+  /** Client-only optimistic upload metadata while sending attachments/messages */
+  uploadState?: 'uploading' | 'error';
+  uploadProgress?: number;
+  localPreviewUrl?: string | null;
+  uploadError?: string;
 }
 
 export interface ApiThread {
@@ -623,17 +628,103 @@ export async function uploadThreadAttachment(
     caption?: string;
     durationSec?: number;
     viewOnce?: boolean;
+  },
+  options?: {
+    onProgress?: (percent: number) => void;
+    signal?: AbortSignal;
   }
 ): Promise<ApiMessage> {
-  const data = await requestJson<{ message: ApiMessage }>(
-    `/api/threads/${encodeURIComponent(threadId)}/attachments`,
-    {
+  const url = `/api/threads/${encodeURIComponent(threadId)}/attachments`;
+  const onProgress = options?.onProgress;
+  const signal = options?.signal;
+
+  if (!onProgress && !signal) {
+    const data = await requestJson<{ message: ApiMessage }>(url, {
       method: 'POST',
       headers: buildAuthHeaders(token),
       body: JSON.stringify(payload),
+    });
+    return data.message;
+  }
+
+  return new Promise<ApiMessage>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new ApiError(tx('تم إلغاء الإرسال.', 'Upload cancelled.'), 0));
+      return;
     }
-  );
-  return data.message;
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.withCredentials = true;
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'Salmy',
+      ...buildPortalHeaders(url),
+      ...buildAuthHeaders(token),
+    };
+    for (const [key, value] of Object.entries(headers)) {
+      xhr.setRequestHeader(key, value);
+    }
+
+    const onAbort = () => {
+      try {
+        xhr.abort();
+      } catch {
+        // Ignore abort errors
+      }
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
+    };
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        const pct = Math.min(98, Math.max(2, Math.round((event.loaded / event.total) * 100)));
+        onProgress?.(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      cleanup();
+      let data: { error?: string; message?: ApiMessage } = {};
+      try {
+        data = JSON.parse(xhr.responseText || '{}') as { error?: string; message?: ApiMessage };
+      } catch {
+        data = {};
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && data.message) {
+        onProgress?.(100);
+        resolve(data.message);
+        return;
+      }
+      reject(
+        new ApiError(
+          data.error || tx('حدث خطأ أثناء رفع المرفق.', 'An error occurred while uploading the attachment.'),
+          xhr.status
+        )
+      );
+    };
+
+    xhr.onerror = () => {
+      cleanup();
+      reject(new ApiError(tx('تعذر الاتصال بالخادم أثناء الرفع.', 'Connection failed while uploading.'), 0));
+    };
+
+    xhr.onabort = () => {
+      cleanup();
+      reject(new ApiError(tx('تم إلغاء الإرسال.', 'Upload cancelled.'), 0));
+    };
+
+    try {
+      xhr.send(JSON.stringify(payload));
+    } catch {
+      cleanup();
+      reject(new ApiError(tx('تعذر بدء رفع المرفق.', 'Could not start upload.'), 0));
+    }
+  });
 }
 
 export async function fetchAttachmentBlob(token: string, url: string): Promise<Blob> {

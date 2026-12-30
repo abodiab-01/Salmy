@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   CircleDot,
+  Crop,
   FileAudio,
   FileText,
   Image as ImageIcon,
@@ -14,53 +15,55 @@ import {
 } from 'lucide-react';
 import { AttachmentKind } from '../lib/api';
 import { formatDuration, formatFileSize } from './MessageAttachment';
+import { MediaEditorModal, MediaEditorTarget } from './MediaEditorModal';
 import { tx as txGlobal, useLanguage } from '../lib/i18n';
 
 const MAX_CLIENT_FILE_BYTES = 4 * 1024 * 1024; // 4 MB
 const MAX_CLIENT_VIDEO_BYTES = 6 * 1024 * 1024; // 6 MB
+const MAX_PENDING_ATTACHMENTS = 10;
 const HOLD_THRESHOLD_MS = 320;
 const CANCEL_SLIDE_THRESHOLD_PX = 76;
 
 type RecordMode = 'idle' | 'holding' | 'locked';
 
-export interface OutgoingAttachmentPayload {
+export interface OutgoingAttachmentItem {
+  id: string;
   kind: AttachmentKind;
+  file: Blob;
   fileName: string;
   mimeType: string;
-  dataBase64: string;
+  /** Caller owns revoking this URL once server replaces the optimistic message (or on removal) */
+  previewUrl: string | null;
   caption?: string;
   durationSec?: number;
   viewOnce?: boolean;
 }
 
 interface PendingAttachment {
+  id: string;
   kind: AttachmentKind;
   file: File;
   previewUrl: string | null;
+  viewOnce: boolean;
+  durationSec?: number;
 }
 
 interface ChatComposerProps {
-  draft: string;
-  onDraftChange: (value: string) => void;
+  threadId: string;
   sending: boolean;
-  onSendText: () => Promise<void>;
-  onSendAttachment: (payload: OutgoingAttachmentPayload) => Promise<void>;
+  onTypingActivity: (hasText: boolean) => void;
+  onSendText: (text: string) => Promise<void>;
+  onSendAttachments: (items: OutgoingAttachmentItem[]) => void;
   onError: (message: string) => void;
   onInputFocus?: () => void;
   compact?: boolean;
 }
 
-function readBlobAsBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const idx = result.indexOf(',');
-      resolve(idx >= 0 ? result.slice(idx + 1) : result);
-    };
-    reader.onerror = () => reject(new Error(txGlobal('تعذر قراءة الملف.', 'Could not read file.')));
-    reader.readAsDataURL(blob);
-  });
+function makeLocalId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `att-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
 function pickSupportedAudioMime(): string {
@@ -103,26 +106,28 @@ function slideTranslateClass(dragPx: number, isEn: boolean): string {
   return 'translate-x-0';
 }
 
-export function ChatComposer({
-  draft,
-  onDraftChange,
+function ChatComposerImpl({
+  threadId,
   sending,
+  onTypingActivity,
   onSendText,
-  onSendAttachment,
+  onSendAttachments,
   onError,
   onInputFocus,
   compact = false,
 }: ChatComposerProps) {
   const { isEn, tx } = useLanguage();
+  // Local draft keeps keystrokes blazing fast without re-rendering the entire app shell
+  const [draft, setDraft] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [pending, setPending] = useState<PendingAttachment | null>(null);
-  const [viewOnce, setViewOnce] = useState(false);
-  const viewOnceRef = useRef(false);
-  const [uploading, setUploading] = useState(false);
+  const [pendingList, setPendingList] = useState<PendingAttachment[]>([]);
+  const [voiceViewOnce, setVoiceViewOnce] = useState(false);
+  const voiceViewOnceRef = useRef(false);
+  const [editingTarget, setEditingTarget] = useState<MediaEditorTarget | null>(null);
 
-  const setViewOnceSync = (next: boolean) => {
-    viewOnceRef.current = next;
-    setViewOnce(next);
+  const setVoiceViewOnceSync = (next: boolean) => {
+    voiceViewOnceRef.current = next;
+    setVoiceViewOnce(next);
   };
 
   // Voice recording state
@@ -131,6 +136,9 @@ export function ChatComposer({
   const [dragLeftPx, setDragLeftPx] = useState(0);
   const [cancelArmed, setCancelArmed] = useState(false);
 
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const pendingListRef = useRef<PendingAttachment[]>([]);
+  pendingListRef.current = pendingList;
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -155,6 +163,34 @@ export function ChatComposer({
   const audioInputRef = useRef<HTMLInputElement>(null);
 
   const isRecording = recordMode !== 'idle';
+  const hasPending = pendingList.length > 0;
+
+  // Auto-resize textarea smoothly up to 5 lines
+  const syncTextareaHeight = useCallback(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextHeight = Math.min(120, Math.max(38, el.scrollHeight));
+    el.style.height = `${nextHeight}px`;
+  }, []);
+
+  useEffect(() => {
+    syncTextareaHeight();
+  }, [draft, hasPending, recordMode, syncTextareaHeight]);
+
+  // Clear local draft & pending queue when switching to a different chat thread
+  useEffect(() => {
+    setDraft('');
+    setPendingList((prev) => {
+      for (const item of prev) {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      }
+      return [];
+    });
+    setEditingTarget(null);
+    setMenuOpen(false);
+    setVoiceViewOnceSync(false);
+  }, [threadId]);
 
   const stopTimer = () => {
     if (timerRef.current !== null) {
@@ -181,13 +217,50 @@ export function ChatComposer({
     setCancelArmed(false);
   };
 
-  const clearPending = () => {
-    setPending((prev) => {
-      if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
-      return null;
+  const clearPendingAll = (revoke = true) => {
+    setPendingList((prev) => {
+      if (revoke) {
+        for (const item of prev) {
+          if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+        }
+      }
+      return [];
     });
-    setViewOnceSync(false);
+    setEditingTarget(null);
   };
+
+  const removePendingItem = (id: string) => {
+    setPendingList((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((item) => item.id !== id);
+    });
+    setEditingTarget((curr) => (curr?.id === id ? null : curr));
+  };
+
+  const toggleItemViewOnce = (id: string) => {
+    setPendingList((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, viewOnce: !item.viewOnce } : item))
+    );
+  };
+
+  const handleApplyMediaEdit = useCallback(
+    (id: string, editedFile: File, durationSec?: number) => {
+      setPendingList((prev) =>
+        prev.map((item) => {
+          if (item.id !== id) return item;
+          if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+          return {
+            ...item,
+            file: editedFile,
+            previewUrl: URL.createObjectURL(editedFile),
+            durationSec: durationSec ?? item.durationSec,
+          };
+        })
+      );
+    },
+    []
+  );
 
   // Close popover on outside click or Escape
   useEffect(() => {
@@ -208,7 +281,7 @@ export function ChatComposer({
     };
   }, [menuOpen]);
 
-  // Cleanup recorder & preview URLs on unmount
+  // Cleanup recorder & leftover preview URLs on unmount
   useEffect(() => {
     return () => {
       startGenRef.current += 1;
@@ -222,42 +295,97 @@ export function ChatComposer({
         }
       }
       stopStream();
+      for (const item of pendingListRef.current) {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      }
     };
   }, []);
 
-  const handleFilePicked = (kind: AttachmentKind, e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleFilesPicked = (kind: AttachmentKind, e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files ?? []);
     e.target.value = '';
     setMenuOpen(false);
-    if (!file) return;
+    if (picked.length === 0) return;
 
-    if (file.size === 0) {
-      onError(tx('الملف المختار فارغ.', 'The selected file is empty.'));
-      return;
-    }
-    const maxBytes = kind === 'video' ? MAX_CLIENT_VIDEO_BYTES : MAX_CLIENT_FILE_BYTES;
-    const maxLabel = kind === 'video' ? '6 MB' : '4 MB';
-    if (file.size > maxBytes) {
+    const currentCount = pendingListRef.current.length;
+    const remainingSlots = Math.max(0, MAX_PENDING_ATTACHMENTS - currentCount);
+    if (remainingSlots === 0) {
       onError(
         tx(
-          `الحد الأقصى لحجم المرفق هو ${maxLabel}.`,
-          `Maximum attachment size is ${maxLabel}.`
+          `يمكنك إرسال حتى ${MAX_PENDING_ATTACHMENTS} مرفقات في المرة الواحدة.`,
+          `You can attach up to ${MAX_PENDING_ATTACHMENTS} files at once.`
         )
       );
       return;
     }
 
-    onError('');
-    setViewOnceSync(false);
-    setPending((prev) => {
-      if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
-      return {
+    const maxBytes = kind === 'video' ? MAX_CLIENT_VIDEO_BYTES : MAX_CLIENT_FILE_BYTES;
+    const maxLabel = kind === 'video' ? '6 MB' : '4 MB';
+    const nextItems: PendingAttachment[] = [];
+    let skippedOversize = 0;
+    let skippedEmpty = 0;
+
+    for (const file of picked.slice(0, remainingSlots)) {
+      if (file.size === 0) {
+        skippedEmpty += 1;
+        continue;
+      }
+      // Allow slightly oversized images/videos ONLY if user picks them? No, allow images up to 15 MB so editor can compress them, OR reject non-media over max
+      const isEditableOversizeMedia =
+        (kind === 'image' && file.size <= 16 * 1024 * 1024) ||
+        (kind === 'video' && file.size <= 25 * 1024 * 1024);
+      if (file.size > maxBytes && !isEditableOversizeMedia) {
+        skippedOversize += 1;
+        continue;
+      }
+      nextItems.push({
+        id: makeLocalId(),
         kind,
         file,
         previewUrl:
           kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : null,
-      };
-    });
+        viewOnce: false,
+      });
+    }
+
+    if (skippedOversize > 0) {
+      onError(
+        tx(
+          `تم تجاوز ${skippedOversize} ملف لتجاوز الحد الأقصى (${maxLabel}).`,
+          `Skipped ${skippedOversize} file(s) exceeding the ${maxLabel} limit.`
+        )
+      );
+    } else if (skippedEmpty > 0) {
+      onError(tx('تم تجاهل ملف فارغ.', 'Empty file was skipped.'));
+    } else if (picked.length > remainingSlots) {
+      onError(
+        tx(
+          `تمت إضافة أول ${remainingSlots} ملفات (الحد الأقصى ${MAX_PENDING_ATTACHMENTS}).`,
+          `Added first ${remainingSlots} file(s) (max ${MAX_PENDING_ATTACHMENTS}).`
+        )
+      );
+    } else {
+      onError('');
+    }
+
+    if (nextItems.length > 0) {
+      setPendingList((prev) => [...prev, ...nextItems]);
+      // When user picks a single oversized image/video, open editor immediately so they can crop/trim/compress it!
+      if (
+        picked.length === 1 &&
+        nextItems.length === 1 &&
+        (kind === 'image' || kind === 'video') &&
+        nextItems[0].file.size > maxBytes &&
+        nextItems[0].previewUrl
+      ) {
+        setEditingTarget({
+          id: nextItems[0].id,
+          kind,
+          file: nextItems[0].file,
+          previewUrl: nextItems[0].previewUrl,
+        });
+      }
+    }
   };
 
   const handleStartRecording = async (initialMode: 'holding' | 'locked') => {
@@ -278,13 +406,12 @@ export function ChatComposer({
       return;
     }
 
-    clearPending();
+    clearPendingAll(true);
     const myGen = ++startGenRef.current;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 
-      // If user already cancelled or unmounted while waiting for mic permission
       if (
         myGen !== startGenRef.current ||
         (initialMode === 'holding' && pendingActionOnStartRef.current === 'cancel')
@@ -306,7 +433,6 @@ export function ChatComposer({
       startedAtRef.current = Date.now();
       setRecordSeconds(0);
 
-      // Determine mode after async permission resolves
       const nextMode: RecordMode =
         initialMode === 'holding' && !pointerDownRef.current ? 'locked' : initialMode;
       pendingActionOnStartRef.current = null;
@@ -343,27 +469,22 @@ export function ChatComposer({
 
         const ext = extForAudioMime(recordedType);
         const fileName = `voice-${Date.now()}.${ext}`;
-        const sendAsViewOnce = viewOnceRef.current;
-        setViewOnceSync(false);
+        const sendAsViewOnce = voiceViewOnceRef.current;
+        setVoiceViewOnceSync(false);
 
-        setUploading(true);
-        readBlobAsBase64(blob)
-          .then((dataBase64) =>
-            onSendAttachment({
-              kind: 'audio',
-              fileName,
-              mimeType: recordedType.split(';')[0],
-              dataBase64,
-              durationSec,
-              viewOnce: sendAsViewOnce,
-            })
-          )
-          .catch((err) => {
-            onError(err instanceof Error ? err.message : txGlobal('تعذر إرسال التسجيل الصوتي.', 'Could not send voice note.'));
-          })
-          .finally(() => {
-            setUploading(false);
-          });
+        const localAudioUrl = URL.createObjectURL(blob);
+        onSendAttachments([
+          {
+            id: makeLocalId(),
+            kind: 'audio',
+            file: blob,
+            fileName,
+            mimeType: recordedType.split(';')[0],
+            previewUrl: localAudioUrl,
+            durationSec,
+            viewOnce: sendAsViewOnce,
+          },
+        ]);
       };
 
       recorder.start(250);
@@ -390,7 +511,7 @@ export function ChatComposer({
       setRecordMode('idle');
       setRecordSeconds(0);
     }
-    setViewOnceSync(false);
+    setVoiceViewOnceSync(false);
   };
 
   const handleSendRecording = () => {
@@ -401,7 +522,7 @@ export function ChatComposer({
   };
 
   const handleMicPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (sending || uploading || recordMode === 'locked') return;
+    if (sending || recordMode === 'locked') return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
     pointerDownRef.current = true;
@@ -416,7 +537,7 @@ export function ChatComposer({
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
-      // Some browsers may throw on synthetic events
+      // Ignore synthetic events
     }
 
     void handleStartRecording('holding');
@@ -447,7 +568,7 @@ export function ChatComposer({
     try {
       micButtonRef.current?.releasePointerCapture(pointerId);
     } catch {
-      // Ignore if capture was already released
+      // Ignore released capture
     }
 
     pointerDownRef.current = false;
@@ -465,7 +586,6 @@ export function ChatComposer({
       return;
     }
 
-    // Quick tap (< HOLD_THRESHOLD_MS) -> lock hands-free recording so user can speak & press Send
     if (heldMs < HOLD_THRESHOLD_MS) {
       if (recorderActive) {
         setRecordMode('locked');
@@ -475,7 +595,6 @@ export function ChatComposer({
       return;
     }
 
-    // Held press released -> send immediately if recorder is running
     if (recorderActive) {
       const recordedMs = Date.now() - startedAtRef.current;
       if (recordedMs < 350) {
@@ -499,45 +618,118 @@ export function ChatComposer({
   const handleMicKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      if (!sending && !uploading && recordMode === 'idle') {
+      if (!sending && recordMode === 'idle') {
         void handleStartRecording('locked');
       }
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (sending || uploading || isRecording) return;
+  const submitCurrent = async () => {
+    if (isRecording) return;
 
-    if (pending) {
-      setUploading(true);
-      onError('');
-      try {
-        const dataBase64 = await readBlobAsBase64(pending.file);
-        const supportsViewOnce =
-          pending.kind === 'image' || pending.kind === 'video' || pending.kind === 'audio';
-        await onSendAttachment({
-          kind: pending.kind,
-          fileName: pending.file.name,
-          mimeType: pending.file.type,
-          dataBase64,
-          caption: draft.trim() || undefined,
-          viewOnce: supportsViewOnce ? viewOnceRef.current : false,
-        });
-        clearPending();
-      } catch (err) {
-        onError(err instanceof Error ? err.message : tx('تعذر إرسال المرفق.', 'Could not send attachment.'));
-      } finally {
-        setUploading(false);
+    if (pendingList.length > 0) {
+      // Validate sizes before dispatching optimistic uploads
+      const oversizeItem = pendingList.find((item) => {
+        const limit = item.kind === 'video' ? MAX_CLIENT_VIDEO_BYTES : MAX_CLIENT_FILE_BYTES;
+        return item.file.size > limit;
+      });
+      if (oversizeItem) {
+        const limitLabel = oversizeItem.kind === 'video' ? '6 MB' : '4 MB';
+        onError(
+          tx(
+            `«${oversizeItem.file.name}» أكبر من ${limitLabel}. افتح التعديل لقصّه وضغطه قبل الإرسال.`,
+            `"${oversizeItem.file.name}" exceeds ${limitLabel}. Edit/crop to compress it before sending.`
+          )
+        );
+        if ((oversizeItem.kind === 'image' || oversizeItem.kind === 'video') && oversizeItem.previewUrl) {
+          setEditingTarget({
+            id: oversizeItem.id,
+            kind: oversizeItem.kind,
+            file: oversizeItem.file,
+            previewUrl: oversizeItem.previewUrl,
+          });
+        }
+        return;
       }
+
+      onError('');
+      const caption = draft.trim() || undefined;
+      const outgoing: OutgoingAttachmentItem[] = pendingList.map((item, index) => {
+        const supportsViewOnce =
+          item.kind === 'image' || item.kind === 'video' || item.kind === 'audio';
+        return {
+          id: item.id,
+          kind: item.kind,
+          file: item.file,
+          fileName: item.file.name,
+          mimeType: item.file.type,
+          previewUrl:
+            item.previewUrl ?? (item.kind === 'audio' ? URL.createObjectURL(item.file) : null),
+          caption: index === pendingList.length - 1 ? caption : undefined,
+          durationSec: item.durationSec,
+          viewOnce: supportsViewOnce ? item.viewOnce : false,
+        };
+      });
+
+      // Clear composer IMMEDIATELY without revoking preview URLs (now owned by optimistic chat messages!)
+      setPendingList([]);
+      setDraft('');
+      setEditingTarget(null);
+      onTypingActivity(false);
+      onSendAttachments(outgoing);
       return;
     }
 
-    if (!draft.trim()) return;
-    await onSendText();
+    const text = draft.trim();
+    if (!text || sending) return;
+    setDraft('');
+    onTypingActivity(false);
+    try {
+      await onSendText(text);
+    } catch {
+      // Restore draft if sending failed
+      setDraft(text);
+    }
   };
 
-  const busy = sending || uploading;
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void submitCurrent();
+  };
+
+  const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const val = e.target.value;
+    setDraft(val);
+    onTypingActivity(val.trim().length > 0);
+  };
+
+  const handleTextKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      // Desktop-style Enter sends; Shift+Enter inserts newline
+      const isTouchOnly = typeof window !== 'undefined' && window.innerWidth < 768;
+      if (!isTouchOnly) {
+        e.preventDefault();
+        void submitCurrent();
+      }
+    }
+  };
+
+  const allViewOnceActive =
+    pendingList.some((p) => p.kind === 'image' || p.kind === 'video' || p.kind === 'audio') &&
+    pendingList
+      .filter((p) => p.kind === 'image' || p.kind === 'video' || p.kind === 'audio')
+      .every((p) => p.viewOnce);
+
+  const toggleAllViewOnce = () => {
+    const next = !allViewOnceActive;
+    setPendingList((prev) =>
+      prev.map((item) =>
+        item.kind === 'image' || item.kind === 'video' || item.kind === 'audio'
+          ? { ...item, viewOnce: next }
+          : item
+      )
+    );
+  };
 
   return (
     <div
@@ -545,104 +737,233 @@ export function ChatComposer({
         compact ? 'py-1.5' : 'pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]'
       }`}
     >
-      {/* Hidden File Inputs */}
+      {/* Hidden Multi-File Inputs */}
       <input
         ref={imageInputRef}
         type="file"
+        multiple
         accept="image/jpeg,image/png,image/webp,image/gif"
         className="hidden"
-        onChange={(e) => handleFilePicked('image', e)}
+        onChange={(e) => handleFilesPicked('image', e)}
       />
       <input
         ref={videoInputRef}
         type="file"
+        multiple
         accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v"
         className="hidden"
-        onChange={(e) => handleFilePicked('video', e)}
+        onChange={(e) => handleFilesPicked('video', e)}
       />
       <input
         ref={fileInputRef}
         type="file"
+        multiple
         accept=".pdf,.txt,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip"
         className="hidden"
-        onChange={(e) => handleFilePicked('file', e)}
+        onChange={(e) => handleFilesPicked('file', e)}
       />
       <input
         ref={audioInputRef}
         type="file"
+        multiple
         accept="audio/*,.mp3,.m4a,.wav,.ogg,.webm,.aac"
         className="hidden"
-        onChange={(e) => handleFilePicked('audio', e)}
+        onChange={(e) => handleFilesPicked('audio', e)}
       />
 
-      {/* Selected Attachment Preview Strip */}
-      {pending && !isRecording && (
-        <div className="mb-2.5 flex items-center justify-between gap-2.5 border-b border-[#EEF1F5] pb-2.5">
-          <div className="flex min-w-0 items-center gap-3">
-            {pending.kind === 'image' && pending.previewUrl ? (
-              <img
-                src={pending.previewUrl}
-                alt={pending.file.name}
-                className="h-12 w-12 shrink-0 rounded-lg border border-[#E4E8EE] object-cover"
-              />
-            ) : pending.kind === 'video' && pending.previewUrl ? (
-              <video
-                src={pending.previewUrl}
-                muted
-                playsInline
-                className="h-12 w-12 shrink-0 rounded-lg border border-[#E4E8EE] bg-black object-cover"
-              />
-            ) : (
-              <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EEF4FF] text-[#1D63ED]">
-                {pending.kind === 'audio' ? (
-                  <FileAudio className="h-5 w-5" aria-hidden="true" />
-                ) : (
-                  <FileText className="h-5 w-5" aria-hidden="true" />
-                )}
+      {/* Multi-Attachment Queue Preview Strip */}
+      {hasPending && !isRecording && (
+        <div className="mb-2 border-b border-[#EEF1F5] pb-2">
+          <div className="mb-1.5 flex items-center justify-between gap-2 text-[11.5px]">
+            <span className="font-semibold text-[#0D1117]">
+              {tx(
+                `${pendingList.length} مرفق محدد`,
+                `${pendingList.length} selected`
+              )}
+              <span className="mx-1.5 text-[#94A3B8]">·</span>
+              <span className="font-normal text-[#64748B]">
+                {tx('اضغط على الصورة أو الفيديو للقص والتعديل', 'Tap photo/video to crop & edit')}
               </span>
-            )}
-            <div className="min-w-0">
-              <p className="truncate text-[13px] font-semibold text-[#0D1117]" dir="auto">
-                {pending.file.name}
-              </p>
-              <p className="text-[12px] text-[#687382] tabular-nums" dir="ltr">
-                {formatFileSize(pending.file.size)}
-              </p>
+            </span>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {pendingList.some((p) => p.kind === 'image' || p.kind === 'video' || p.kind === 'audio') && (
+                <button
+                  type="button"
+                  onClick={toggleAllViewOnce}
+                  aria-pressed={allViewOnceActive}
+                  title={tx('عرض مرة واحدة للكل', 'Toggle view-once for all')}
+                  className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition-colors ${
+                    allViewOnceActive
+                      ? 'border-[#1D63ED] bg-[#1D63ED] text-white'
+                      : 'border-[#DCE2EA] bg-white text-[#475569] hover:border-[#1D63ED]/50 hover:text-[#1D63ED]'
+                  }`}
+                >
+                  <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border border-current text-[9.5px] font-bold leading-none tabular-nums">
+                    1
+                  </span>
+                  <span className="hidden sm:inline">{tx('مرة واحدة للكل', 'View once')}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => clearPendingAll(true)}
+                className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#DC2626]"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{tx('مسح الكل', 'Clear')}</span>
+              </button>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            {(pending.kind === 'image' || pending.kind === 'video' || pending.kind === 'audio') && (
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:thin]">
+            {pendingList.map((item) => {
+              const isMedia = item.kind === 'image' || item.kind === 'video';
+              const supportsViewOnce = isMedia || item.kind === 'audio';
+              const maxBytes = item.kind === 'video' ? MAX_CLIENT_VIDEO_BYTES : MAX_CLIENT_FILE_BYTES;
+              const isOverLimit = item.file.size > maxBytes;
+
+              return (
+                <div
+                  key={item.id}
+                  className={`group relative flex h-[76px] w-[76px] shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border transition-colors ${
+                    isOverLimit
+                      ? 'border-[#DC2626] bg-[#FFF5F4]'
+                      : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                  }`}
+                >
+                  {item.kind === 'image' && item.previewUrl ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingTarget({
+                          id: item.id,
+                          kind: 'image',
+                          file: item.file,
+                          previewUrl: item.previewUrl!,
+                        })
+                      }
+                      aria-label={tx('قص وتعديل الصورة', 'Crop & edit image')}
+                      className="h-full w-full focus:outline-none"
+                    >
+                      <img
+                        src={item.previewUrl}
+                        alt={item.file.name}
+                        className="h-full w-full object-cover"
+                      />
+                    </button>
+                  ) : item.kind === 'video' && item.previewUrl ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingTarget({
+                          id: item.id,
+                          kind: 'video',
+                          file: item.file,
+                          previewUrl: item.previewUrl!,
+                        })
+                      }
+                      aria-label={tx('قص وتعديل الفيديو', 'Crop & edit video')}
+                      className="relative h-full w-full bg-black focus:outline-none"
+                    >
+                      <video
+                        src={item.previewUrl}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="h-full w-full object-cover"
+                      />
+                      <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
+                        <VideoIcon className="h-4 w-4 text-white drop-shadow" aria-hidden="true" />
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center px-1.5 text-center">
+                      {item.kind === 'audio' ? (
+                        <FileAudio className="h-5 w-5 text-[#1D63ED]" aria-hidden="true" />
+                      ) : (
+                        <FileText className="h-5 w-5 text-[#1D63ED]" aria-hidden="true" />
+                      )}
+                      <span className="mt-1 max-w-[66px] truncate text-[9.5px] font-medium text-[#334155]">
+                        {item.file.name}
+                      </span>
+                      <span className="text-[9px] text-[#64748B] tabular-nums" dir="ltr">
+                        {formatFileSize(item.file.size)}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Remove Button */}
+                  <button
+                    type="button"
+                    onClick={() => removePendingItem(item.id)}
+                    aria-label={tx('إزالة المرفق', 'Remove attachment')}
+                    className="absolute end-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#0D1117]/75 text-white transition-colors hover:bg-[#DC2626]"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+
+                  {/* Edit/Crop Badge for Images & Videos */}
+                  {isMedia && item.previewUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingTarget({
+                          id: item.id,
+                          kind: item.kind as 'image' | 'video',
+                          file: item.file,
+                          previewUrl: item.previewUrl!,
+                        })
+                      }
+                      title={tx('قص وتعديل', 'Crop & edit')}
+                      aria-label={tx('قص وتعديل', 'Crop & edit')}
+                      className="absolute start-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#0D1117]/75 text-white transition-colors hover:bg-[#1D63ED]"
+                    >
+                      <Crop className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  )}
+
+                  {/* Per-item View-Once toggle */}
+                  {supportsViewOnce && (
+                    <button
+                      type="button"
+                      onClick={() => toggleItemViewOnce(item.id)}
+                      aria-pressed={item.viewOnce}
+                      title={tx('عرض مرة واحدة فقط', 'View once only')}
+                      className={`absolute bottom-1 end-1 inline-flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-bold leading-none tabular-nums transition-colors ${
+                        item.viewOnce
+                          ? 'border-[#1D63ED] bg-[#1D63ED] text-white'
+                          : 'border-white/70 bg-[#0D1117]/65 text-white hover:bg-[#1D63ED]/90'
+                      }`}
+                    >
+                      1
+                    </button>
+                  )}
+
+                  {/* Oversize warning indicator */}
+                  {isOverLimit && (
+                    <span className="pointer-events-none absolute bottom-1 start-1 rounded bg-[#DC2626] px-1 py-px text-[8.5px] font-bold text-white">
+                      {tx('كبير', 'Big')}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* Add More Button */}
+            {pendingList.length < MAX_PENDING_ATTACHMENTS && (
               <button
                 type="button"
-                onClick={() => setViewOnceSync(!viewOnce)}
-                disabled={uploading}
-                aria-pressed={viewOnce}
-                title={tx('إرسال للعرض مرة واحدة فقط', 'Send as view-once')}
-                className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-semibold transition-colors disabled:opacity-50 ${
-                  viewOnce
-                    ? 'border-[#1D63ED] bg-[#1D63ED] text-white'
-                    : 'border-[#DCE2EA] bg-white text-[#475569] hover:border-[#1D63ED]/50 hover:text-[#1D63ED]'
-                }`}
+                onClick={() => imageInputRef.current?.click()}
+                title={tx('إضافة صور أخرى', 'Add more photos')}
+                aria-label={tx('إضافة مرفقات أخرى', 'Add more attachments')}
+                className="flex h-[76px] w-[62px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-[#475569] transition-colors hover:border-[#1D63ED] hover:bg-[#EFF4FF] hover:text-[#1D63ED]"
               >
-                <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-current text-[10px] font-bold leading-none tabular-nums">
-                  1
-                </span>
-                <span className="hidden sm:inline">
-                  {viewOnce ? tx('مرة واحدة', 'View once') : tx('مرة واحدة', 'View once')}
-                </span>
+                <Plus className="h-4.5 w-4.5" aria-hidden="true" />
+                <span className="text-[10px] font-medium">{tx('إضافة', 'Add')}</span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={clearPending}
-              disabled={uploading}
-              aria-label={tx('إزالة المرفق', 'Remove attachment')}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#687382] transition-colors hover:bg-[#F5F7FA] hover:text-[#0D1117] disabled:opacity-50"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
           </div>
         </div>
       )}
@@ -672,17 +993,17 @@ export function ChatComposer({
 
           <button
             type="button"
-            onClick={() => setViewOnceSync(!viewOnce)}
-            aria-pressed={viewOnce}
+            onClick={() => setVoiceViewOnceSync(!voiceViewOnce)}
+            aria-pressed={voiceViewOnce}
             title={tx('الاستماع مرة واحدة فقط', 'Play once only')}
             aria-label={tx('تفعيل الاستماع مرة واحدة للتسجيل الصوتي', 'Toggle view-once voice note')}
             className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border text-[12px] font-bold transition-colors ${
-              viewOnce
+              voiceViewOnce
                 ? 'border-[#1D63ED] bg-[#1D63ED] text-white'
                 : 'border-[#DCE2EA] bg-white text-[#475569] hover:border-[#1D63ED]/50 hover:text-[#1D63ED]'
             }`}
           >
-            {viewOnce ? (
+            {voiceViewOnce ? (
               <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-white text-[11px] font-bold tabular-nums">
                 1
               </span>
@@ -704,7 +1025,7 @@ export function ChatComposer({
       ) : (
         <form
           onSubmit={handleSubmit}
-          className={`flex w-full items-center gap-1.5 rounded-2xl p-1.5 ring-1 transition-all duration-150 ${
+          className={`flex w-full items-end gap-1.5 rounded-2xl p-1.5 ring-1 transition-shadow duration-150 ${
             recordMode === 'holding'
               ? cancelArmed
                 ? 'bg-[#FEE8E6] ring-[#F0B4AE]'
@@ -712,17 +1033,16 @@ export function ChatComposer({
               : 'bg-[#F4F6FA] ring-[#E6EAF0]/80 focus-within:bg-white focus-within:ring-[#1D63ED]/30 focus-within:shadow-[0_6px_20px_-10px_rgba(29,99,237,0.28)]'
           }`}
         >
-          {/* + Attachment Popover Trigger (hidden smoothly during hold-to-record) */}
+          {/* + Attachment Popover Trigger */}
           {recordMode === 'idle' && (
             <div className="relative shrink-0" ref={menuContainerRef}>
               <button
                 type="button"
                 onClick={() => setMenuOpen((prev) => !prev)}
-                disabled={busy}
-                aria-label={tx('إرفاق صورة أو ملف أو صوت', 'Attach image, file, or audio')}
+                aria-label={tx('إرفاق صورة أو فيديو أو ملف أو صوت', 'Attach image, video, file, or audio')}
                 aria-expanded={menuOpen}
                 aria-haspopup="menu"
-                className={`inline-flex h-9.5 w-9.5 items-center justify-center rounded-xl transition-all duration-150 active:scale-95 disabled:opacity-50 ${
+                className={`inline-flex h-9.5 w-9.5 items-center justify-center rounded-xl transition-transform duration-150 active:scale-95 ${
                   menuOpen
                     ? 'bg-[#1D63ED] text-white'
                     : 'bg-white text-[#525D6A] shadow-[0_1px_2px_rgba(13,17,23,0.06)] hover:text-[#1D63ED]'
@@ -747,7 +1067,7 @@ export function ChatComposer({
                     className="flex w-full items-center gap-3 px-4 py-2.5 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
                   >
                     <ImageIcon className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                    <span>{tx('صورة', 'Image')}</span>
+                    <span>{tx('صور', 'Photos')}</span>
                   </button>
                   <button
                     type="button"
@@ -756,7 +1076,7 @@ export function ChatComposer({
                     className="flex w-full items-center gap-3 px-4 py-2.5 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
                   >
                     <VideoIcon className="h-4 w-4 text-[#7C3AED]" aria-hidden="true" />
-                    <span>{tx('فيديو', 'Video')}</span>
+                    <span>{tx('فيديو', 'Videos')}</span>
                   </button>
                   <button
                     type="button"
@@ -765,7 +1085,7 @@ export function ChatComposer({
                     className="flex w-full items-center gap-3 px-4 py-2.5 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
                   >
                     <FileText className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                    <span>{tx('ملف', 'File')}</span>
+                    <span>{tx('ملفات', 'Files')}</span>
                   </button>
                   <button
                     type="button"
@@ -774,7 +1094,7 @@ export function ChatComposer({
                     className="flex w-full items-center gap-3 px-4 py-2.5 text-start text-[13.5px] font-medium text-[#0D1117] transition-colors hover:bg-[#F5F7FA]"
                   >
                     <FileAudio className="h-4 w-4 text-[#1D63ED]" aria-hidden="true" />
-                    <span>{tx('مستند صوتي', 'Audio file')}</span>
+                    <span>{tx('مستندات صوتية', 'Audio files')}</span>
                   </button>
                   <div className="my-1 border-t border-[#EEF1F5]" />
                   <button
@@ -791,11 +1111,10 @@ export function ChatComposer({
             </div>
           )}
 
-          {/* Dedicated Mic Button next to + (stays mounted across idle -> holding to keep pointer capture) */}
+          {/* Dedicated Mic Button */}
           <button
             ref={micButtonRef}
             type="button"
-            disabled={busy}
             onPointerDown={handleMicPointerDown}
             onPointerMove={handleMicPointerMove}
             onPointerUp={handleMicPointerUp}
@@ -810,7 +1129,7 @@ export function ChatComposer({
                   : tx('أفلت لإرسال التسجيل أو اسحب لليسار للإلغاء', 'Release to send or slide to cancel')
                 : tx('تسجيل رسالة صوتية', 'Record voice message')
             }
-            className={`inline-flex h-9.5 w-9.5 shrink-0 touch-none select-none items-center justify-center rounded-xl transition-all duration-150 disabled:opacity-50 ${
+            className={`inline-flex h-9.5 w-9.5 shrink-0 touch-none select-none items-center justify-center rounded-xl transition-transform duration-150 ${
               recordMode === 'holding'
                 ? cancelArmed
                   ? 'scale-110 bg-[#B42318] text-white shadow-[0_4px_14px_-4px_rgba(180,35,24,0.65)]'
@@ -840,7 +1159,7 @@ export function ChatComposer({
               </div>
 
               <div
-                className={`flex min-w-0 items-center gap-1 text-[12px] font-medium transition-all duration-100 ${
+                className={`flex min-w-0 items-center gap-1 text-[12px] font-medium transition-transform duration-100 ${
                   cancelArmed ? 'font-semibold text-[#B42318]' : 'text-[#687382]'
                 } ${slideTranslateClass(dragLeftPx, isEn)}`}
               >
@@ -857,31 +1176,55 @@ export function ChatComposer({
             </div>
           ) : (
             <>
-              <input
-                type="text"
+              <textarea
+                ref={textareaRef}
+                rows={1}
                 value={draft}
-                onChange={(e) => onDraftChange(e.target.value)}
+                onChange={handleTextChange}
+                onKeyDown={handleTextKeyDown}
                 onFocus={() => onInputFocus?.()}
+                dir="auto"
                 enterKeyHint="send"
-                placeholder={pending ? tx('اكتب تعليقاً اختيارياً...', 'Add an optional caption...') : tx('اكتب رسالة...', 'Type a message...')}
-                aria-label={pending ? tx('اكتب تعليقاً اختيارياً', 'Add an optional caption') : tx('اكتب رسالة', 'Type a message')}
-                maxLength={pending ? 500 : 1000}
-                className="h-9.5 min-w-0 flex-1 bg-transparent px-2 text-[16px] text-[#0D1117] placeholder:text-[#7A8699] focus:outline-none sm:text-[13.5px]"
+                placeholder={
+                  hasPending
+                    ? tx('اكتب تعليقاً اختيارياً...', 'Add an optional caption...')
+                    : tx('اكتب رسالة...', 'Type a message...')
+                }
+                aria-label={
+                  hasPending
+                    ? tx('اكتب تعليقاً اختيارياً', 'Add an optional caption')
+                    : tx('اكتب رسالة', 'Type a message')
+                }
+                maxLength={hasPending ? 500 : 1000}
+                className="max-h-[120px] min-h-[38px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-2 py-2 text-[16px] leading-[1.4] text-[#0D1117] placeholder:text-[#7A8699] focus:outline-none sm:text-[13.5px]"
               />
 
               <button
                 type="submit"
                 aria-label={tx('إرسال', 'Send')}
-                disabled={(!draft.trim() && !pending) || busy}
-                className="inline-flex h-9.5 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-3.5 text-[13px] font-medium text-white shadow-[0_2px_8px_-3px_rgba(29,99,237,0.45)] transition-all duration-150 hover:bg-[#1652C9] active:scale-95 disabled:bg-[#DCE3ED] disabled:text-[#7D8896] disabled:shadow-none"
+                disabled={(!draft.trim() && !hasPending) || (sending && !hasPending)}
+                className="inline-flex h-9.5 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1D63ED] px-3.5 text-[13px] font-medium text-white shadow-[0_2px_8px_-3px_rgba(29,99,237,0.45)] transition-transform duration-100 hover:bg-[#1652C9] active:scale-95 disabled:bg-[#DCE3ED] disabled:text-[#7D8896] disabled:shadow-none"
               >
                 <SendHorizontal className={`h-4 w-4 ${isEn ? '' : 'scale-x-[-1]'}`} aria-hidden="true" />
-                <span className="hidden sm:inline">{uploading ? tx('جاري الرفع...', 'Uploading...') : tx('إرسال', 'Send')}</span>
+                <span className="hidden sm:inline">
+                  {hasPending && pendingList.length > 1
+                    ? tx(`إرسال (${pendingList.length})`, `Send (${pendingList.length})`)
+                    : tx('إرسال', 'Send')}
+                </span>
               </button>
             </>
           )}
         </form>
       )}
+
+      {/* Image & Video Crop/Edit Studio Modal */}
+      <MediaEditorModal
+        target={editingTarget}
+        onClose={() => setEditingTarget(null)}
+        onSave={handleApplyMediaEdit}
+      />
     </div>
   );
 }
+
+export const ChatComposer = memo(ChatComposerImpl);

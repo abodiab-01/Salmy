@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   CheckCheck,
   Download,
@@ -7,6 +7,7 @@ import {
   FileText,
   Pause,
   Play,
+  RotateCw,
   ShieldCheck,
   Video as VideoIcon,
   X,
@@ -469,19 +470,310 @@ function ViewOnceAttachmentCard({
   return <div className={className}>{inner}</div>;
 }
 
-export function MessageAttachmentView({
+function UploadProgressBar({
+  progress,
+  isMe,
+  error,
+  onCancel,
+  onRetry,
+}: {
+  progress: number;
+  isMe: boolean;
+  error?: string;
+  onCancel?: () => void;
+  onRetry?: () => void;
+}) {
+  const { tx } = useLanguage();
+  const clamped = Math.max(2, Math.min(100, Math.round(progress)));
+
+  if (error) {
+    return (
+      <div
+        className={`mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
+          isMe ? 'bg-black/20 text-white' : 'bg-[#FFF5F4] text-[#C0362C]'
+        }`}
+      >
+        <span className="truncate">{error}</span>
+        <div className="flex shrink-0 items-center gap-1">
+          {onRetry && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRetry();
+              }}
+              className="inline-flex h-6 items-center gap-1 rounded-md bg-white/20 px-2 text-[10.5px] font-semibold hover:bg-white/30"
+            >
+              <RotateCw className="h-3 w-3" aria-hidden="true" />
+              <span>{tx('إعادة', 'Retry')}</span>
+            </button>
+          )}
+          {onCancel && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCancel();
+              }}
+              aria-label={tx('إزالة', 'Remove')}
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/15 hover:bg-white/25"
+            >
+              <X className="h-3 w-3" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-2 flex items-center gap-2">
+      <div className={`h-1.5 flex-1 overflow-hidden rounded-full ${isMe ? 'bg-white/25' : 'bg-[#DCE2EA]'}`}>
+        <div
+          className={`h-full rounded-full transition-all duration-150 ${isMe ? 'bg-white' : 'bg-[#1D63ED]'}`}
+          style={{ width: `${clamped}%` }}
+        />
+      </div>
+      <span className={`text-[10.5px] font-semibold tabular-nums ${isMe ? 'text-white/90' : 'text-[#475569]'}`} dir="ltr">
+        {clamped}%
+      </span>
+      {onCancel && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onCancel();
+          }}
+          aria-label={tx('إلغاء الرفع', 'Cancel upload')}
+          title={tx('إلغاء الإرسال', 'Cancel upload')}
+          className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors ${
+            isMe ? 'bg-white/20 text-white hover:bg-white/35' : 'bg-[#E2E8F0] text-[#334155] hover:bg-[#CBD5E1]'
+          }`}
+        >
+          <X className="h-3 w-3" aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function OptimisticMediaPreview({
+  attachment,
+  isMe,
+  localPreviewUrl,
+  uploadState,
+  uploadProgress = 0,
+  uploadError,
+  onCancelUpload,
+  onRetryUpload,
+}: {
+  attachment: ApiAttachment;
+  isMe: boolean;
+  localPreviewUrl?: string | null;
+  uploadState: 'uploading' | 'error';
+  uploadProgress?: number;
+  uploadError?: string;
+  onCancelUpload?: () => void;
+  onRetryUpload?: () => void;
+}) {
+  const { tx } = useLanguage();
+  const isError = uploadState === 'error';
+  const clamped = Math.max(2, Math.min(100, Math.round(uploadProgress)));
+  const radius = 19;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference - (clamped / 100) * circumference;
+
+  if ((attachment.kind === 'image' || attachment.kind === 'video') && localPreviewUrl && !attachment.isViewOnce) {
+    return (
+      <div className="relative overflow-hidden rounded-xl bg-black/10">
+        {attachment.kind === 'video' ? (
+          <video
+            src={localPreviewUrl}
+            muted
+            playsInline
+            preload="metadata"
+            className="block max-h-[300px] w-full max-w-[min(300px,70vw)] rounded-xl bg-black object-cover opacity-90"
+          />
+        ) : (
+          <img
+            src={localPreviewUrl}
+            alt={attachment.name}
+            className="block max-h-[300px] w-auto max-w-[min(280px,65vw)] rounded-xl object-cover opacity-90"
+          />
+        )}
+
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-[#06090F]/45 px-3 text-white backdrop-blur-[1px]">
+          {isError ? (
+            <>
+              <p className="text-center text-[11.5px] font-semibold text-[#FCA5A5]">
+                {uploadError || tx('فشل الرفع', 'Upload failed')}
+              </p>
+              <div className="flex items-center gap-1.5">
+                {onRetryUpload && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRetryUpload();
+                    }}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#1D63ED] px-3 text-[11.5px] font-semibold text-white hover:bg-[#1652C9]"
+                  >
+                    <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{tx('إعادة', 'Retry')}</span>
+                  </button>
+                )}
+                {onCancelUpload && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCancelUpload();
+                    }}
+                    aria-label={tx('إزالة', 'Remove')}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/20 text-white hover:bg-white/30"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="relative flex h-12 w-12 items-center justify-center">
+              <svg className="h-12 w-12 -rotate-90" viewBox="0 0 46 46" aria-hidden="true">
+                <circle
+                  cx="23"
+                  cy="23"
+                  r={radius}
+                  fill="rgba(6,9,15,0.45)"
+                  stroke="rgba(255,255,255,0.28)"
+                  strokeWidth="3.5"
+                />
+                <circle
+                  cx="23"
+                  cy="23"
+                  r={radius}
+                  fill="none"
+                  stroke="#FFFFFF"
+                  strokeWidth="3.5"
+                  strokeLinecap="round"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={dashOffset}
+                  className="transition-all duration-150"
+                />
+              </svg>
+              {onCancelUpload ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCancelUpload();
+                  }}
+                  aria-label={tx('إلغاء الإرسال', 'Cancel upload')}
+                  title={tx('إلغاء الإرسال', 'Cancel upload')}
+                  className="absolute inset-0 flex items-center justify-center rounded-full text-white transition-transform active:scale-90"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              ) : (
+                <span className="absolute text-[10px] font-bold tabular-nums">{clamped}%</span>
+              )}
+            </div>
+          )}
+          {!isError && (
+            <span className="rounded-full bg-black/55 px-2 py-0.5 text-[10.5px] font-semibold tabular-nums" dir="ltr">
+              {tx(`جاري الإرسال ${clamped}%`, `Sending ${clamped}%`)}
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-w-[205px] max-w-[280px]">
+      <div className="flex items-center gap-2.5">
+        <span
+          className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+            attachment.isViewOnce
+              ? isMe
+                ? 'border-2 border-white/80 text-white'
+                : 'border-2 border-[#1D63ED] text-[#1D63ED]'
+              : isMe
+                ? 'bg-white/20 text-white'
+                : 'bg-[#EEF4FF] text-[#1D63ED]'
+          }`}
+        >
+          {attachment.isViewOnce ? (
+            <span className="text-[13px] font-bold leading-none tabular-nums">1</span>
+          ) : attachment.kind === 'audio' ? (
+            <FileAudio className="h-4.5 w-4.5" aria-hidden="true" />
+          ) : attachment.kind === 'video' ? (
+            <VideoIcon className="h-4.5 w-4.5" aria-hidden="true" />
+          ) : (
+            <FileText className="h-4.5 w-4.5" aria-hidden="true" />
+          )}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[12.5px] font-semibold" dir="auto">
+            {attachment.isViewOnce ? getAttachmentPreviewLabel(attachment) : attachment.name}
+          </p>
+          <p className={`text-[11px] tabular-nums ${isMe ? 'text-white/80' : 'text-[#64748B]'}`} dir="ltr">
+            {formatFileSize(attachment.sizeBytes)}
+            {attachment.durationSec ? ` · ${formatDuration(attachment.durationSec)}` : ''}
+          </p>
+        </div>
+      </div>
+
+      <UploadProgressBar
+        progress={clamped}
+        isMe={isMe}
+        error={isError ? uploadError || tx('فشل الرفع', 'Upload failed') : undefined}
+        onCancel={onCancelUpload}
+        onRetry={onRetryUpload}
+      />
+    </div>
+  );
+}
+
+function MessageAttachmentViewImpl({
   token,
   attachment,
   isMe,
   onPreviewImage,
   onOpenViewOnce,
+  uploadState,
+  uploadProgress,
+  localPreviewUrl,
+  uploadError,
+  onCancelUpload,
+  onRetryUpload,
 }: {
   token: string;
   attachment: ApiAttachment;
   isMe: boolean;
   onPreviewImage: (src: string, name: string) => void;
   onOpenViewOnce?: (attachment: ApiAttachment) => void;
+  uploadState?: 'uploading' | 'error';
+  uploadProgress?: number;
+  localPreviewUrl?: string | null;
+  uploadError?: string;
+  onCancelUpload?: () => void;
+  onRetryUpload?: () => void;
 }) {
+  if (uploadState === 'uploading' || uploadState === 'error') {
+    return (
+      <OptimisticMediaPreview
+        attachment={attachment}
+        isMe={isMe}
+        localPreviewUrl={localPreviewUrl}
+        uploadState={uploadState}
+        uploadProgress={uploadProgress}
+        uploadError={uploadError}
+        onCancelUpload={onCancelUpload}
+        onRetryUpload={onRetryUpload}
+      />
+    );
+  }
   if (attachment.isViewOnce) {
     return (
       <ViewOnceAttachmentCard
@@ -509,6 +801,8 @@ export function MessageAttachmentView({
   }
   return <FileAttachmentView token={token} attachment={attachment} isMe={isMe} />;
 }
+
+export const MessageAttachmentView = memo(MessageAttachmentViewImpl);
 
 export function ImageLightbox({
   image,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ClipboardPaste,
   Delete,
   Loader2,
   MessageSquare,
@@ -226,6 +227,7 @@ export function DialpadModal({
       const target = event.target as HTMLElement | null;
       if (
         target &&
+        target.id !== 'dialpad-number-input' &&
         (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') &&
         !target.hasAttribute('readonly')
       ) {
@@ -359,6 +361,34 @@ export function DialpadModal({
               {tx('لوحة الأرقام', 'Dialpad')}
             </h2>
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard
+                    ?.readText()
+                    .then((raw) => {
+                      const clean = toEnglishDigits(raw || '').replace(/\D/g, '').slice(0, MAX_DIGITS);
+                      if (!clean) {
+                        setError(tx('الحافظة لا تحتوي على رقم صالح.', 'Clipboard has no valid number.'));
+                        return;
+                      }
+                      setDigits(clean);
+                      setError('');
+                      setSavedNotice(false);
+                      setSaveExpanded(false);
+                    })
+                    .catch(() => {
+                      setError(tx('اضغط مطولاً داخل خانة الرقم للصق.', 'Long-press the number field to paste.'));
+                    });
+                }}
+                disabled={busyAction !== null}
+                title={tx('لصق الرقم من الحافظة', 'Paste number from clipboard')}
+                aria-label={tx('لصق الرقم', 'Paste number')}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/14 bg-white/[0.06] px-2.5 text-[11.5px] font-medium text-white/85 transition-colors hover:bg-white/14 hover:text-white disabled:opacity-50"
+              >
+                <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{tx('لصق', 'Paste')}</span>
+              </button>
               {digits.length > 0 && (
                 <button
                   type="button"
@@ -384,29 +414,40 @@ export function DialpadModal({
           {/* Number Display Panel */}
           <div className="relative px-5">
             <div className="rounded-xl border border-white/14 bg-white/[0.04] px-4 pb-3 pt-4 text-center">
-              <div
+              <input
+                id="dialpad-number-input"
+                type="text"
+                inputMode="none"
                 dir="ltr"
-                className={`min-h-[42px] flex items-center justify-center tracking-[0.06em] transition-all ${
+                value={digits.length === 11 ? formatDialDisplay(digits) : digits}
+                onChange={(e) => {
+                  const clean = toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, MAX_DIGITS);
+                  setDigits(clean);
+                  setError('');
+                  setSavedNotice(false);
+                  setSaveExpanded(false);
+                }}
+                onPaste={(e) => {
+                  const raw = e.clipboardData?.getData('text') ?? '';
+                  const clean = toEnglishDigits(raw).replace(/\D/g, '').slice(0, MAX_DIGITS);
+                  if (!clean) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDigits(clean);
+                  setError('');
+                  setSavedNotice(false);
+                  setSaveExpanded(false);
+                }}
+                placeholder={tx('أدخل رقم Salmy (0-9)', 'Enter Salmy number (0-9)')}
+                aria-label={tx('رقم Salmy المدخل', 'Entered Salmy number')}
+                className={`min-h-[42px] w-full bg-transparent text-center tracking-[0.06em] caret-[#60A5FA] select-text [-webkit-touch-callout:default] focus:outline-none ${
                   digits.length === 0
-                    ? 'text-[16px] font-normal tracking-normal text-white/45'
+                    ? 'text-[16px] font-normal tracking-normal placeholder:text-white/45'
                     : digits.length >= 10
                       ? 'font-id text-[25px] font-medium text-white sm:text-[27px]'
                       : 'font-id text-[28px] font-medium text-white sm:text-[30px]'
                 }`}
-                aria-live="polite"
-                aria-label={tx('رقم Salmy المدخل', 'Entered Salmy number')}
-              >
-                {digits.length === 0 ? (
-                  tx('أدخل رقم Salmy (0-9)', 'Enter Salmy number (0-9)')
-                ) : digits.length === 11 ? (
-                  <span>
-                    <span className="text-[#60A5FA]">{formatDialDisplay(digits).slice(0, 3)}</span>
-                    <span>{formatDialDisplay(digits).slice(3)}</span>
-                  </span>
-                ) : (
-                  <span className="text-white">{digits}</span>
-                )}
-              </div>
+              />
 
               {/* Minimal progress meter */}
               <div className="mt-3 flex items-center justify-between gap-3">

@@ -5,6 +5,7 @@ import {
   BellOff,
   Check,
   CheckCheck,
+  ClipboardPaste,
   Copy,
   Lock,
   LogOut,
@@ -90,7 +91,7 @@ import { CallsView } from './CallsView';
 import { ContactsView } from './ContactsView';
 import { DialpadModal } from './DialpadModal';
 import { ActiveCallSession, CallOverlay } from './CallOverlay';
-import { ChatComposer, type OutgoingAttachmentPayload } from './ChatComposer';
+import { ChatComposer, type OutgoingAttachmentItem } from './ChatComposer';
 import { VerifiedBadge } from './VerifiedBadge';
 import { UserAvatar } from './UserAvatar';
 import {
@@ -338,7 +339,6 @@ export function NumioAppShell({
   const [mobileThreadOpen, setMobileThreadOpen] = useState(false);
   const [showThreadInfo, setShowThreadInfo] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
   const [copiedWelcome, setCopiedWelcome] = useState(false);
@@ -389,6 +389,8 @@ export function NumioAppShell({
   const typingStopTimerRef = useRef<number | null>(null);
   const typingSentForPeerRef = useRef<string | null>(null);
   const lastTypingSentAtRef = useRef<number>(0);
+  const uploadControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const uploadItemsRef = useRef<Map<string, { threadId: string; item: OutgoingAttachmentItem }>>(new Map());
 
   // Call history state
   const [callHistory, setCallHistory] = useState<ApiCallLogItem[]>([]);
@@ -1941,9 +1943,23 @@ export function NumioAppShell({
 
   useEffect(() => {
     if (activeTab === 'chats' && activeThread) {
-      scrollMessagesToBottom(false);
+      const raf = window.requestAnimationFrame(() => scrollMessagesToBottom(false));
+      return () => window.cancelAnimationFrame(raf);
     }
   }, [activeTab, activeThread?.id, activeThread?.messages.length, scrollMessagesToBottom]);
+
+  useEffect(() => {
+    return () => {
+      for (const ctrl of uploadControllersRef.current.values()) {
+        ctrl.abort();
+      }
+      uploadControllersRef.current.clear();
+      for (const stored of uploadItemsRef.current.values()) {
+        if (stored.item.previewUrl) URL.revokeObjectURL(stored.item.previewUrl);
+      }
+      uploadItemsRef.current.clear();
+    };
+  }, []);
 
   const handleComposerFocus = useCallback(() => {
     if (window.innerWidth >= 1024) return;
@@ -2055,19 +2071,14 @@ export function NumioAppShell({
     });
   };
 
-  const handleDraftChange = useCallback(
-    (nextValue: string) => {
-      setDraft(nextValue);
+  const handleTypingActivity = useCallback(
+    (hasText: boolean) => {
       const peerId = activeThread?.peerUserId;
       const isBlocked = Boolean(
         activeThread?.peerNumioNumber &&
           blockedUsers.some((b) => b.numioNumber === activeThread.peerNumioNumber)
       );
-      if (!peerId || isBlocked || peerId === user.id) {
-        stopTypingForPeer();
-        return;
-      }
-      if (!nextValue.trim()) {
+      if (!peerId || isBlocked || peerId === user.id || !hasText) {
         stopTypingForPeer();
         return;
       }
@@ -2087,45 +2098,252 @@ export function NumioAppShell({
     [activeThread?.peerUserId, activeThread?.peerNumioNumber, blockedUsers, user.id, stopTypingForPeer]
   );
 
-  const handleSendMessage = async () => {
-    const text = draft.trim();
-    if (!text || !activeThread || sending) return;
+  const handleSendMessage = useCallback(
+    async (rawText: string) => {
+      const text = rawText.trim();
+      if (!text || !activeThread || sending) return;
 
-    const targetId = activeThread.id;
-    stopTypingForPeer();
-    setSending(true);
-    setSendError('');
-    setUnreadDividerMsgId(null);
-    try {
-      const saved: ApiMessage = await sendThreadMessage(token, targetId, text);
-      appendMessageToThread(targetId, saved);
-      playMessageSent();
-      setDraft('');
-    } catch (err) {
-      setSendError(err instanceof ApiError ? err.message : tx('تعذر إرسال الرسالة.', 'Could not send message.'));
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const handleSendAttachment = async (payload: OutgoingAttachmentPayload) => {
-    if (!activeThread) return;
-    const targetId = activeThread.id;
-    setSendError('');
-    setUnreadDividerMsgId(null);
-    try {
-      const saved: ApiMessage = await uploadThreadAttachment(token, targetId, payload);
-      appendMessageToThread(targetId, saved);
-      playMessageSent();
-      if (payload.caption) {
-        setDraft('');
+      const targetId = activeThread.id;
+      stopTypingForPeer();
+      setSending(true);
+      setSendError('');
+      setUnreadDividerMsgId(null);
+      try {
+        const saved: ApiMessage = await sendThreadMessage(token, targetId, text);
+        appendMessageToThread(targetId, saved);
+        playMessageSent();
+      } catch (err) {
+        setSendError(err instanceof ApiError ? err.message : tx('تعذر إرسال الرسالة.', 'Could not send message.'));
+        throw err;
+      } finally {
+        setSending(false);
       }
-    } catch (err) {
-      const message = err instanceof ApiError ? err.message : tx('تعذر إرسال المرفق.', 'Could not send attachment.');
-      setSendError(message);
-      throw new Error(message);
+    },
+    [activeThread, sending, stopTypingForPeer, token, tx]
+  );
+
+  const readOutgoingBlobAsBase64 = (blob: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const idx = result.indexOf(',');
+        resolve(idx >= 0 ? result.slice(idx + 1) : result);
+      };
+      reader.onerror = () => reject(new Error(txGlobal('تعذر قراءة الملف.', 'Could not read file.')));
+      reader.readAsDataURL(blob);
+    });
+
+  const formatLocalTimeShort = (): string => {
+    try {
+      return new Date().toLocaleTimeString(lang === 'en' ? 'en-US' : 'ar-EG', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return '';
     }
   };
+
+  const updateOptimisticMessage = useCallback(
+    (threadId: string, tempId: string, updater: (msg: ApiMessage) => ApiMessage) => {
+      setThreads((prev) =>
+        prev.map((t) => {
+          if (t.id !== threadId) return t;
+          const idx = t.messages.findIndex((m) => m.id === tempId);
+          if (idx === -1) return t;
+          const nextMessages = [...t.messages];
+          nextMessages[idx] = updater(nextMessages[idx]);
+          return { ...t, messages: nextMessages };
+        })
+      );
+    },
+    []
+  );
+
+  const replaceOptimisticWithSaved = useCallback(
+    (threadId: string, tempId: string, saved: ApiMessage) => {
+      setThreads((prev) =>
+        prev.map((t) => {
+          if (t.id !== threadId) return t;
+          // If realtime already delivered the saved message, just drop the temp placeholder
+          const alreadyExists = t.messages.some((m) => m.id === saved.id);
+          if (alreadyExists) {
+            return { ...t, messages: t.messages.filter((m) => m.id !== tempId) };
+          }
+          const idx = t.messages.findIndex((m) => m.id === tempId);
+          if (idx === -1) {
+            return { ...t, messages: [...t.messages, saved] };
+          }
+          const nextMessages = [...t.messages];
+          nextMessages[idx] = saved;
+          return { ...t, messages: nextMessages };
+        })
+      );
+    },
+    []
+  );
+
+  const startSingleAttachmentUpload = useCallback(
+    (targetId: string, tempId: string, item: OutgoingAttachmentItem) => {
+      const controller = new AbortController();
+      uploadControllersRef.current.set(tempId, controller);
+      uploadItemsRef.current.set(tempId, { threadId: targetId, item });
+
+      updateOptimisticMessage(targetId, tempId, (m) => ({
+        ...m,
+        uploadState: 'uploading',
+        uploadProgress: 5,
+        uploadError: undefined,
+      }));
+
+      void (async () => {
+        try {
+          const dataBase64 = await readOutgoingBlobAsBase64(item.file);
+          if (controller.signal.aborted) return;
+
+          updateOptimisticMessage(targetId, tempId, (m) => ({
+            ...m,
+            uploadProgress: Math.max(m.uploadProgress ?? 5, 14),
+          }));
+
+          const saved = await uploadThreadAttachment(
+            token,
+            targetId,
+            {
+              kind: item.kind,
+              fileName: item.fileName,
+              mimeType: item.mimeType,
+              dataBase64,
+              caption: item.caption,
+              durationSec: item.durationSec,
+              viewOnce: item.viewOnce,
+            },
+            {
+              signal: controller.signal,
+              onProgress: (pct) => {
+                updateOptimisticMessage(targetId, tempId, (m) => ({
+                  ...m,
+                  uploadState: 'uploading',
+                  uploadProgress: Math.max(14, pct),
+                }));
+              },
+            }
+          );
+
+          uploadControllersRef.current.delete(tempId);
+          uploadItemsRef.current.delete(tempId);
+          replaceOptimisticWithSaved(targetId, tempId, saved);
+          if (item.previewUrl) {
+            window.setTimeout(() => URL.revokeObjectURL(item.previewUrl!), 1500);
+          }
+          playMessageSent();
+        } catch (err) {
+          uploadControllersRef.current.delete(tempId);
+          if (controller.signal.aborted) {
+            return;
+          }
+          const message =
+            err instanceof ApiError
+              ? err.message
+              : txGlobal('تعذر إرسال المرفق.', 'Could not send attachment.');
+          updateOptimisticMessage(targetId, tempId, (m) => ({
+            ...m,
+            uploadState: 'error',
+            uploadError: message,
+          }));
+        }
+      })();
+    },
+    [token, replaceOptimisticWithSaved, updateOptimisticMessage]
+  );
+
+  const handleCancelOptimisticUpload = useCallback((threadId: string, tempId: string) => {
+    const ctrl = uploadControllersRef.current.get(tempId);
+    if (ctrl) {
+      ctrl.abort();
+      uploadControllersRef.current.delete(tempId);
+    }
+    const stored = uploadItemsRef.current.get(tempId);
+    if (stored?.item.previewUrl) {
+      URL.revokeObjectURL(stored.item.previewUrl);
+    }
+    uploadItemsRef.current.delete(tempId);
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === threadId ? { ...t, messages: t.messages.filter((m) => m.id !== tempId) } : t
+      )
+    );
+  }, []);
+
+  const handleRetryOptimisticUpload = useCallback(
+    (tempId: string) => {
+      const stored = uploadItemsRef.current.get(tempId);
+      if (!stored) return;
+      startSingleAttachmentUpload(stored.threadId, tempId, stored.item);
+    },
+    [startSingleAttachmentUpload]
+  );
+
+  const handleSendAttachments = useCallback(
+    (items: OutgoingAttachmentItem[]) => {
+      if (!activeThread || items.length === 0) return;
+      const targetId = activeThread.id;
+      setSendError('');
+      setUnreadDividerMsgId(null);
+
+      const nowTime = formatLocalTimeShort();
+      const optimisticEntries = items.map((item) => {
+        const tempId = `local-upload-${item.id}`;
+        const optimisticMsg: ApiMessage = {
+          id: tempId,
+          sender: 'me',
+          text: item.caption ?? '',
+          time: nowTime,
+          read: false,
+          createdAt: new Date().toISOString(),
+          attachment: {
+            id: tempId,
+            kind: item.kind,
+            name: item.fileName,
+            mimeType: item.mimeType,
+            sizeBytes: item.file.size,
+            durationSec: item.durationSec ?? null,
+            url: item.previewUrl ?? '',
+            isViewOnce: Boolean(item.viewOnce),
+            viewOnceOpened: false,
+          },
+          uploadState: 'uploading',
+          uploadProgress: 5,
+          localPreviewUrl: item.previewUrl,
+        };
+        return { tempId, item, optimisticMsg };
+      });
+
+      // Immediately insert all optimistic attachments into the active chat stream & promote thread
+      setThreads((prev) => {
+        const idx = prev.findIndex((t) => t.id === targetId);
+        if (idx === -1) return prev;
+        const target = prev[idx];
+        const updatedThread: ApiThread = {
+          ...target,
+          messages: [...target.messages, ...optimisticEntries.map((e) => e.optimisticMsg)],
+        };
+        const next = [...prev];
+        next.splice(idx, 1);
+        next.unshift(updatedThread);
+        return next;
+      });
+
+      window.requestAnimationFrame(() => scrollMessagesToBottom(true));
+
+      // Upload each attachment with live byte-level progress
+      for (const entry of optimisticEntries) {
+        startSingleAttachmentUpload(targetId, entry.tempId, entry.item);
+      }
+    },
+    [activeThread, lang, scrollMessagesToBottom, startSingleAttachmentUpload]
+  );
 
   const openAddContactModal = () => {
     setAddContactError('');
@@ -2773,6 +2991,22 @@ export function NumioAppShell({
   const activePeerTyping = Boolean(
     activeThread?.peerUserId && typingUserIds.has(activeThread.peerUserId)
   );
+  const handlePreviewImage = useCallback((src: string, name: string) => {
+    setPreviewImage({ src, name });
+  }, []);
+  const handleOpenViewOnce = useCallback((att: ApiAttachment) => {
+    setViewOnceTarget(att);
+  }, []);
+  useEffect(() => {
+    if (!activePeerTyping || activeTab !== 'chats') return;
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (distanceFromBottom < 180) {
+      const raf = window.requestAnimationFrame(() => scrollMessagesToBottom(false));
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [activePeerTyping, activeTab, scrollMessagesToBottom]);
   const activePeerLastSeenText =
     !activePeerOnline && activeThread?.peerUserId
       ? formatLastSeen(lastSeenMap[activeThread.peerUserId], presenceNowMs, lang)
@@ -3764,10 +3998,26 @@ export function NumioAppShell({
                                             token={token}
                                             attachment={msg.attachment}
                                             isMe={isMe}
-                                            onPreviewImage={(src, name) =>
-                                              setPreviewImage({ src, name })
+                                            onPreviewImage={handlePreviewImage}
+                                            onOpenViewOnce={handleOpenViewOnce}
+                                            uploadState={msg.uploadState}
+                                            uploadProgress={msg.uploadProgress}
+                                            localPreviewUrl={msg.localPreviewUrl}
+                                            uploadError={msg.uploadError}
+                                            onCancelUpload={
+                                              msg.uploadState
+                                                ? () =>
+                                                    handleCancelOptimisticUpload(
+                                                      activeThread.id,
+                                                      msg.id
+                                                    )
+                                                : undefined
                                             }
-                                            onOpenViewOnce={(att) => setViewOnceTarget(att)}
+                                            onRetryUpload={
+                                              msg.uploadState === 'error'
+                                                ? () => handleRetryOptimisticUpload(msg.id)
+                                                : undefined
+                                            }
                                           />
                                         )}
                                         {msg.text && (
@@ -3865,6 +4115,19 @@ export function NumioAppShell({
                           );
                         })
                       )}
+                      {/* Smooth inline typing indicator bubble */}
+                      {activePeerTyping && (
+                        <div className="animate-msg-enter flex self-end items-center gap-2 rounded-2xl rounded-ss-sm border border-[#E5E9F0] bg-white px-3.5 py-2.5 text-[12px] text-[#64748B] shadow-[0_1px_3px_-1px_rgba(13,17,23,0.06)]">
+                          <span className="inline-flex items-center gap-1" aria-hidden="true">
+                            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#1D63ED]" />
+                            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#1D63ED] [animation-delay:120ms]" />
+                            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#1D63ED] [animation-delay:240ms]" />
+                          </span>
+                          <span className="text-[11.5px] font-medium text-[#1D63ED]">
+                            {tx('يكتب الآن...', 'Typing...')}
+                          </span>
+                        </div>
+                      )}
                       <div ref={messagesEndRef} />
                     </div>
                   </div>
@@ -3899,11 +4162,11 @@ export function NumioAppShell({
                     </div>
                   ) : (
                     <ChatComposer
-                      draft={draft}
-                      onDraftChange={handleDraftChange}
+                      threadId={activeThread.id}
                       sending={sending}
+                      onTypingActivity={handleTypingActivity}
                       onSendText={handleSendMessage}
-                      onSendAttachment={handleSendAttachment}
+                      onSendAttachments={handleSendAttachments}
                       onError={setSendError}
                       onInputFocus={handleComposerFocus}
                       compact={keyboardOpen}
@@ -4404,14 +4667,66 @@ export function NumioAppShell({
                       setQrScannedNote(false);
                       setAddContactError('');
                     }}
+                    onPaste={(e) => {
+                      if (lockContactNumber) return;
+                      const raw = e.clipboardData?.getData('text') ?? '';
+                      if (!raw) return;
+                      const converted = toEnglishDigits(raw).trim();
+                      const cleanedDigits = converted.replace(/[^\d]/g, '');
+                      // If pasted text looks like a phone/Salmy number, strip formatting chars cleanly
+                      const isNumericLike =
+                        cleanedDigits.length > 0 && /^[\d\s+\-().\u200E\u200F\u202A-\u202E]+$/.test(converted);
+                      e.preventDefault();
+                      setNewContactNumber(
+                        (isNumericLike ? cleanedDigits : converted).slice(0, 60)
+                      );
+                      setQrScannedNote(false);
+                      setAddContactError('');
+                    }}
                     placeholder={tx('01188265411 أو اسم الحساب', '01188265411 or account name')}
                     autoFocus={!lockContactNumber}
-                    className={`h-10 w-full rounded-lg border px-3 text-[13.5px] font-medium placeholder:font-normal placeholder:text-[#8E99A8] ${
+                    className={`h-10 w-full rounded-lg border text-[13.5px] font-medium placeholder:font-normal placeholder:text-[#8E99A8] ${
                       lockContactNumber
-                        ? 'cursor-not-allowed border-[#E4E8EE] bg-[#F5F7FA] ps-9 text-[#525D6A] select-none focus:outline-none'
-                        : 'border-[#DCE2EA] bg-white text-[#0D1117] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20'
+                        ? 'cursor-not-allowed border-[#E4E8EE] bg-[#F5F7FA] pe-3 ps-9 text-[#525D6A] select-none focus:outline-none'
+                        : 'border-[#DCE2EA] bg-white pe-16 ps-3 text-[#0D1117] select-text [-webkit-touch-callout:default] focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/20'
                     }`}
                   />
+                  {!lockContactNumber && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard
+                          ?.readText()
+                          .then((raw) => {
+                            if (!raw) return;
+                            const converted = toEnglishDigits(raw).trim();
+                            const cleanedDigits = converted.replace(/[^\d]/g, '');
+                            const isNumericLike =
+                              cleanedDigits.length > 0 &&
+                              /^[\d\s+\-().\u200E\u200F\u202A-\u202E]+$/.test(converted);
+                            setNewContactNumber(
+                              (isNumericLike ? cleanedDigits : converted).slice(0, 60)
+                            );
+                            setQrScannedNote(false);
+                            setAddContactError('');
+                          })
+                          .catch(() => {
+                            setAddContactError(
+                              tx(
+                                'اضغط مطولاً داخل خانة الرقم للصق.',
+                                'Long-press inside the number field to paste.'
+                              )
+                            );
+                          });
+                      }}
+                      title={tx('لصق الرقم', 'Paste number')}
+                      aria-label={tx('لصق الرقم من الحافظة', 'Paste number from clipboard')}
+                      className="absolute end-1.5 top-1/2 inline-flex h-7 -translate-y-1/2 items-center gap-1 rounded-md border border-[#DCE2EA] bg-[#F8FAFC] px-2 text-[11px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#EFF4FF]"
+                    >
+                      <ClipboardPaste className="h-3 w-3" aria-hidden="true" />
+                      <span>{tx('لصق', 'Paste')}</span>
+                    </button>
+                  )}
                   {lockContactNumber && (
                     <Lock
                       className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
