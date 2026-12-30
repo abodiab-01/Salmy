@@ -582,8 +582,12 @@ export class DatabaseManager {
       );
     }
     if (!this.isNodeAvailableForRead(node)) {
+      const details: string[] = [];
+      if (node.circuit.lastErrorCode) details.push(`code=${node.circuit.lastErrorCode}`);
+      if (node.circuit.lastErrorMessage) details.push(node.circuit.lastErrorMessage);
+      const suffix = details.length > 0 ? ` — آخر خطأ: ${details.join(' | ')}` : '';
       throw new ShardUnavailableError(
-        `العقدة ${node.config.envKey} غير متاحة حالياً (القاطع مفتوح).`,
+        `العقدة ${node.config.envKey} غير متاحة حالياً (القاطع مفتوح).${suffix}`,
         poolGroup,
         nodeId
       );
@@ -851,6 +855,12 @@ export class DatabaseManager {
     node.circuit.consecutiveFailures += 1;
     node.circuit.lastErrorCode = extractPgCode(err);
     node.circuit.lastErrorMessage = redactErrorText(err);
+
+    console.error('[CircuitBreaker] Node failure:', {
+      nodeId,
+      lastErrorCode: node.circuit.lastErrorCode,
+      lastErrorMessage: node.circuit.lastErrorMessage,
+    });
 
     if (node.circuit.consecutiveFailures >= CIRCUIT_FAILURE_THRESHOLD) {
       node.circuit.state = 'open';
