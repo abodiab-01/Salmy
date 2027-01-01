@@ -49,6 +49,29 @@ const createPostSchema = z.object({
     .optional(),
 });
 
+const updatePostSchema = z.object({
+  text: z.string().max(MAX_FEED_TEXT_LENGTH, 'النص طويل جداً (الحد الأقصى 2000 حرف).').optional(),
+  durationMinutes: z
+    .number({ error: 'يرجى تحديد مدة الظهور بالدقائق.' })
+    .finite('مدة الظهور غير صالحة.')
+    .transform((v) => Math.round(v))
+    .refine(
+      (v) => v >= MIN_FEED_DURATION_MINUTES && v <= MAX_FEED_DURATION_MINUTES,
+      'مدة الظهور يجب أن تكون بين 1 دقيقة و14 يوماً (20160 دقيقة).'
+    )
+    .optional(),
+  removeMedia: z.boolean().optional(),
+  media: z
+    .object({
+      kind: z.enum(['image', 'video']),
+      fileName: z.string().min(1).max(160),
+      mimeType: z.string().max(120).optional().default(''),
+      dataBase64: z.string().min(1),
+    })
+    .nullable()
+    .optional(),
+});
+
 const reactSchema = z.object({
   emoji: z.string().min(1).max(16),
 });
@@ -299,12 +322,14 @@ export function registerFeedRoutes(
   realtime: RealtimeHub,
   runInBackground: (task: Promise<unknown>) => void
 ) {
-  // List active feed posts (strictly excludes expired posts and triggers permanent cleanup)
+  // List active feed posts (supports ?mine=1 for current user's own posts; excludes expired posts)
   app.get('/api/feed/posts', requireAuth, async (req: Request, res: Response) => {
     const search = String(req.query.search ?? '').trim().slice(0, 80);
     const searchLower = search.toLowerCase();
+    const mineOnly = req.query.mine === '1' || req.query.mine === 'true';
     const rawLimit = Number(req.query.limit ?? 50);
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.round(rawLimit))) : 50;
+    const currentUserId = req.user!.id;
 
     try {
       await ensureSchema();
@@ -316,15 +341,27 @@ export function registerFeedRoutes(
 
       const postsRes = await storage.queryAll(
         'site_data',
-        (sql) => sql`
-          SELECT id, author_user_id, body, media_kind, media_mime_type, media_file_name,
-                 media_size_bytes, (media_object_id IS NOT NULL OR media_base64 IS NOT NULL) AS has_media,
-                 duration_minutes, expires_at, created_at
-          FROM feed_posts
-          WHERE expires_at > NOW()
-          ORDER BY created_at DESC
-          LIMIT ${limit * 2}
-        `,
+        (sql) =>
+          mineOnly
+            ? sql`
+                SELECT id, author_user_id, body, media_kind, media_mime_type, media_file_name,
+                       media_size_bytes, (media_object_id IS NOT NULL OR media_base64 IS NOT NULL) AS has_media,
+                       duration_minutes, expires_at, created_at
+                FROM feed_posts
+                WHERE expires_at > NOW()
+                  AND author_user_id = ${currentUserId}
+                ORDER BY created_at DESC
+                LIMIT ${limit}
+              `
+            : sql`
+                SELECT id, author_user_id, body, media_kind, media_mime_type, media_file_name,
+                       media_size_bytes, (media_object_id IS NOT NULL OR media_base64 IS NOT NULL) AS has_media,
+                       duration_minutes, expires_at, created_at
+                FROM feed_posts
+                WHERE expires_at > NOW()
+                ORDER BY created_at DESC
+                LIMIT ${limit * 2}
+              `,
         { strict: false }
       );
 
@@ -351,27 +388,31 @@ export function registerFeedRoutes(
         (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
       );
 
-      const currentUserId = req.user!.id;
-      const authorIds = Array.from(
-        new Set(rawPosts.map((p) => String(p.author_user_id ?? '')).filter(Boolean))
-      );
+      let visiblePosts: DbRow[];
+      if (mineOnly) {
+        visiblePosts = rawPosts;
+      } else {
+        const authorIds = Array.from(
+          new Set(rawPosts.map((p) => String(p.author_user_id ?? '')).filter(Boolean))
+        );
 
-      // Apply strict reciprocal feed privacy before fetching reactions/comments
-      const privacyCtx = await fetchReciprocalPrivacyContext(currentUserId, authorIds);
-      const viewerFeedSetting = privacyCtx.viewer?.whoCanSeeFeed ?? 'everyone';
-      const visiblePosts = rawPosts.filter((p) => {
-        const authorId = String(p.author_user_id ?? '');
-        if (!authorId) return false;
-        if (authorId === currentUserId) return true;
-        if (viewerFeedSetting === 'nobody') return false;
-        const peerSnap = privacyCtx.peers.get(authorId);
-        return canSeeByReciprocalRule({
-          viewerSetting: viewerFeedSetting,
-          targetSetting: peerSnap?.whoCanSeeFeed ?? 'everyone',
-          viewerSavedTarget: privacyCtx.viewerSavedPeerIds.has(authorId),
-          targetSavedViewer: privacyCtx.peerSavedViewerIds.has(authorId),
+        // Apply strict reciprocal feed privacy before fetching reactions/comments
+        const privacyCtx = await fetchReciprocalPrivacyContext(currentUserId, authorIds);
+        const viewerFeedSetting = privacyCtx.viewer?.whoCanSeeFeed ?? 'everyone';
+        visiblePosts = rawPosts.filter((p) => {
+          const authorId = String(p.author_user_id ?? '');
+          if (!authorId) return false;
+          if (authorId === currentUserId) return true;
+          if (viewerFeedSetting === 'nobody') return false;
+          const peerSnap = privacyCtx.peers.get(authorId);
+          return canSeeByReciprocalRule({
+            viewerSetting: viewerFeedSetting,
+            targetSetting: peerSnap?.whoCanSeeFeed ?? 'everyone',
+            viewerSavedTarget: privacyCtx.viewerSavedPeerIds.has(authorId),
+            targetSavedViewer: privacyCtx.peerSavedViewerIds.has(authorId),
+          });
         });
-      });
+      }
 
       if (visiblePosts.length === 0) {
         res.json({ posts: [] });
@@ -686,6 +727,227 @@ export function registerFeedRoutes(
       res.end(bytes);
     } catch (err) {
       handleFeedError(res, err, 'تعذر تحميل وسائط المنشور.');
+    }
+  });
+
+  // Update an active feed post (author only: text, durationMinutes, and/or media)
+  app.patch('/api/feed/posts/:id', requireAuth, async (req: Request, res: Response) => {
+    const postId = String(req.params.id ?? '').trim();
+    if (!UUID_REGEX.test(postId)) {
+      res.status(400).json({ error: 'معرّف المنشور غير صالح.' });
+      return;
+    }
+    const parsed = updatePostSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'بيانات التعديل غير صالحة.' });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const storage = getStorageManager();
+      const found = await findActiveFeedPost(postId);
+      if (!found || found.expired) {
+        if (found?.expired) {
+          runInBackground(
+            deleteFeedPostCascade(
+              postId,
+              found.nodeId,
+              found.row.media_object_id ? String(found.row.media_object_id) : null
+            )
+          );
+        }
+        res.status(404).json({ error: 'المنشور غير موجود أو انتهت مدته.' });
+        return;
+      }
+
+      const row = found.row;
+      const currentUserId = req.user!.id;
+      if (String(row.author_user_id) !== currentUserId) {
+        res.status(403).json({ error: 'يمكنك تعديل منشوراتك أنت فقط.' });
+        return;
+      }
+
+      const oldMediaObjectId = row.media_object_id ? String(row.media_object_id) : null;
+      let nextText = parsed.data.text !== undefined ? parsed.data.text.trim() : String(row.body ?? '').trim();
+      let nextMediaKind: 'image' | 'video' | null =
+        row.media_kind === 'image' || row.media_kind === 'video' ? row.media_kind : null;
+      let nextMediaMimeType: string | null = row.media_mime_type ? String(row.media_mime_type) : null;
+      let nextMediaFileName: string | null = row.media_file_name ? String(row.media_file_name) : null;
+      let nextMediaSizeBytes: number | null =
+        row.media_size_bytes != null ? Number(row.media_size_bytes) : null;
+      let nextMediaObjectId: string | null = oldMediaObjectId;
+      let nextMediaShardId: string | null = row.media_shard_id ? String(row.media_shard_id) : null;
+      let nextMediaBase64: string | null = row.media_base64 ? String(row.media_base64) : null;
+      let replacedOrRemovedOldMediaId: string | null = null;
+
+      if (parsed.data.media) {
+        const validated = validateIncomingAttachment({
+          kind: parsed.data.media.kind,
+          fileName: parsed.data.media.fileName,
+          mimeType: parsed.data.media.mimeType,
+          dataBase64: parsed.data.media.dataBase64,
+        });
+        if (!validated.ok) {
+          res.status(400).json({ error: validated.error });
+          return;
+        }
+        const v = validated.value;
+        nextMediaKind = parsed.data.media.kind;
+        nextMediaMimeType = v.mimeType;
+        nextMediaFileName = v.fileName;
+        nextMediaSizeBytes = v.sizeBytes;
+        if (oldMediaObjectId) replacedOrRemovedOldMediaId = oldMediaObjectId;
+        if (storage.isPoolConfigured('site_media')) {
+          const buffer = Buffer.from(v.contentBase64, 'base64');
+          const stored = await storage.storeMedia({
+            poolGroup: 'site_media',
+            buffer,
+            fileName: v.fileName,
+            mimeType: v.mimeType,
+          });
+          nextMediaObjectId = stored.objectId;
+          nextMediaShardId = stored.shardId;
+          nextMediaBase64 = null;
+        } else {
+          nextMediaObjectId = null;
+          nextMediaShardId = null;
+          nextMediaBase64 = v.contentBase64;
+        }
+      } else if (parsed.data.removeMedia || parsed.data.media === null) {
+        if (oldMediaObjectId) replacedOrRemovedOldMediaId = oldMediaObjectId;
+        nextMediaKind = null;
+        nextMediaMimeType = null;
+        nextMediaFileName = null;
+        nextMediaSizeBytes = null;
+        nextMediaObjectId = null;
+        nextMediaShardId = null;
+        nextMediaBase64 = null;
+      }
+
+      if (!nextText && !nextMediaKind) {
+        res.status(400).json({ error: 'أضف نصاً أو صورة أو فيديو للمستجد.' });
+        return;
+      }
+
+      const nextDurationMinutes =
+        parsed.data.durationMinutes !== undefined
+          ? parsed.data.durationMinutes
+          : Number(row.duration_minutes ?? 60);
+      const nextExpiresAtIso =
+        parsed.data.durationMinutes !== undefined
+          ? new Date(Date.now() + parsed.data.durationMinutes * 60_000).toISOString()
+          : toIso(row.expires_at);
+
+      await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
+        UPDATE feed_posts
+        SET body = ${nextText},
+            media_kind = ${nextMediaKind},
+            media_mime_type = ${nextMediaMimeType},
+            media_file_name = ${nextMediaFileName},
+            media_size_bytes = ${nextMediaSizeBytes},
+            media_object_id = ${nextMediaObjectId},
+            media_shard_id = ${nextMediaShardId},
+            media_base64 = ${nextMediaBase64},
+            duration_minutes = ${nextDurationMinutes},
+            expires_at = ${nextExpiresAtIso}::timestamptz
+        WHERE id = ${postId}
+      `);
+
+      if (replacedOrRemovedOldMediaId && storage.isPoolConfigured('site_media')) {
+        const oldId = replacedOrRemovedOldMediaId;
+        runInBackground(
+          (async () => {
+            const [attRef, feedRef] = await Promise.all([
+              storage.queryAll(
+                'site_data',
+                (sql) =>
+                  sql`SELECT 1 FROM message_attachments WHERE media_object_id = ${oldId} LIMIT 1`,
+                { strict: false }
+              ),
+              storage.queryAll(
+                'site_data',
+                (sql) =>
+                  sql`SELECT 1 FROM feed_posts WHERE media_object_id = ${oldId} LIMIT 1`,
+                { strict: false }
+              ),
+            ]);
+            const stillUsed =
+              attRef.results.some((r) => r.value.length > 0) ||
+              feedRef.results.some((r) => r.value.length > 0);
+            if (!stillUsed) {
+              await storage
+                .deleteMedia({ poolGroup: 'site_media', objectId: oldId })
+                .catch(() => {});
+            }
+          })()
+        );
+      }
+
+      const [reactionsRows, commentCountRows] = await Promise.all([
+        storage.executeOnNode(
+          'site_data',
+          found.nodeId,
+          'read',
+          (sql) => sql`SELECT user_id, emoji FROM feed_reactions WHERE post_id = ${postId}`
+        ),
+        storage.executeOnNode(
+          'site_data',
+          found.nodeId,
+          'read',
+          (sql) => sql`SELECT COUNT(*)::int AS cnt FROM feed_comments WHERE post_id = ${postId}`
+        ),
+      ]);
+
+      const reactionCounts: Record<string, number> = {};
+      let totalReactions = 0;
+      let myReaction: string | null = null;
+      for (const r of reactionsRows as DbRow[]) {
+        const e = String(r.emoji ?? '');
+        if (!ALLOWED_REACTION_SET.has(e)) continue;
+        reactionCounts[e] = (reactionCounts[e] ?? 0) + 1;
+        totalReactions += 1;
+        if (String(r.user_id ?? '') === currentUserId) {
+          myReaction = e;
+        }
+      }
+      const commentsCount = Number((commentCountRows[0] as DbRow | undefined)?.cnt ?? 0);
+      const authorName = req.user!.displayName.trim() || req.user!.numioNumber;
+
+      res.json({
+        post: {
+          id: postId,
+          text: nextText,
+          media: nextMediaKind
+            ? {
+                kind: nextMediaKind,
+                mimeType: nextMediaMimeType ?? '',
+                fileName: nextMediaFileName ?? '',
+                sizeBytes: nextMediaSizeBytes ?? 0,
+                url: `/api/feed/posts/${postId}/media?t=${Date.now()}`,
+              }
+            : null,
+          durationMinutes: nextDurationMinutes,
+          expiresAt: nextExpiresAtIso,
+          createdAt: toIso(row.created_at),
+          author: {
+            id: currentUserId,
+            numioNumber: req.user!.numioNumber,
+            displayName: authorName,
+            initials: authorName.slice(0, 1) || 'س',
+            isVerified: Boolean(req.user!.isVerified),
+            isNamedAccount: Boolean(req.user!.isNamedAccount),
+            avatarUrl: req.user!.avatarUrl ?? null,
+            isMe: true,
+          },
+          reactionCounts,
+          totalReactions,
+          myReaction,
+          commentsCount,
+        },
+      });
+    } catch (err) {
+      handleFeedError(res, err, 'تعذر تعديل المستجد.');
     }
   });
 

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Clock, Image as ImageIcon, Loader2, Send, Trash2, Type, Video, X } from 'lucide-react';
+import { Clock, Image as ImageIcon, Loader2, Save, Send, Trash2, Type, Video, X } from 'lucide-react';
 import {
   ApiError,
   ApiFeedPost,
   MAX_FEED_DURATION_MINUTES,
   MIN_FEED_DURATION_MINUTES,
   createFeedPost,
+  fetchAttachmentBlob,
+  updateFeedPost,
 } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
 import { useLanguage } from '../lib/i18n';
@@ -13,8 +15,10 @@ import { useLanguage } from '../lib/i18n';
 interface CreateFeedPostModalProps {
   isOpen: boolean;
   token: string;
+  editingPost?: ApiFeedPost | null;
   onClose: () => void;
-  onPostCreated: (post: ApiFeedPost) => void;
+  onPostCreated?: (post: ApiFeedPost) => void;
+  onPostUpdated?: (post: ApiFeedPost) => void;
 }
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -33,15 +37,39 @@ const DURATION_PRESETS = [
 export function formatDurationLabel(minutes: number, isEn: boolean): string {
   const m = Math.max(1, Math.round(minutes));
   if (m < 60) {
-    return isEn ? `${m} min` : m === 1 ? 'دقيقة واحدة' : m === 2 ? 'دقيقتين' : m <= 10 ? `${m} دقائق` : `${m} دقيقة`;
+    return isEn
+      ? `${m} min`
+      : m === 1
+        ? 'دقيقة واحدة'
+        : m === 2
+          ? 'دقيقتين'
+          : m <= 10
+            ? `${m} دقائق`
+            : `${m} دقيقة`;
   }
   const hours = m / 60;
   if (m < 1440 && Number.isInteger(hours)) {
-    return isEn ? `${hours} hr${hours === 1 ? '' : 's'}` : hours === 1 ? 'ساعة واحدة' : hours === 2 ? 'ساعتين' : hours <= 10 ? `${hours} ساعات` : `${hours} ساعة`;
+    return isEn
+      ? `${hours} hr${hours === 1 ? '' : 's'}`
+      : hours === 1
+        ? 'ساعة واحدة'
+        : hours === 2
+          ? 'ساعتين'
+          : hours <= 10
+            ? `${hours} ساعات`
+            : `${hours} ساعة`;
   }
   const days = m / 1440;
   if (Number.isInteger(days)) {
-    return isEn ? `${days} day${days === 1 ? '' : 's'}` : days === 1 ? 'يوم واحد' : days === 2 ? 'يومين' : days <= 10 ? `${days} أيام` : `${days} يوماً`;
+    return isEn
+      ? `${days} day${days === 1 ? '' : 's'}`
+      : days === 1
+        ? 'يوم واحد'
+        : days === 2
+          ? 'يومين'
+          : days <= 10
+            ? `${days} أيام`
+            : `${days} يوماً`;
   }
   const d = Math.floor(m / 1440);
   const remH = Math.floor((m % 1440) / 60);
@@ -69,41 +97,104 @@ function readFileAsBase64(file: File): Promise<string> {
 export function CreateFeedPostModal({
   isOpen,
   token,
+  editingPost = null,
   onClose,
   onPostCreated,
+  onPostUpdated,
 }: CreateFeedPostModalProps) {
   const { isEn, tx } = useLanguage();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const isEditing = Boolean(editingPost);
 
   const [mode, setMode] = useState<'text' | 'media'>('text');
   const [text, setText] = useState('');
   const [durationInput, setDurationInput] = useState('60');
+  const [durationTouched, setDurationTouched] = useState(false);
+
   const [mediaFile, setMediaFile] = useState<File | null>(null);
   const [mediaKind, setMediaKind] = useState<'image' | 'video' | null>(null);
   const [mediaPreviewUrl, setMediaPreviewUrl] = useState<string | null>(null);
+  const [keepingExistingMedia, setKeepingExistingMedia] = useState(false);
+  const [loadingExistingMedia, setLoadingExistingMedia] = useState(false);
+  const [removedExistingMedia, setRemovedExistingMedia] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
-    setMode('text');
-    setText('');
-    setDurationInput('60');
-    setMediaFile(null);
-    setMediaKind(null);
     setError('');
     setSubmitting(false);
-    setMediaPreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
-  }, [isOpen]);
+    setDurationTouched(false);
+    setMediaFile(null);
+    setRemovedExistingMedia(false);
 
+    if (editingPost) {
+      setText(editingPost.text || '');
+      const remainingMin = Math.max(
+        MIN_FEED_DURATION_MINUTES,
+        Math.min(
+          MAX_FEED_DURATION_MINUTES,
+          Math.ceil((new Date(editingPost.expiresAt).getTime() - Date.now()) / 60_000)
+        )
+      );
+      setDurationInput(String(remainingMin));
+      if (editingPost.media) {
+        setMode('media');
+        setMediaKind(editingPost.media.kind);
+        setKeepingExistingMedia(true);
+        setMediaPreviewUrl((prev) => {
+          if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+          return null;
+        });
+      } else {
+        setMode('text');
+        setMediaKind(null);
+        setKeepingExistingMedia(false);
+        setMediaPreviewUrl((prev) => {
+          if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+          return null;
+        });
+      }
+    } else {
+      setMode('text');
+      setText('');
+      setDurationInput('60');
+      setMediaKind(null);
+      setKeepingExistingMedia(false);
+      setMediaPreviewUrl((prev) => {
+        if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+        return null;
+      });
+    }
+  }, [isOpen, editingPost]);
+
+  // Fetch authenticated preview of existing media when editing a media post
   useEffect(() => {
+    if (!isOpen || !editingPost?.media || !keepingExistingMedia || mediaFile) {
+      setLoadingExistingMedia(false);
+      return;
+    }
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setLoadingExistingMedia(true);
+    fetchAttachmentBlob(token, editingPost.media.url)
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setMediaPreviewUrl(objectUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setMediaPreviewUrl(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingExistingMedia(false);
+      });
     return () => {
-      if (mediaPreviewUrl) URL.revokeObjectURL(mediaPreviewUrl);
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [mediaPreviewUrl]);
+  }, [isOpen, editingPost, keepingExistingMedia, mediaFile, token]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -116,6 +207,7 @@ export function CreateFeedPostModal({
 
   if (!isOpen) return null;
 
+  const hasAnyMedia = Boolean(mediaFile || keepingExistingMedia);
   const parsedDuration = Number(toEnglishDigits(durationInput).replace(/[^\d]/g, ''));
   const durationValid =
     Number.isFinite(parsedDuration) &&
@@ -123,10 +215,14 @@ export function CreateFeedPostModal({
     parsedDuration <= MAX_FEED_DURATION_MINUTES;
 
   const handleRemoveMedia = () => {
-    if (mediaPreviewUrl) URL.revokeObjectURL(mediaPreviewUrl);
+    if (mediaPreviewUrl && mediaFile) URL.revokeObjectURL(mediaPreviewUrl);
     setMediaFile(null);
     setMediaKind(null);
     setMediaPreviewUrl(null);
+    if (editingPost?.media) {
+      setKeepingExistingMedia(false);
+      setRemovedExistingMedia(true);
+    }
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -158,9 +254,11 @@ export function CreateFeedPostModal({
       return;
     }
 
-    if (mediaPreviewUrl) URL.revokeObjectURL(mediaPreviewUrl);
+    if (mediaPreviewUrl && mediaFile) URL.revokeObjectURL(mediaPreviewUrl);
     setMediaFile(file);
     setMediaKind(kind);
+    setKeepingExistingMedia(false);
+    setRemovedExistingMedia(false);
     setMediaPreviewUrl(URL.createObjectURL(file));
     setMode('media');
   };
@@ -171,12 +269,12 @@ export function CreateFeedPostModal({
     setError('');
 
     const cleanText = text.trim();
-    if (!cleanText && !mediaFile) {
+    if (!cleanText && !hasAnyMedia) {
       setError(tx('أضف نصاً أو اختر صورة/فيديو للنشر.', 'Add text or attach an image/video.'));
       return;
     }
 
-    if (!durationValid) {
+    if ((!isEditing || durationTouched) && !durationValid) {
       setError(
         tx(
           'مدة الظهور يجب أن تكون بين 1 دقيقة و14 يوماً (20,160 دقيقة).',
@@ -188,12 +286,14 @@ export function CreateFeedPostModal({
 
     setSubmitting(true);
     try {
-      let mediaPayload: {
-        kind: 'image' | 'video';
-        fileName: string;
-        mimeType: string;
-        dataBase64: string;
-      } | null = null;
+      let mediaPayload:
+        | {
+            kind: 'image' | 'video';
+            fileName: string;
+            mimeType: string;
+            dataBase64: string;
+          }
+        | undefined;
 
       if (mediaFile && mediaKind) {
         const dataBase64 = await readFileAsBase64(mediaFile);
@@ -205,18 +305,29 @@ export function CreateFeedPostModal({
         };
       }
 
-      const created = await createFeedPost(token, {
-        text: cleanText,
-        durationMinutes: Math.round(parsedDuration),
-        media: mediaPayload,
-      });
-      onPostCreated(created);
+      if (editingPost) {
+        const updated = await updateFeedPost(token, editingPost.id, {
+          text: cleanText,
+          ...(durationTouched ? { durationMinutes: Math.round(parsedDuration) } : {}),
+          ...(mediaPayload ? { media: mediaPayload } : removedExistingMedia ? { removeMedia: true } : {}),
+        });
+        onPostUpdated?.(updated);
+      } else {
+        const created = await createFeedPost(token, {
+          text: cleanText,
+          durationMinutes: Math.round(parsedDuration),
+          media: mediaPayload ?? null,
+        });
+        onPostCreated?.(created);
+      }
       onClose();
     } catch (err) {
       setError(
         err instanceof ApiError
           ? err.message
-          : tx('تعذر نشر المستجد. حاول مرة أخرى.', 'Could not publish update. Please try again.')
+          : isEditing
+            ? tx('تعذر تعديل المستجد. حاول مرة أخرى.', 'Could not update post. Please try again.')
+            : tx('تعذر نشر المستجد. حاول مرة أخرى.', 'Could not publish update. Please try again.')
       );
     } finally {
       setSubmitting(false);
@@ -236,7 +347,7 @@ export function CreateFeedPostModal({
       <div className="animate-modal-enter relative flex max-h-[90vh] w-full max-w-[490px] flex-col overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white shadow-[0_28px_70px_-24px_rgba(13,17,23,0.5)] dark:border-white/10 dark:bg-[#0F141F]">
         <div className="flex items-center justify-between border-b border-[#E5E9F0] px-5 py-3.5 dark:border-white/10">
           <h2 id="create-feed-title" className="text-[15.5px] font-bold text-[#0D1117] dark:text-white">
-            {tx('نشر مستجد جديد', 'New update')}
+            {isEditing ? tx('تعديل المستجد', 'Edit update') : tx('نشر مستجد جديد', 'New update')}
           </h2>
           <button
             type="button"
@@ -272,7 +383,7 @@ export function CreateFeedPostModal({
                 type="button"
                 onClick={() => {
                   setMode('media');
-                  if (!mediaFile) fileInputRef.current?.click();
+                  if (!hasAnyMedia) fileInputRef.current?.click();
                 }}
                 className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition-all ${
                   mode === 'media'
@@ -296,7 +407,11 @@ export function CreateFeedPostModal({
             {/* Media picker / preview */}
             {mode === 'media' && (
               <div>
-                {mediaPreviewUrl && mediaKind ? (
+                {loadingExistingMedia ? (
+                  <div className="flex h-40 w-full items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] dark:border-white/10 dark:bg-white/[0.03]">
+                    <Loader2 className="h-5 w-5 animate-spin text-[#1D63ED] dark:text-[#60A5FA]" />
+                  </div>
+                ) : mediaPreviewUrl && mediaKind ? (
                   <div className="relative overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#0B0F17] dark:border-white/10">
                     {mediaKind === 'image' ? (
                       <img
@@ -341,7 +456,10 @@ export function CreateFeedPostModal({
                       {tx('اضغط لاختيار صورة أو فيديو', 'Click to choose a photo or video')}
                     </p>
                     <p className="text-[11.5px] text-[#64748B] dark:text-[#94A3B8]">
-                      {tx('صورة حتى 4 MB · فيديو حتى 6 MB (مع أو بدون نص)', 'Image up to 4 MB · Video up to 6 MB (caption optional)')}
+                      {tx(
+                        'صورة حتى 4 MB · فيديو حتى 6 MB (مع أو بدون نص)',
+                        'Image up to 4 MB · Video up to 6 MB (caption optional)'
+                      )}
                     </p>
                   </button>
                 )}
@@ -381,14 +499,23 @@ export function CreateFeedPostModal({
                   className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#0D1117] dark:text-white"
                 >
                   <Clock className="h-3.5 w-3.5 text-[#1D63ED] dark:text-[#60A5FA]" aria-hidden="true" />
-                  <span>{tx('مدة الظهور (بالدقائق)', 'Visibility duration (minutes)')}</span>
+                  <span>
+                    {isEditing
+                      ? tx('تحديث مدة الظهور (بالدقائق)', 'Update visibility duration (min)')
+                      : tx('مدة الظهور (بالدقائق)', 'Visibility duration (minutes)')}
+                  </span>
                 </label>
                 {durationValid && (
                   <span className="rounded-md bg-[#EFF4FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]">
-                    {tx(
-                      `يحذف بعد ${formatDurationLabel(parsedDuration, false)}`,
-                      `Deletes after ${formatDurationLabel(parsedDuration, true)}`
-                    )}
+                    {isEditing && !durationTouched
+                      ? tx(
+                          `متبقي ~${formatDurationLabel(parsedDuration, false)}`,
+                          `~${formatDurationLabel(parsedDuration, true)} left`
+                        )
+                      : tx(
+                          `يحذف بعد ${formatDurationLabel(parsedDuration, false)}`,
+                          `Deletes after ${formatDurationLabel(parsedDuration, true)}`
+                        )}
                   </span>
                 )}
               </div>
@@ -403,6 +530,7 @@ export function CreateFeedPostModal({
                   onChange={(e) => {
                     const digits = toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 5);
                     setDurationInput(digits);
+                    setDurationTouched(true);
                   }}
                   placeholder="60"
                   className="h-9 w-28 rounded-lg border border-[#DCE3EC] bg-white px-3 text-center text-[13.5px] font-semibold text-[#0D1117] tabular-nums focus:border-[#1D63ED] focus:outline-none dark:border-white/10 dark:bg-[#111722] dark:text-white dark:focus:border-[#60A5FA]"
@@ -419,7 +547,10 @@ export function CreateFeedPostModal({
                     <button
                       key={preset.minutes}
                       type="button"
-                      onClick={() => setDurationInput(String(preset.minutes))}
+                      onClick={() => {
+                        setDurationInput(String(preset.minutes));
+                        setDurationTouched(true);
+                      }}
                       className={`rounded-lg border px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
                         active
                           ? 'border-[#1D63ED] bg-[#1D63ED] text-white'
@@ -433,10 +564,15 @@ export function CreateFeedPostModal({
               </div>
 
               <p className="mt-2 text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                {tx(
-                  'أقل مدة دقيقة واحدة وأقصى مدة 14 يوماً. يُحذف المنشور تلقائياً وبشكل نهائي فور انتهاء الوقت.',
-                  'Min 1 minute, max 14 days. The post is permanently deleted automatically when time expires.'
-                )}
+                {isEditing
+                  ? tx(
+                      'اترك المدة كما هي للحفاظ على موعد الحذف الحالي، أو غيّرها لإعادة احتساب الوقت من الآن.',
+                      'Leave the duration unchanged to keep the current expiry time, or edit it to reset from now.'
+                    )
+                  : tx(
+                      'أقل مدة دقيقة واحدة وأقصى مدة 14 يوماً. يُحذف المنشور تلقائياً وبشكل نهائي فور انتهاء الوقت.',
+                      'Min 1 minute, max 14 days. The post is permanently deleted automatically when time expires.'
+                    )}
               </p>
             </div>
 
@@ -461,15 +597,29 @@ export function CreateFeedPostModal({
             </button>
             <button
               type="submit"
-              disabled={submitting || (!text.trim() && !mediaFile) || !durationValid}
+              disabled={
+                submitting ||
+                (!text.trim() && !hasAnyMedia) ||
+                ((!isEditing || durationTouched) && !durationValid)
+              }
               className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#1D63ED] px-5 text-[13px] font-semibold text-white shadow-[0_8px_20px_-10px_rgba(29,99,237,0.65)] transition-colors hover:bg-[#1755CF] disabled:opacity-55"
             >
               {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : isEditing ? (
+                <Save className="h-4 w-4" aria-hidden="true" />
               ) : (
                 <Send className="h-4 w-4" aria-hidden="true" />
               )}
-              <span>{submitting ? tx('جاري النشر...', 'Publishing...') : tx('نشر الآن', 'Publish')}</span>
+              <span>
+                {submitting
+                  ? isEditing
+                    ? tx('جاري الحفظ...', 'Saving...')
+                    : tx('جاري النشر...', 'Publishing...')
+                  : isEditing
+                    ? tx('حفظ التعديلات', 'Save changes')
+                    : tx('نشر الآن', 'Publish')}
+              </span>
             </button>
           </div>
         </form>

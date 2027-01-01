@@ -1918,11 +1918,13 @@ export interface ApiFeedComment {
 export async function fetchFeedPosts(
   token: string,
   search?: string,
-  limit = 50
+  limit = 50,
+  options?: { mine?: boolean }
 ): Promise<ApiFeedPost[]> {
   const qs = new URLSearchParams();
   if (search && search.trim()) qs.set('search', search.trim());
   qs.set('limit', String(limit));
+  if (options?.mine) qs.set('mine', '1');
   const data = await requestJson<{ posts: ApiFeedPost[] }>(`/api/feed/posts?${qs.toString()}`, {
     headers: buildAuthHeaders(token),
   });
@@ -1947,6 +1949,32 @@ export async function createFeedPost(
     headers: buildAuthHeaders(token),
     body: JSON.stringify(payload),
   });
+  return data.post;
+}
+
+export async function updateFeedPost(
+  token: string,
+  postId: string,
+  payload: {
+    text?: string;
+    durationMinutes?: number;
+    removeMedia?: boolean;
+    media?: {
+      kind: 'image' | 'video';
+      fileName: string;
+      mimeType: string;
+      dataBase64: string;
+    } | null;
+  }
+): Promise<ApiFeedPost> {
+  const data = await requestJson<{ post: ApiFeedPost }>(
+    `/api/feed/posts/${encodeURIComponent(postId)}`,
+    {
+      method: 'PATCH',
+      headers: buildAuthHeaders(token),
+      body: JSON.stringify(payload),
+    }
+  );
   return data.post;
 }
 

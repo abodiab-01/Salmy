@@ -5,6 +5,7 @@ import {
   Loader2,
   MessageCircle,
   Newspaper,
+  Pencil,
   Plus,
   Search,
   Send,
@@ -175,6 +176,7 @@ export function FeedView({ token, whoCanSeeFeed = 'everyone', onNotify }: FeedVi
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingPost, setEditingPost] = useState<ApiFeedPost | null>(null);
 
   const [reactionPickerPostId, setReactionPickerPostId] = useState<string | null>(null);
   const [openCommentsPostId, setOpenCommentsPostId] = useState<string | null>(null);
@@ -621,15 +623,26 @@ export function FeedView({ token, whoCanSeeFeed = 'everyone', onNotify }: FeedVi
                             </button>
                           </div>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeletePostId(post.id)}
-                            aria-label={tx('حذف المستجد', 'Delete update')}
-                            title={tx('حذف المستجد', 'Delete update')}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#94A3B8] transition-colors hover:bg-[#FFF5F4] hover:text-[#DC2626] dark:hover:bg-red-500/10 dark:hover:text-red-400"
-                          >
-                            <Trash2 className="h-4 w-4" aria-hidden="true" />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setEditingPost(post)}
+                              aria-label={tx('تعديل المستجد', 'Edit update')}
+                              title={tx('تعديل المستجد', 'Edit update')}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#94A3B8] transition-colors hover:bg-[#EFF4FF] hover:text-[#1D63ED] dark:hover:bg-[#1D63ED]/15 dark:hover:text-[#60A5FA]"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeletePostId(post.id)}
+                              aria-label={tx('حذف المستجد', 'Delete update')}
+                              title={tx('حذف المستجد', 'Delete update')}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#94A3B8] transition-colors hover:bg-[#FFF5F4] hover:text-[#DC2626] dark:hover:bg-red-500/10 dark:hover:text-red-400"
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          </div>
                         )}
                       </div>
                     )}
@@ -828,15 +841,24 @@ export function FeedView({ token, whoCanSeeFeed = 'everyone', onNotify }: FeedVi
         </div>
       </div>
 
-      {/* Create Post Modal */}
+      {/* Create / Edit Post Modal */}
       <CreateFeedPostModal
-        isOpen={createOpen}
+        isOpen={createOpen || Boolean(editingPost)}
         token={token}
-        onClose={() => setCreateOpen(false)}
+        editingPost={editingPost}
+        onClose={() => {
+          setCreateOpen(false);
+          setEditingPost(null);
+        }}
         onPostCreated={(newPost) => {
           setPosts((prev) => [newPost, ...prev.filter((p) => p.id !== newPost.id)]);
           setNowMs(Date.now());
           onNotify(tx('تم نشر المستجد بنجاح.', 'Update published successfully.'));
+        }}
+        onPostUpdated={(updatedPost) => {
+          setPosts((prev) => prev.map((p) => (p.id === updatedPost.id ? updatedPost : p)));
+          setNowMs(Date.now());
+          onNotify(tx('تم تحديث المستجد بنجاح.', 'Update saved successfully.'));
         }}
       />
 
