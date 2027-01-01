@@ -40,26 +40,36 @@ interface FeedViewProps {
 
 const mediaBlobCache = new Map<string, string>();
 
+function formatSimpleNumber(num: string): string {
+  const digits = (num || '').replace(/\D/g, '');
+  if (digits.length === 11) {
+    return `${digits.slice(0, 3)} ${digits.slice(3, 7)} ${digits.slice(7, 11)}`;
+  }
+  return num;
+}
+
 function formatRemaining(expiresAtIso: string, nowMs: number, isEn: boolean): string {
   const diffMs = new Date(expiresAtIso).getTime() - nowMs;
   if (diffMs <= 0) return isEn ? 'Expired' : 'منتهي';
   const totalMin = Math.ceil(diffMs / 60_000);
-  if (totalMin <= 1) return isEn ? '< 1m left' : 'أقل من دقيقة';
-  if (totalMin < 60) return isEn ? `${totalMin}m left` : `متبقي ${totalMin} د`;
+  if (totalMin <= 1) return isEn ? 'Disappears in < 1m' : 'يختفي خلال أقل من دقيقة';
+  if (totalMin < 60) return isEn ? `Disappears in ${totalMin}m` : `يختفي خلال ${totalMin} د`;
   const totalHours = Math.floor(totalMin / 60);
   const remMin = totalMin % 60;
   if (totalHours < 24) {
     if (remMin > 0 && totalHours < 6) {
-      return isEn ? `${totalHours}h ${remMin}m left` : `متبقي ${totalHours}س ${remMin}د`;
+      return isEn
+        ? `Disappears in ${totalHours}h ${remMin}m`
+        : `يختفي خلال ${totalHours}س ${remMin}د`;
     }
-    return isEn ? `${totalHours}h left` : `متبقي ${totalHours} س`;
+    return isEn ? `Disappears in ${totalHours}h` : `يختفي خلال ${totalHours} س`;
   }
   const days = Math.floor(totalHours / 24);
   const remHours = totalHours % 24;
   if (remHours > 0 && days < 5) {
-    return isEn ? `${days}d ${remHours}h left` : `متبقي ${days}ي ${remHours}س`;
+    return isEn ? `Disappears in ${days}d ${remHours}h` : `يختفي خلال ${days}ي ${remHours}س`;
   }
-  return isEn ? `${days}d left` : `متبقي ${days} ي`;
+  return isEn ? `Disappears in ${days}d` : `يختفي خلال ${days} ي`;
 }
 
 function formatTimeAgo(createdAtIso: string, nowMs: number, isEn: boolean): string {
@@ -571,7 +581,7 @@ export function FeedView({ token, whoCanSeeFeed = 'everyone', onNotify }: FeedVi
                 >
                   {/* Author Header */}
                   <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-2.5">
-                    <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex min-w-0 items-start gap-2.5">
                       <UserAvatar
                         token={token}
                         src={post.author.avatarUrl}
@@ -580,13 +590,35 @@ export function FeedView({ token, whoCanSeeFeed = 'everyone', onNotify }: FeedVi
                         sizeClass="h-10 w-10"
                       />
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1">
-                          <span className="truncate text-[13.5px] font-bold text-[#0D1117] dark:text-white">
-                            {post.author.displayName}
-                          </span>
-                          {post.author.isVerified && <VerifiedBadge size="xs" />}
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                        {post.author.showSecondaryNumber ? (
+                          <>
+                            <div className="flex items-center gap-1">
+                              <span className="truncate text-[13.5px] font-bold leading-snug text-[#0D1117] dark:text-white">
+                                {post.author.displayName}
+                              </span>
+                              {post.author.isVerified && <VerifiedBadge size="xs" />}
+                            </div>
+                            {post.author.numioNumber && (
+                              <p
+                                dir="ltr"
+                                className="font-id w-fit text-[11.5px] font-medium leading-tight tracking-[0.02em] text-[#64748B] tabular-nums dark:text-[#94A3B8]"
+                              >
+                                {formatSimpleNumber(post.author.numioNumber)}
+                              </p>
+                            )}
+                          </>
+                        ) : (
+                          <div className="flex items-center gap-1">
+                            <span
+                              dir="ltr"
+                              className="font-id truncate text-[13.5px] font-bold leading-snug tracking-[0.02em] text-[#0D1117] tabular-nums dark:text-white"
+                            >
+                              {formatSimpleNumber(post.author.numioNumber || post.author.displayName)}
+                            </span>
+                            {post.author.isVerified && <VerifiedBadge size="xs" />}
+                          </div>
+                        )}
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[#64748B] dark:text-[#94A3B8]">
                           <span>{formatTimeAgo(post.createdAt, nowMs, isEn)}</span>
                           <span>•</span>
                           <span
@@ -596,7 +628,7 @@ export function FeedView({ token, whoCanSeeFeed = 'everyone', onNotify }: FeedVi
                                 : 'text-[#1D63ED] dark:text-[#60A5FA]'
                             }`}
                           >
-                            <Clock className="h-3 w-3" aria-hidden="true" />
+                            <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
                             <span>{formatRemaining(post.expiresAt, nowMs, isEn)}</span>
                           </span>
                         </div>
@@ -770,15 +802,32 @@ export function FeedView({ token, whoCanSeeFeed = 'everyone', onNotify }: FeedVi
                                 textClass="text-[11px]"
                               />
                               <div className="min-w-0 flex-1 rounded-xl border border-[#E6EAF0] bg-white px-3 py-2 dark:border-white/10 dark:bg-[#111722]">
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex min-w-0 items-center gap-1">
-                                    <span className="truncate text-[12px] font-bold text-[#0D1117] dark:text-white">
-                                      {c.author.displayName}
-                                    </span>
-                                    {c.author.isVerified && <VerifiedBadge size="xs" />}
-                                    <span className="text-[10.5px] text-[#94A3B8]">
-                                      • {formatTimeAgo(c.createdAt, nowMs, isEn)}
-                                    </span>
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="flex min-w-0 flex-wrap items-center gap-1">
+                                      <span
+                                        dir={c.author.showSecondaryNumber ? undefined : 'ltr'}
+                                        className={`truncate text-[12px] font-bold text-[#0D1117] dark:text-white ${
+                                          c.author.showSecondaryNumber ? '' : 'font-id tabular-nums'
+                                        }`}
+                                      >
+                                        {c.author.showSecondaryNumber
+                                          ? c.author.displayName
+                                          : formatSimpleNumber(c.author.numioNumber || c.author.displayName)}
+                                      </span>
+                                      {c.author.isVerified && <VerifiedBadge size="xs" />}
+                                      <span className="text-[10.5px] text-[#94A3B8]">
+                                        • {formatTimeAgo(c.createdAt, nowMs, isEn)}
+                                      </span>
+                                    </div>
+                                    {c.author.showSecondaryNumber && c.author.numioNumber && (
+                                      <p
+                                        dir="ltr"
+                                        className="font-id w-fit text-[10.5px] leading-tight text-[#64748B] tabular-nums dark:text-[#94A3B8]"
+                                      >
+                                        {formatSimpleNumber(c.author.numioNumber)}
+                                      </p>
+                                    )}
                                   </div>
                                   {c.canDelete && (
                                     <button

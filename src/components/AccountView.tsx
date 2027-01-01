@@ -81,22 +81,24 @@ function formatRemaining(expiresAtIso: string, nowMs: number, isEn: boolean): st
   const diffMs = new Date(expiresAtIso).getTime() - nowMs;
   if (diffMs <= 0) return isEn ? 'Expired' : 'منتهي';
   const totalMin = Math.ceil(diffMs / 60_000);
-  if (totalMin <= 1) return isEn ? '< 1m left' : 'أقل من دقيقة';
-  if (totalMin < 60) return isEn ? `${totalMin}m left` : `متبقي ${totalMin} د`;
+  if (totalMin <= 1) return isEn ? 'Disappears in < 1m' : 'يختفي خلال أقل من دقيقة';
+  if (totalMin < 60) return isEn ? `Disappears in ${totalMin}m` : `يختفي خلال ${totalMin} د`;
   const totalHours = Math.floor(totalMin / 60);
   const remMin = totalMin % 60;
   if (totalHours < 24) {
     if (remMin > 0 && totalHours < 6) {
-      return isEn ? `${totalHours}h ${remMin}m left` : `متبقي ${totalHours}س ${remMin}د`;
+      return isEn
+        ? `Disappears in ${totalHours}h ${remMin}m`
+        : `يختفي خلال ${totalHours}س ${remMin}د`;
     }
-    return isEn ? `${totalHours}h left` : `متبقي ${totalHours} س`;
+    return isEn ? `Disappears in ${totalHours}h` : `يختفي خلال ${totalHours} س`;
   }
   const days = Math.floor(totalHours / 24);
   const remHours = totalHours % 24;
   if (remHours > 0 && days < 5) {
-    return isEn ? `${days}d ${remHours}h left` : `متبقي ${days}ي ${remHours}س`;
+    return isEn ? `Disappears in ${days}d ${remHours}h` : `يختفي خلال ${days}ي ${remHours}س`;
   }
-  return isEn ? `${days}d left` : `متبقي ${days} ي`;
+  return isEn ? `Disappears in ${days}d` : `يختفي خلال ${days} ي`;
 }
 
 function formatTimeAgo(createdAtIso: string, nowMs: number, isEn: boolean): string {

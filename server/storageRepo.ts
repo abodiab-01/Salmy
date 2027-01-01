@@ -315,6 +315,7 @@ export interface UserPrivacySnapshot {
   userId: string;
   numioNumber: string;
   lastSeenAt: string | null;
+  whoCanSeeAvatar: 'nobody' | 'contacts' | 'everyone';
   whoCanSeeOnline: 'nobody' | 'contacts' | 'everyone';
   whoCanSeeLastSeen: 'nobody' | 'contacts' | 'everyone';
   whoCanSeeTyping: 'nobody' | 'contacts' | 'everyone';
@@ -341,7 +342,7 @@ export function canSeeByReciprocalRule(params: {
 
 /**
  * Fetches privacy settings for viewer + target peers AND mutual saved-contact edges
- * in a single parallel batch (2 scatter-gather queries total across shards).
+ * (including viewer's saved contact nicknames) in a single parallel batch.
  */
 export async function fetchReciprocalPrivacyContext(
   viewerId: string,
@@ -351,15 +352,17 @@ export async function fetchReciprocalPrivacyContext(
   peers: Map<string, UserPrivacySnapshot>;
   viewerSavedPeerIds: Set<string>;
   peerSavedViewerIds: Set<string>;
+  viewerContactNicknames: Map<string, string>;
 }> {
   const uniquePeers = Array.from(new Set(peerIds.filter((id) => Boolean(id) && id !== viewerId)));
   const allUserIds = Array.from(new Set([viewerId, ...uniquePeers]));
   const peers = new Map<string, UserPrivacySnapshot>();
   const viewerSavedPeerIds = new Set<string>();
   const peerSavedViewerIds = new Set<string>();
+  const viewerContactNicknames = new Map<string, string>();
 
   if (allUserIds.length === 0) {
-    return { viewer: null, peers, viewerSavedPeerIds, peerSavedViewerIds };
+    return { viewer: null, peers, viewerSavedPeerIds, peerSavedViewerIds, viewerContactNicknames };
   }
 
   const storage = getStorageManager();
@@ -369,7 +372,7 @@ export async function fetchReciprocalPrivacyContext(
     storage.queryAll(
       'site_data',
       (sql) => sql`
-        SELECT id, numio_number, last_seen_at,
+        SELECT id, numio_number, last_seen_at, who_can_see_avatar,
                who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed
         FROM users
         WHERE id = ANY(${allUserIds}::uuid[])
@@ -380,7 +383,7 @@ export async function fetchReciprocalPrivacyContext(
       ? storage.queryAll(
           'site_data',
           (sql) => sql`
-            SELECT owner_user_id, contact_user_id, contact_numio_number
+            SELECT owner_user_id, contact_user_id, contact_numio_number, nickname
             FROM contacts
             WHERE owner_user_id = ${viewerId}
                OR owner_user_id = ANY(${uniquePeers}::uuid[])
@@ -407,6 +410,7 @@ export async function fetchReciprocalPrivacyContext(
         userId: uid,
         numioNumber,
         lastSeenAt,
+        whoCanSeeAvatar: normPrivacy(row.who_can_see_avatar),
         whoCanSeeOnline: normPrivacy(row.who_can_see_online),
         whoCanSeeLastSeen: normPrivacy(row.who_can_see_last_seen),
         whoCanSeeTyping: normPrivacy(row.who_can_see_typing),
@@ -428,10 +432,14 @@ export async function fetchReciprocalPrivacyContext(
       const ownerId = String(row.owner_user_id ?? '');
       const contactUid = row.contact_user_id ? String(row.contact_user_id) : '';
       const contactNum = row.contact_numio_number ? String(row.contact_numio_number) : '';
+      const nickname = row.nickname ? String(row.nickname).trim() : '';
       const resolvedContactId = contactUid || (contactNum ? userIdByNumber.get(contactNum) ?? '' : '');
 
       if (ownerId === viewerId && resolvedContactId && peerIdSet.has(resolvedContactId)) {
         viewerSavedPeerIds.add(resolvedContactId);
+        if (nickname) {
+          viewerContactNicknames.set(resolvedContactId, nickname);
+        }
       } else if (
         peerIdSet.has(ownerId) &&
         (contactUid === viewerId || (viewerNumber && contactNum === viewerNumber))
@@ -441,7 +449,7 @@ export async function fetchReciprocalPrivacyContext(
     }
   }
 
-  return { viewer, peers, viewerSavedPeerIds, peerSavedViewerIds };
+  return { viewer, peers, viewerSavedPeerIds, peerSavedViewerIds, viewerContactNicknames };
 }
 
 /**

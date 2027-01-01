@@ -1880,6 +1880,8 @@ export interface ApiFeedAuthor {
   initials: string;
   isVerified: boolean;
   isNamedAccount: boolean;
+  isSavedContact?: boolean;
+  showSecondaryNumber?: boolean;
   avatarUrl: string | null;
   isMe: boolean;
 }

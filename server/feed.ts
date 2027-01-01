@@ -94,21 +94,50 @@ function toIso(val: unknown): string {
 function resolveAuthorInfo(
   authorId: string,
   currentUserId: string,
-  usersMap: Map<string, DbRow>
+  usersMap: Map<string, DbRow>,
+  options?: {
+    contactNicknames?: Map<string, string>;
+    peerSavedViewerIds?: Set<string>;
+  }
 ) {
   const u = usersMap.get(authorId);
+  const isMe = authorId === currentUserId;
   const numioNumber = u?.numio_number ? String(u.numio_number) : '';
-  const displayName = u?.display_name ? String(u.display_name).trim() : '';
-  const name = displayName || numioNumber || 'مستخدم';
+  const rawDisplayName = u?.display_name ? String(u.display_name).trim() : '';
+  const isNamedAccount = Boolean(u?.is_named_account);
+  const contactNickname = !isMe ? (options?.contactNicknames?.get(authorId)?.trim() ?? '') : '';
+  const isSavedContact = !isMe && Boolean(contactNickname);
+
+  const hasOfficialName = isNamedAccount && Boolean(rawDisplayName) && rawDisplayName !== numioNumber;
+  const showSecondaryNumber = isSavedContact || hasOfficialName;
+  const primaryName = isSavedContact
+    ? contactNickname
+    : hasOfficialName
+      ? rawDisplayName
+      : numioNumber || 'مستخدم';
+
+  const avatarPrivacy =
+    u?.who_can_see_avatar === 'nobody' || u?.who_can_see_avatar === 'contacts'
+      ? u.who_can_see_avatar
+      : 'everyone';
+  const canSeeAvatar =
+    isMe ||
+    avatarPrivacy === 'everyone' ||
+    (avatarPrivacy === 'contacts' && Boolean(options?.peerSavedViewerIds?.has(authorId)));
+  const avatarUrl =
+    canSeeAvatar && u?.avatar_version ? buildAvatarUrl(authorId, u.avatar_version) : null;
+
   return {
     id: authorId,
     numioNumber,
-    displayName: name,
-    initials: name.slice(0, 1) || 'س',
+    displayName: primaryName,
+    initials: showSecondaryNumber ? primaryName.slice(0, 1).toUpperCase() || 'S' : 'S',
     isVerified: Boolean(u?.is_verified),
-    isNamedAccount: Boolean(u?.is_named_account),
-    avatarUrl: u?.avatar_version ? buildAvatarUrl(authorId, u.avatar_version) : null,
-    isMe: authorId === currentUserId,
+    isNamedAccount,
+    isSavedContact,
+    showSecondaryNumber,
+    avatarUrl,
+    isMe,
   };
 }
 
@@ -389,6 +418,7 @@ export function registerFeedRoutes(
       );
 
       let visiblePosts: DbRow[];
+      let privacyCtx: Awaited<ReturnType<typeof fetchReciprocalPrivacyContext>> | null = null;
       if (mineOnly) {
         visiblePosts = rawPosts;
       } else {
@@ -397,19 +427,19 @@ export function registerFeedRoutes(
         );
 
         // Apply strict reciprocal feed privacy before fetching reactions/comments
-        const privacyCtx = await fetchReciprocalPrivacyContext(currentUserId, authorIds);
+        privacyCtx = await fetchReciprocalPrivacyContext(currentUserId, authorIds);
         const viewerFeedSetting = privacyCtx.viewer?.whoCanSeeFeed ?? 'everyone';
         visiblePosts = rawPosts.filter((p) => {
           const authorId = String(p.author_user_id ?? '');
           if (!authorId) return false;
           if (authorId === currentUserId) return true;
           if (viewerFeedSetting === 'nobody') return false;
-          const peerSnap = privacyCtx.peers.get(authorId);
+          const peerSnap = privacyCtx!.peers.get(authorId);
           return canSeeByReciprocalRule({
             viewerSetting: viewerFeedSetting,
             targetSetting: peerSnap?.whoCanSeeFeed ?? 'everyone',
-            viewerSavedTarget: privacyCtx.viewerSavedPeerIds.has(authorId),
-            targetSavedViewer: privacyCtx.peerSavedViewerIds.has(authorId),
+            viewerSavedTarget: privacyCtx!.viewerSavedPeerIds.has(authorId),
+            targetSavedViewer: privacyCtx!.peerSavedViewerIds.has(authorId),
           });
         });
       }
@@ -482,11 +512,18 @@ export function registerFeedRoutes(
         }
       }
 
+      const authorResolveOptions = privacyCtx
+        ? {
+            contactNicknames: privacyCtx.viewerContactNicknames,
+            peerSavedViewerIds: privacyCtx.peerSavedViewerIds,
+          }
+        : undefined;
+
       const posts = visiblePosts
         .map((p) => {
           const id = String(p.id);
           const authorId = String(p.author_user_id ?? '');
-          const author = resolveAuthorInfo(authorId, currentUserId, usersMap);
+          const author = resolveAuthorInfo(authorId, currentUserId, usersMap, authorResolveOptions);
           const hasMedia = Boolean(p.has_media && (p.media_kind === 'image' || p.media_kind === 'video'));
           return {
             id,
@@ -620,7 +657,12 @@ export function registerFeedRoutes(
         },
       });
 
-      const authorName = req.user!.displayName.trim() || req.user!.numioNumber;
+      const rawAuthorName = req.user!.displayName.trim();
+      const isNamedSelf =
+        Boolean(req.user!.isNamedAccount) &&
+        Boolean(rawAuthorName) &&
+        rawAuthorName !== req.user!.numioNumber;
+      const authorLabel = isNamedSelf ? rawAuthorName : req.user!.numioNumber;
       res.status(201).json({
         post: {
           id: postId,
@@ -640,10 +682,12 @@ export function registerFeedRoutes(
           author: {
             id: authorId,
             numioNumber: req.user!.numioNumber,
-            displayName: authorName,
-            initials: authorName.slice(0, 1) || 'س',
+            displayName: authorLabel,
+            initials: isNamedSelf ? authorLabel.slice(0, 1).toUpperCase() || 'S' : 'S',
             isVerified: Boolean(req.user!.isVerified),
             isNamedAccount: Boolean(req.user!.isNamedAccount),
+            isSavedContact: false,
+            showSecondaryNumber: isNamedSelf,
             avatarUrl: req.user!.avatarUrl ?? null,
             isMe: true,
           },
@@ -912,7 +956,12 @@ export function registerFeedRoutes(
         }
       }
       const commentsCount = Number((commentCountRows[0] as DbRow | undefined)?.cnt ?? 0);
-      const authorName = req.user!.displayName.trim() || req.user!.numioNumber;
+      const rawAuthorName = req.user!.displayName.trim();
+      const isNamedSelf =
+        Boolean(req.user!.isNamedAccount) &&
+        Boolean(rawAuthorName) &&
+        rawAuthorName !== req.user!.numioNumber;
+      const authorLabel = isNamedSelf ? rawAuthorName : req.user!.numioNumber;
 
       res.json({
         post: {
@@ -933,10 +982,12 @@ export function registerFeedRoutes(
           author: {
             id: currentUserId,
             numioNumber: req.user!.numioNumber,
-            displayName: authorName,
-            initials: authorName.slice(0, 1) || 'س',
+            displayName: authorLabel,
+            initials: isNamedSelf ? authorLabel.slice(0, 1).toUpperCase() || 'S' : 'S',
             isVerified: Boolean(req.user!.isVerified),
             isNamedAccount: Boolean(req.user!.isNamedAccount),
+            isSavedContact: false,
+            showSecondaryNumber: isNamedSelf,
             avatarUrl: req.user!.avatarUrl ?? null,
             isMe: true,
           },
@@ -1110,11 +1161,14 @@ export function registerFeedRoutes(
         `
       )) as DbRow[];
 
+      const currentUserId = req.user!.id;
       const authorIds = Array.from(
         new Set(rows.map((r) => String(r.author_user_id ?? '')).filter(Boolean))
       );
-      const usersMap = await fetchUsersMapByIds(authorIds);
-      const currentUserId = req.user!.id;
+      const [usersMap, commentsPrivacyCtx] = await Promise.all([
+        fetchUsersMapByIds(authorIds),
+        fetchReciprocalPrivacyContext(currentUserId, authorIds),
+      ]);
       const postAuthorId = String(found.row.author_user_id ?? '');
 
       res.json({
@@ -1126,7 +1180,10 @@ export function registerFeedRoutes(
             text: String(r.body ?? ''),
             createdAt: toIso(r.created_at),
             canDelete: authorId === currentUserId || postAuthorId === currentUserId,
-            author: resolveAuthorInfo(authorId, currentUserId, usersMap),
+            author: resolveAuthorInfo(authorId, currentUserId, usersMap, {
+              contactNicknames: commentsPrivacyCtx.viewerContactNicknames,
+              peerSavedViewerIds: commentsPrivacyCtx.peerSavedViewerIds,
+            }),
           };
         }),
       });
@@ -1182,7 +1239,12 @@ export function registerFeedRoutes(
         RETURNING id, post_id, body, created_at
       `);
       const row = inserted[0];
-      const authorName = req.user!.displayName.trim() || req.user!.numioNumber;
+      const rawAuthorName = req.user!.displayName.trim();
+      const isNamedSelf =
+        Boolean(req.user!.isNamedAccount) &&
+        Boolean(rawAuthorName) &&
+        rawAuthorName !== req.user!.numioNumber;
+      const authorLabel = isNamedSelf ? rawAuthorName : req.user!.numioNumber;
 
       res.status(201).json({
         comment: {
@@ -1194,10 +1256,12 @@ export function registerFeedRoutes(
           author: {
             id: authorId,
             numioNumber: req.user!.numioNumber,
-            displayName: authorName,
-            initials: authorName.slice(0, 1) || 'س',
+            displayName: authorLabel,
+            initials: isNamedSelf ? authorLabel.slice(0, 1).toUpperCase() || 'S' : 'S',
             isVerified: Boolean(req.user!.isVerified),
             isNamedAccount: Boolean(req.user!.isNamedAccount),
+            isSavedContact: false,
+            showSecondaryNumber: isNamedSelf,
             avatarUrl: req.user!.avatarUrl ?? null,
             isMe: true,
           },
