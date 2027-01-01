@@ -1,5 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ApiCallLogItem, ApiMessage } from './api';
+import type {
+  ApiCallLogItem,
+  ApiMessage,
+  ApiSupportChat,
+  ApiSupportMessage,
+} from './api';
+
+export interface RealtimeSupportEvent {
+  type: 'support:message' | 'support:ended' | 'support:archived' | 'support:updated';
+  chatId?: string;
+  action?: string;
+  senderRole?: 'user' | 'admin';
+  chat?: ApiSupportChat;
+  message?: ApiSupportMessage;
+  endedAt?: string;
+}
 
 export type CallType = 'audio' | 'video';
 
@@ -62,6 +77,7 @@ interface UseRealtimeOptions {
   onCallEvent?: (event: RealtimeCallEvent) => void;
   onGroupUpdated?: (event: { groupId: string }) => void;
   onViewOnceOpened?: (event: { attachmentId: string; openedAt: string }) => void;
+  onSupportEvent?: (event: RealtimeSupportEvent) => void;
 }
 
 export function useRealtime({
@@ -78,6 +94,7 @@ export function useRealtime({
   onCallEvent,
   onGroupUpdated,
   onViewOnceOpened,
+  onSupportEvent,
 }: UseRealtimeOptions) {
   const wsRef = useRef<WebSocket | null>(null);
   const [connected, setConnected] = useState(false);
@@ -98,6 +115,7 @@ export function useRealtime({
     onCallEvent,
     onGroupUpdated,
     onViewOnceOpened,
+    onSupportEvent,
   });
   callbacksRef.current = {
     onNewMessage,
@@ -111,6 +129,7 @@ export function useRealtime({
     onCallEvent,
     onGroupUpdated,
     onViewOnceOpened,
+    onSupportEvent,
   };
 
   const sendEvent = useCallback((payload: Record<string, unknown>): boolean => {
@@ -359,6 +378,16 @@ export function useRealtime({
           if (typeof data.groupId === 'string') {
             callbacksRef.current.onGroupUpdated?.({ groupId: data.groupId });
           }
+          return;
+        }
+
+        if (
+          type === 'support:message' ||
+          type === 'support:ended' ||
+          type === 'support:archived' ||
+          type === 'support:updated'
+        ) {
+          callbacksRef.current.onSupportEvent?.(data as unknown as RealtimeSupportEvent);
           return;
         }
 

@@ -57,6 +57,7 @@ import {
   fetchContacts,
   fetchGroupInvitePreview,
   fetchIceServers,
+  fetchSupportUnread,
   fetchUserThreads,
   lookupContact,
   markAllThreadsRead,
@@ -85,6 +86,7 @@ import {
   RealtimeCallEvent,
   RealtimeIncomingMessage,
   RealtimeReadReceipt,
+  RealtimeSupportEvent,
   useRealtime,
 } from '../lib/useRealtime';
 import { AccountView } from './AccountView';
@@ -524,6 +526,22 @@ export function NumioAppShell({
   activeTabRef.current = activeTab;
   const mobileThreadOpenRef = useRef<boolean>(mobileThreadOpen);
   mobileThreadOpenRef.current = mobileThreadOpen;
+
+  // Live support chat state & unread badge
+  const [supportUnreadCount, setSupportUnreadCount] = useState(0);
+  const [supportEvent, setSupportEvent] = useState<{
+    seq: number;
+    event: RealtimeSupportEvent;
+  } | null>(null);
+  const supportSeqRef = useRef(0);
+  const supportOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (!token || !user?.id || onExitPortal) return;
+    fetchSupportUnread(token)
+      .then((res) => setSupportUnreadCount(res.unreadCount ?? 0))
+      .catch(() => {});
+  }, [token, user?.id, onExitPortal]);
 
   // Unlock Web Audio context on first user gesture
   useEffect(() => {
@@ -1472,6 +1490,16 @@ export function NumioAppShell({
     },
     onCallEvent: (ev) => {
       void handleCallEvent(ev);
+    },
+    onSupportEvent: (ev) => {
+      if (ev.type === 'support:updated') return;
+      supportSeqRef.current += 1;
+      setSupportEvent({ seq: supportSeqRef.current, event: ev });
+      if (ev.type === 'support:message' && !(activeTabRef.current === 'account' && supportOpenRef.current)) {
+        setSupportUnreadCount((prev) => prev + 1);
+      } else if (ev.type === 'support:archived') {
+        setSupportUnreadCount(0);
+      }
     },
   });
 
@@ -4554,6 +4582,12 @@ export function NumioAppShell({
             token={token}
             user={user}
             connected={connected}
+            supportUnreadCount={supportUnreadCount}
+            supportEvent={supportEvent}
+            onSupportUnreadCleared={() => setSupportUnreadCount(0)}
+            onSupportOpenChange={(open) => {
+              supportOpenRef.current = open;
+            }}
             onUserUpdated={onUserUpdated}
             onOpenQrModal={() => setQrModalOpen(true)}
             onOpenAdmin={onOpenAdmin}
@@ -4697,11 +4731,18 @@ export function NumioAppShell({
                 : 'text-[#64748B] hover:bg-[#F4F6FA] hover:text-[#080B12] dark:text-[#94A3B8] dark:hover:bg-white/[0.05] dark:hover:text-[#F1F5F9]'
             }`}
           >
-            <UserRound
-              className="h-4 w-4"
-              strokeWidth={activeTab === 'account' ? 2.25 : 1.75}
-              aria-hidden="true"
-            />
+            <span className="relative inline-flex">
+              <UserRound
+                className="h-4 w-4"
+                strokeWidth={activeTab === 'account' ? 2.25 : 1.75}
+                aria-hidden="true"
+              />
+              {supportUnreadCount > 0 && (
+                <span className="font-id absolute -end-2 -top-1.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[#1D63ED] px-1 text-[9px] font-bold text-white shadow-xs">
+                  {supportUnreadCount > 99 ? '99+' : supportUnreadCount}
+                </span>
+              )}
+            </span>
             <span
               className={`whitespace-nowrap text-[10px] sm:text-[11.5px] ${
                 activeTab === 'account' ? 'font-bold' : 'font-medium'

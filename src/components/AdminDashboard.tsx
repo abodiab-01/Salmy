@@ -18,6 +18,7 @@ import {
   FileText,
   HardDrive,
   Hash,
+  Headphones,
   HeartPulse,
   KeyRound,
   LayoutDashboard,
@@ -49,6 +50,7 @@ import {
   AdminSessionItem,
   AdminUserItem,
   ApiError,
+  ApiSupportCounts,
   ApiUser,
   SiteConfig,
   enterAdminPortal,
@@ -58,6 +60,7 @@ import {
   fetchAdminLogs,
   fetchAdminOverview,
   fetchAdminSessions,
+  fetchAdminSupportSummary,
   fetchAdminUsers,
   generateAdminRandomNumber,
   revokeAdminUserSessions,
@@ -68,7 +71,9 @@ import {
 } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
 import { getLanguage, tx as txGlobal, useLanguage } from '../lib/i18n';
+import { RealtimeSupportEvent, useRealtime } from '../lib/useRealtime';
 import { AdminShardingSection } from './AdminShardingSection';
+import { AdminSupportSection } from './AdminSupportSection';
 import { NumioLogo } from './NumioLogo';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -82,6 +87,7 @@ interface AdminDashboardProps {
 
 export type AdminTab =
   | 'overview'
+  | 'support'
   | 'users'
   | 'sharding'
   | 'health'
@@ -100,6 +106,7 @@ interface ConfirmDialogState {
 
 const NAV_ITEMS: Array<{ id: AdminTab; label: string; labelEn: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'نظرة عامة', labelEn: 'Overview', icon: LayoutDashboard },
+  { id: 'support', label: 'الدعم الفني', labelEn: 'Support', icon: Headphones },
   { id: 'users', label: 'المستخدمون', labelEn: 'Users', icon: Users },
   { id: 'sharding', label: 'قواعد البيانات والتوزيع', labelEn: 'Databases & Sharding', icon: Database },
   { id: 'health', label: 'سلامة الأنظمة ومراقبة الأداء', labelEn: 'System Health & Performance', icon: HeartPulse },
@@ -238,6 +245,44 @@ export function AdminDashboard({
   const { isEn, dir, tx } = useLanguage();
   const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  // Support Chat live summary & events
+  const [supportCounts, setSupportCounts] = useState<ApiSupportCounts>({
+    openCount: 0,
+    endedCount: 0,
+    deletedCount: 0,
+    unreadTotal: 0,
+  });
+  const [supportEvent, setSupportEvent] = useState<{
+    seq: number;
+    event: RealtimeSupportEvent;
+  } | null>(null);
+  const supportSeqRef = useRef(0);
+
+  const loadSupportSummary = useCallback(async () => {
+    try {
+      const counts = await fetchAdminSupportSummary(authToken);
+      setSupportCounts(counts);
+    } catch {
+      // Non-fatal badge refresh
+    }
+  }, [authToken]);
+
+  useEffect(() => {
+    void loadSupportSummary();
+  }, [loadSupportSummary]);
+
+  useRealtime({
+    token: authToken,
+    enabled: Boolean(authToken),
+    onSupportEvent: (event) => {
+      if (event.type === 'support:updated') {
+        supportSeqRef.current += 1;
+        setSupportEvent({ seq: supportSeqRef.current, event });
+        void loadSupportSummary();
+      }
+    },
+  });
 
   // Login Portal
   const [portalNumber, setPortalNumber] = useState('');
@@ -430,6 +475,7 @@ export function AdminDashboard({
 
   const refreshActiveTab = () => {
     void loadOverview();
+    void loadSupportSummary();
     if (activeTab === 'users') void loadUsers();
     if (activeTab === 'sessions') void loadSessions();
     if (activeTab === 'logs') void loadLogs();
@@ -811,6 +857,11 @@ export function AdminDashboard({
             >
               <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">{isEn ? item.labelEn : item.label}</span>
+              {item.id === 'support' && supportCounts.unreadTotal > 0 && (
+                <span className="ms-auto inline-flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-[#EF4444] px-1 text-[10px] font-bold text-white tabular-nums">
+                  {supportCounts.unreadTotal > 99 ? '99+' : supportCounts.unreadTotal}
+                </span>
+              )}
               {item.id === 'users' && stats && stats.bannedUsers > 0 && (
                 <span className="ms-auto rounded-md bg-[#EF4444]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#FCA5A5] tabular-nums">
                   {stats.bannedUsers}
@@ -1765,6 +1816,16 @@ export function AdminDashboard({
                 </table>
               </div>
             </div>
+          )}
+
+          {activeTab === 'support' && (
+            <AdminSupportSection
+              authToken={authToken}
+              incomingEvent={supportEvent}
+              onCountsChanged={setSupportCounts}
+              onToast={showToast}
+              onRequestConfirm={(opts) => setConfirmState(opts)}
+            />
           )}
 
           {activeTab === 'sharding' && (

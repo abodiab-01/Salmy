@@ -2043,4 +2043,143 @@ export async function deleteFeedComment(
   );
 }
 
+// ── Live Support Chat API ───────────────────────────────────────────────────
 
+export type SupportChatStatus = 'open' | 'ended' | 'deleted';
+
+export interface ApiSupportChat {
+  id: string;
+  userId: string;
+  userNumioNumber: string;
+  userDisplayName: string;
+  userIsNamed: boolean;
+  userIsVerified: boolean;
+  status: SupportChatStatus;
+  unreadForAdmin: number;
+  unreadForUser: number;
+  lastMessageText: string;
+  lastMessageSender: 'user' | 'admin' | null;
+  lastMessageAt: string;
+  endedAt: string | null;
+  endedByNumio: string | null;
+  deletedAt: string | null;
+  deletedByNumio: string | null;
+  createdAt: string;
+}
+
+export interface ApiSupportMessage {
+  id: string;
+  chatId: string;
+  senderRole: 'user' | 'admin';
+  body: string;
+  createdAt: string;
+}
+
+export interface ApiSupportCounts {
+  openCount: number;
+  endedCount: number;
+  deletedCount: number;
+  unreadTotal: number;
+}
+
+export async function fetchSupportUnread(
+  token: string
+): Promise<{ unreadCount: number; status: SupportChatStatus | null }> {
+  return requestJson('/api/support/unread', {
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function fetchUserSupportChat(
+  token: string
+): Promise<{ chat: ApiSupportChat | null; messages: ApiSupportMessage[] }> {
+  return requestJson('/api/support/chat', {
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function sendUserSupportMessage(
+  token: string,
+  text: string
+): Promise<{ chat: ApiSupportChat; message: ApiSupportMessage }> {
+  return requestJson('/api/support/chat/messages', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify({ text }),
+  });
+}
+
+export async function startNewUserSupportChat(
+  token: string
+): Promise<{ ok: boolean; movedChatId: string | null }> {
+  return requestJson('/api/support/chat/start-new', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function fetchAdminSupportSummary(token: string): Promise<ApiSupportCounts> {
+  return requestJson('/api/admin/support/summary', {
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function fetchAdminSupportChats(
+  token: string,
+  bucket: 'active' | 'deleted'
+): Promise<{ chats: ApiSupportChat[]; counts: ApiSupportCounts }> {
+  return requestJson(`/api/admin/support/chats?bucket=${encodeURIComponent(bucket)}`, {
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function fetchAdminSupportMessages(
+  token: string,
+  chatId: string
+): Promise<{ chat: ApiSupportChat; messages: ApiSupportMessage[] }> {
+  return requestJson(`/api/admin/support/chats/${encodeURIComponent(chatId)}/messages`, {
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function sendAdminSupportMessage(
+  token: string,
+  chatId: string,
+  text: string
+): Promise<{ chat: ApiSupportChat; message: ApiSupportMessage }> {
+  return requestJson(`/api/admin/support/chats/${encodeURIComponent(chatId)}/messages`, {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify({ text }),
+  });
+}
+
+export async function endAdminSupportChat(
+  token: string,
+  chatId: string
+): Promise<{ chat: ApiSupportChat }> {
+  return requestJson(`/api/admin/support/chats/${encodeURIComponent(chatId)}/end`, {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function deleteAdminSupportChat(
+  token: string,
+  chatId: string
+): Promise<{ ok: boolean; chat: ApiSupportChat }> {
+  return requestJson(`/api/admin/support/chats/${encodeURIComponent(chatId)}`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function permanentlyDeleteAdminSupportChat(
+  token: string,
+  chatId: string
+): Promise<{ ok: boolean; id: string }> {
+  return requestJson(`/api/admin/support/chats/${encodeURIComponent(chatId)}/permanent`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
+  });
+}

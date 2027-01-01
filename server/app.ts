@@ -64,6 +64,7 @@ import {
   type GroupRole,
 } from './groups.ts';
 import { registerFeedRoutes } from './feed.ts';
+import { registerSupportRoutes } from './support.ts';
 import { registerShardingAdminRoutes } from './sharding/index.ts';
 import { ShardUnavailableError } from './sharding/databaseManager.ts';
 import {
@@ -1033,6 +1034,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
   registerGroupRoutes(app, realtime);
   registerFeedRoutes(app, realtime, runInBackground);
+  registerSupportRoutes(app, realtime, runInBackground);
 
   app.get('/api/site/config', async (_req: Request, res: Response) => {
     try {

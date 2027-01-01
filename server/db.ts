@@ -753,6 +753,41 @@ async function initPanelNodeSchema(sql: NeonQueryFunction<false, false>): Promis
     `,
     sql`CREATE INDEX IF NOT EXISTS panel_attachments_view_once_idx ON panel_attachments(created_at DESC) WHERE is_view_once = TRUE`,
     sql`CREATE INDEX IF NOT EXISTS panel_attachments_media_object_idx ON panel_attachments(media_pool_group, media_object_id) WHERE media_object_id IS NOT NULL`,
+    sql`
+      CREATE TABLE IF NOT EXISTS support_chats (
+        id UUID PRIMARY KEY,
+        user_id UUID NOT NULL,
+        user_numio_number TEXT NOT NULL,
+        user_display_name TEXT NOT NULL DEFAULT '',
+        user_is_named BOOLEAN NOT NULL DEFAULT FALSE,
+        user_is_verified BOOLEAN NOT NULL DEFAULT FALSE,
+        status TEXT NOT NULL CHECK (status IN ('open', 'ended', 'deleted')) DEFAULT 'open',
+        unread_for_admin INT NOT NULL DEFAULT 0,
+        unread_for_user INT NOT NULL DEFAULT 0,
+        last_message_text TEXT NOT NULL DEFAULT '',
+        last_message_sender TEXT CHECK (last_message_sender IN ('user', 'admin')),
+        last_message_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        ended_at TIMESTAMPTZ,
+        ended_by_numio TEXT,
+        user_hidden_at TIMESTAMPTZ,
+        deleted_at TIMESTAMPTZ,
+        deleted_by_numio TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`CREATE INDEX IF NOT EXISTS support_chats_user_idx ON support_chats(user_id, created_at DESC)`,
+    sql`CREATE INDEX IF NOT EXISTS support_chats_status_idx ON support_chats(status, last_message_at DESC)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS support_messages (
+        id UUID PRIMARY KEY,
+        chat_id UUID NOT NULL,
+        sender_role TEXT NOT NULL CHECK (sender_role IN ('user', 'admin')),
+        sender_user_id UUID,
+        body TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`CREATE INDEX IF NOT EXISTS support_messages_chat_idx ON support_messages(chat_id, created_at ASC)`,
   ]);
 }
 

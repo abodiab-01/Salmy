@@ -9,6 +9,7 @@ import {
   Copy,
   Eye,
   Globe,
+  Headphones,
   Loader2,
   Lock,
   LogOut,
@@ -37,6 +38,7 @@ import {
 import { useLanguage } from '../lib/i18n';
 import { getThemeMode, subscribeThemeChange, ThemeMode } from '../lib/theme';
 import { getSoundPreferences } from '../lib/sounds';
+import type { RealtimeSupportEvent } from '../lib/useRealtime';
 import { SoundSettingsSection } from './SoundSettingsSection';
 import { SecuritySection } from './SecuritySection';
 import { PrivacySection } from './PrivacySection';
@@ -47,6 +49,7 @@ import { NumioLogo } from './NumioLogo';
 import { UserAvatar } from './UserAvatar';
 import { AvatarEditorModal } from './AvatarEditorModal';
 import { CreateFeedPostModal } from './CreateFeedPostModal';
+import { SupportChatView } from './SupportChatView';
 
 type AccountSubPage =
   | 'root'
@@ -56,12 +59,17 @@ type AccountSubPage =
   | 'privacy'
   | 'password'
   | '2fa'
-  | 'sounds';
+  | 'sounds'
+  | 'support';
 
 interface AccountViewProps {
   token: string;
   user: ApiUser;
   connected: boolean;
+  supportUnreadCount?: number;
+  supportEvent?: { seq: number; event: RealtimeSupportEvent } | null;
+  onSupportUnreadCleared?: () => void;
+  onSupportOpenChange?: (open: boolean) => void;
   onUserUpdated: (user: ApiUser) => void;
   onOpenQrModal: () => void;
   onOpenAdmin?: () => void;
@@ -284,6 +292,10 @@ export function AccountView({
   token,
   user,
   connected,
+  supportUnreadCount = 0,
+  supportEvent = null,
+  onSupportUnreadCleared,
+  onSupportOpenChange,
   onUserUpdated,
   onOpenQrModal,
   onOpenAdmin,
@@ -292,6 +304,14 @@ export function AccountView({
 }: AccountViewProps) {
   const { lang, isEn, tx } = useLanguage();
   const [activePage, setActivePage] = useState<AccountSubPage>('root');
+  const [supportBackTarget, setSupportBackTarget] = useState<'root' | 'settings'>('root');
+
+  useEffect(() => {
+    onSupportOpenChange?.(activePage === 'support');
+    return () => {
+      onSupportOpenChange?.(false);
+    };
+  }, [activePage, onSupportOpenChange]);
   const [copiedNum, setCopiedNum] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => getThemeMode());
@@ -353,12 +373,14 @@ export function AccountView({
     if (activePage === 'root') return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !avatarModalOpen && !createPostOpen && !editingPost && !previewImage) {
-        setActivePage((prev) => (prev === 'settings' ? 'root' : 'settings'));
+        setActivePage((prev) =>
+          prev === 'settings' ? 'root' : prev === 'support' ? supportBackTarget : 'settings'
+        );
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [activePage, avatarModalOpen, createPostOpen, editingPost, previewImage]);
+  }, [activePage, avatarModalOpen, createPostOpen, editingPost, previewImage, supportBackTarget]);
 
   const navigateTo = (page: AccountSubPage) => {
     setActivePage(page);
@@ -582,6 +604,34 @@ export function AccountView({
             </div>
           </section>
 
+          {/* 3.5. Help & Live Support */}
+          <section aria-labelledby="group-support-heading">
+            <h2
+              id="group-support-heading"
+              className="mb-2 px-2 text-[12px] font-semibold text-[#525D6A] dark:text-[#94A3B8]"
+            >
+              {tx('المساعدة والدعم', 'Help & support')}
+            </h2>
+            <div className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white dark:border-white/[0.08] dark:bg-[#0F141F]">
+              <AccountMenuRow
+                icon={Headphones}
+                iconBoxClass="bg-[#EEF4FF] text-[#1D63ED] dark:bg-[#1D63ED]/15 dark:text-[#60A5FA]"
+                title={tx('الدعم الفني المباشر', 'Live support chat')}
+                subtitle={tx('تواصل مباشر مع فريق الدعم داخل التطبيق', 'Direct chat with the support team')}
+                value={
+                  supportUnreadCount > 0
+                    ? tx(`${supportUnreadCount} جديد`, `${supportUnreadCount} new`)
+                    : undefined
+                }
+                valueClass="text-[#1D63ED] dark:text-[#60A5FA] font-semibold"
+                onClick={() => {
+                  setSupportBackTarget('settings');
+                  navigateTo('support');
+                }}
+              />
+            </div>
+          </section>
+
           {/* 4. Account & Session */}
           <section aria-labelledby="group-account-heading">
             <h2
@@ -637,9 +687,22 @@ export function AccountView({
     );
   }
 
+  // Live Support Chat Full Page
+  if (activePage === 'support') {
+    return (
+      <SupportChatView
+        token={token}
+        incomingEvent={supportEvent}
+        onBack={() => navigateTo(supportBackTarget)}
+        onUnreadCleared={onSupportUnreadCleared}
+        onNotify={onNotify}
+      />
+    );
+  }
+
   // Dedicated Individual Setting Detail Page
   const pageMeta: Record<
-    Exclude<AccountSubPage, 'root' | 'settings'>,
+    Exclude<AccountSubPage, 'root' | 'settings' | 'support'>,
     { title: string; subtitle: string }
   > = {
     language: {
@@ -920,6 +983,28 @@ export function AccountView({
               />
               <span className="whitespace-nowrap">{tx('الإعدادات', 'Settings')}</span>
             </button>
+          </div>
+        </section>
+
+        {/* Direct Live Support Chat entry card */}
+        <section className="mt-4">
+          <div className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white dark:border-white/[0.08] dark:bg-[#0F141F]">
+            <AccountMenuRow
+              icon={Headphones}
+              iconBoxClass="bg-[#EEF4FF] text-[#1D63ED] dark:bg-[#1D63ED]/15 dark:text-[#60A5FA]"
+              title={tx('الدعم الفني المباشر', 'Live support')}
+              subtitle={tx('تواصل مباشر مع فريق دعم Salmy', 'Chat directly with Salmy support')}
+              value={
+                supportUnreadCount > 0
+                  ? tx(`${supportUnreadCount} جديد`, `${supportUnreadCount} new`)
+                  : undefined
+              }
+              valueClass="text-[#1D63ED] dark:text-[#60A5FA] font-semibold"
+              onClick={() => {
+                setSupportBackTarget('root');
+                navigateTo('support');
+              }}
+            />
           </div>
         </section>
 
