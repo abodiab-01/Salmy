@@ -62,6 +62,7 @@ import {
   resolveDisplayLabel,
   type GroupRole,
 } from './groups.ts';
+import { registerFeedRoutes } from './feed.ts';
 import { registerShardingAdminRoutes } from './sharding/index.ts';
 import { ShardUnavailableError } from './sharding/databaseManager.ts';
 import {
@@ -994,8 +995,17 @@ async function fetchThreadsWithMessages(
 export function createExpressApp(realtime: RealtimeHub): express.Express {
   const app = express();
   app.disable('x-powered-by');
-  // Allow larger JSON body strictly for attachment & avatar upload routes
+  const runInBackground = (task: Promise<unknown>) => {
+    const safe = task.then(() => undefined).catch((err) => {
+      console.error('Background task error:', err instanceof Error ? err.message : err);
+    });
+    if (realtime.scheduleBackground) {
+      realtime.scheduleBackground(safe);
+    }
+  };
+  // Allow larger JSON body strictly for attachment, feed media & avatar upload routes
   app.use('/api/threads/:threadId/attachments', express.json({ limit: '10mb' }));
+  app.use('/api/feed/posts', express.json({ limit: '10mb' }));
   app.use('/api/auth/avatar', express.json({ limit: '5mb' }));
   app.use(express.json({ limit: '16kb' }));
 
@@ -1012,6 +1022,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
   });
 
   registerGroupRoutes(app, realtime);
+  registerFeedRoutes(app, realtime, runInBackground);
 
   app.get('/api/site/config', async (_req: Request, res: Response) => {
     try {
@@ -2053,11 +2064,28 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
       let resolvedNumber = '';
       let peerRow: DbRow | null = null;
+      let existingAlreadyAdded = false;
 
       if (isDirectNumber) {
         resolvedNumber = digitsOnly;
-        const found = await findUserByNumioNumber(resolvedNumber);
+        if (resolvedNumber === req.user!.numioNumber) {
+          res.status(400).json({ error: 'لا يمكنك إضافة حسابك الشخصي إلى جهات الاتصال.' });
+          return;
+        }
+        const [found, existingCheck] = await Promise.all([
+          findUserByNumioNumber(resolvedNumber),
+          storage.queryAll(
+            'site_data',
+            (sql) => sql`
+              SELECT id FROM contacts
+              WHERE owner_user_id = ${req.user!.id} AND contact_numio_number = ${resolvedNumber}
+              LIMIT 1
+            `,
+            { strict: true }
+          ),
+        ]);
         peerRow = found?.row ?? null;
+        existingAlreadyAdded = existingCheck.results.some((r) => r.value.length > 0);
       } else {
         const found = await findNamedAccountByName(rawInput);
         if (!found) {
@@ -2068,11 +2096,20 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         }
         peerRow = found.row;
         resolvedNumber = String(peerRow.numio_number);
-      }
-
-      if (resolvedNumber === req.user!.numioNumber) {
-        res.status(400).json({ error: 'لا يمكنك إضافة حسابك الشخصي إلى جهات الاتصال.' });
-        return;
+        if (resolvedNumber === req.user!.numioNumber) {
+          res.status(400).json({ error: 'لا يمكنك إضافة حسابك الشخصي إلى جهات الاتصال.' });
+          return;
+        }
+        const existingCheck = await storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT id FROM contacts
+            WHERE owner_user_id = ${req.user!.id} AND contact_numio_number = ${resolvedNumber}
+            LIMIT 1
+          `,
+          { strict: true }
+        );
+        existingAlreadyAdded = existingCheck.results.some((r) => r.value.length > 0);
       }
 
       const peerId = peerRow?.id ? String(peerRow.id) : null;
@@ -2085,16 +2122,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           ? nickname
           : resolvedNumber;
 
-      const existingCheck = await storage.queryAll(
-        'site_data',
-        (sql) => sql`
-          SELECT id FROM contacts
-          WHERE owner_user_id = ${req.user!.id} AND contact_numio_number = ${resolvedNumber}
-          LIMIT 1
-        `,
-        { strict: true }
-      );
-      if (existingCheck.results.some((r) => r.value.length > 0)) {
+      if (existingAlreadyAdded) {
         res.status(409).json({
           error: isNamedAccount
             ? 'هذا الحساب مضاف بالفعل إلى جهات اتصالك.'
@@ -2104,27 +2132,28 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
 
       const id = crypto.randomUUID();
-      const written = await storage.write({
-        poolGroup: 'site_data',
-        entityType: 'contact',
-        recordId: id,
-        idempotencyKey: `contact:${req.user!.id}:${resolvedNumber}`,
-        payloadSizeBytes: 128,
-        writeFn: async ({ client }) => {
-          if (!client) throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
-          const inserted = await client`
-            INSERT INTO contacts (id, owner_user_id, contact_user_id, contact_numio_number, nickname)
-            VALUES (${id}, ${req.user!.id}, ${peerId}, ${resolvedNumber}, ${finalName})
-            RETURNING id, contact_numio_number, nickname, created_at
-          `;
-          return inserted[0] as DbRow;
-        },
-      });
+      const [written, avatarVisible] = await Promise.all([
+        storage.write({
+          poolGroup: 'site_data',
+          entityType: 'contact',
+          recordId: id,
+          idempotencyKey: `contact:${req.user!.id}:${resolvedNumber}`,
+          payloadSizeBytes: 128,
+          writeFn: async ({ client }) => {
+            if (!client) throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
+            const inserted = await client`
+              INSERT INTO contacts (id, owner_user_id, contact_user_id, contact_numio_number, nickname)
+              VALUES (${id}, ${req.user!.id}, ${peerId}, ${resolvedNumber}, ${finalName})
+              RETURNING id, contact_numio_number, nickname, created_at
+            `;
+            return inserted[0] as DbRow;
+          },
+        }),
+        peerRow
+          ? canViewerSeeUserAvatar(req.user!.id, req.user!.numioNumber, peerRow)
+          : Promise.resolve(false),
+      ]);
       const row = written.result;
-
-      const avatarVisible = peerRow
-        ? await canViewerSeeUserAvatar(req.user!.id, req.user!.numioNumber, peerRow)
-        : false;
 
       res.status(201).json({
         contact: {
@@ -2167,7 +2196,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         res.status(404).json({ error: 'جهة الاتصال غير موجودة.' });
         return;
       }
-      await storage.getRegistry().markDeleted('site_data', 'contact', contactId).catch(() => {});
+      runInBackground(
+        storage.getRegistry().markDeleted('site_data', 'contact', contactId).catch(() => {})
+      );
       res.json({ ok: true });
     } catch (err) {
       handleDbError(res, err, 'تعذر حذف جهة الاتصال.');
@@ -2581,28 +2612,34 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       try {
         await ensureSchema();
         const storage = getStorageManager();
-        const groupMembership = await getGroupMembership(threadId, req.user!.id);
+        const [groupMembership, preloadedThread] = await Promise.all([
+          getGroupMembership(threadId, req.user!.id),
+          findThreadById(threadId),
+        ]);
         if (groupMembership) {
-          const groupThread = await findThreadById(threadId);
-          if (!groupThread) {
+          if (!preloadedThread) {
             res.status(404).json({ error: 'المجموعة غير موجودة.' });
             return;
           }
           const msgId = crypto.randomUUID();
-          const inserted = await storage.executeOnNode(
+          const txResults = await storage.executeOnNode(
             'site_data',
-            groupThread.nodeId,
+            preloadedThread.nodeId,
             'write',
-            (sql) => sql`
-              INSERT INTO messages (id, thread_id, user_id, sender_user_id, sender, body, is_read, is_system)
-              VALUES (${msgId}, ${threadId}, ${req.user!.id}, ${req.user!.id}, 'me', ${parsed.data.text}, TRUE, FALSE)
-              RETURNING id, body, created_at
-            `
+            (sql) =>
+              sql.transaction([
+                sql`
+                  INSERT INTO messages (id, thread_id, user_id, sender_user_id, sender, body, is_read, is_system)
+                  VALUES (${msgId}, ${threadId}, ${req.user!.id}, ${req.user!.id}, 'me', ${parsed.data.text}, TRUE, FALSE)
+                  RETURNING id, body, created_at
+                `,
+                sql`
+                  UPDATE group_members SET last_read_at = NOW()
+                  WHERE group_id = ${threadId} AND user_id = ${req.user!.id}
+                `,
+              ])
           );
-          await storage.executeOnNode('site_data', groupThread.nodeId, 'write', (sql) => sql`
-            UPDATE group_members SET last_read_at = NOW()
-            WHERE group_id = ${threadId} AND user_id = ${req.user!.id}
-          `);
+          const inserted = (txResults[0] as unknown as DbRow[]) ?? [];
           const row = inserted[0];
           const createdAtIso =
             row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at);
@@ -2628,25 +2665,29 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             isSystem: false,
           };
 
-          const memberIds = await getGroupMemberIds(threadId);
-          for (const uid of memberIds) {
-            realtime.notifyNewMessage({
-              userId: uid,
-              threadId,
-              senderUserId: req.user!.id,
-              senderNumioNumber: senderNum,
-              message:
-                uid === req.user!.id
-                  ? outMessage
-                  : { ...outMessage, sender: 'them', read: false },
-            });
-          }
+          const senderUserId = req.user!.id;
+          runInBackground(
+            getGroupMemberIds(threadId).then((memberIds) => {
+              for (const uid of memberIds) {
+                realtime.notifyNewMessage({
+                  userId: uid,
+                  threadId,
+                  senderUserId,
+                  senderNumioNumber: senderNum,
+                  message:
+                    uid === senderUserId
+                      ? outMessage
+                      : { ...outMessage, sender: 'them', read: false },
+                });
+              }
+            })
+          );
 
           res.status(201).json({ message: outMessage });
           return;
         }
 
-        const threadFound = await findThreadById(threadId);
+        const threadFound = preloadedThread;
         if (!threadFound || String(threadFound.row.owner_user_id) !== req.user!.id) {
           res.status(404).json({ error: 'المحادثة غير موجودة.' });
           return;
@@ -2706,63 +2747,86 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             updateOnConflict: false,
           });
 
-          const saga = await storage.executeSaga([
-            {
-              name: 'insert_sender_message',
-              shardId: threadFound.nodeId,
-              execute: async () => {
-                const rows = await storage.executeOnNode(
-                  'site_data',
-                  threadFound.nodeId,
-                  'write',
-                  (sql) => sql`
+          if (threadFound.nodeId === peerThreadResolved.nodeId) {
+            // Single atomic transaction when both sender & peer threads live on the same shard
+            const txResults = await storage.executeOnNode(
+              'site_data',
+              threadFound.nodeId,
+              'write',
+              (sql) =>
+                sql.transaction([
+                  sql`
                     INSERT INTO messages (id, thread_id, user_id, sender, body, is_read)
                     VALUES (${msgId}, ${threadId}, ${req.user!.id}, 'me', ${parsed.data.text}, FALSE)
                     RETURNING id, sender, body, is_read, created_at
-                  `
-                );
-                insertedRow = rows[0] as DbRow;
-              },
-              compensate: async () => {
-                await storage.executeOnNode(
-                  'site_data',
-                  threadFound.nodeId,
-                  'write',
-                  (sql) => sql`DELETE FROM messages WHERE id = ${msgId}`
-                );
-              },
-            },
-            {
-              name: 'insert_peer_mirror_message',
-              shardId: peerThreadResolved.nodeId,
-              execute: async () => {
-                await storage.executeOnNode(
-                  'site_data',
-                  peerThreadResolved.nodeId,
-                  'write',
-                  (sql) => sql`
+                  `,
+                  sql`
                     INSERT INTO messages (id, thread_id, user_id, sender, body, is_read, source_message_id)
                     VALUES (${peerMsgId}, ${peerThreadId}, ${peerUserId}, 'them', ${parsed.data.text}, FALSE, ${msgId})
-                  `
-                );
-              },
-              compensate: async () => {
-                await storage.executeOnNode(
-                  'site_data',
-                  peerThreadResolved.nodeId,
-                  'write',
-                  (sql) => sql`DELETE FROM messages WHERE id = ${peerMsgId}`
-                );
-              },
-            },
-          ]);
-
-          if (saga.status !== 'committed') {
-            throw new ShardUnavailableError(
-              saga.note || 'تعذر حفظ الرسالة على جميع العقد المطلوبة وتم التراجع بأمان.',
-              'site_data',
-              peerThreadResolved.nodeId
+                  `,
+                ])
             );
+            const rows = (txResults[0] as unknown as DbRow[]) ?? [];
+            insertedRow = rows[0] as DbRow;
+          } else {
+            const saga = await storage.executeSaga([
+              {
+                name: 'insert_sender_message',
+                shardId: threadFound.nodeId,
+                execute: async () => {
+                  const rows = await storage.executeOnNode(
+                    'site_data',
+                    threadFound.nodeId,
+                    'write',
+                    (sql) => sql`
+                      INSERT INTO messages (id, thread_id, user_id, sender, body, is_read)
+                      VALUES (${msgId}, ${threadId}, ${req.user!.id}, 'me', ${parsed.data.text}, FALSE)
+                      RETURNING id, sender, body, is_read, created_at
+                    `
+                  );
+                  insertedRow = rows[0] as DbRow;
+                },
+                compensate: async () => {
+                  await storage.executeOnNode(
+                    'site_data',
+                    threadFound.nodeId,
+                    'write',
+                    (sql) => sql`DELETE FROM messages WHERE id = ${msgId}`
+                  );
+                },
+              },
+              {
+                name: 'insert_peer_mirror_message',
+                shardId: peerThreadResolved.nodeId,
+                execute: async () => {
+                  await storage.executeOnNode(
+                    'site_data',
+                    peerThreadResolved.nodeId,
+                    'write',
+                    (sql) => sql`
+                      INSERT INTO messages (id, thread_id, user_id, sender, body, is_read, source_message_id)
+                      VALUES (${peerMsgId}, ${peerThreadId}, ${peerUserId}, 'them', ${parsed.data.text}, FALSE, ${msgId})
+                    `
+                  );
+                },
+                compensate: async () => {
+                  await storage.executeOnNode(
+                    'site_data',
+                    peerThreadResolved.nodeId,
+                    'write',
+                    (sql) => sql`DELETE FROM messages WHERE id = ${peerMsgId}`
+                  );
+                },
+              },
+            ]);
+
+            if (saga.status !== 'committed') {
+              throw new ShardUnavailableError(
+                saga.note || 'تعذر حفظ الرسالة على جميع العقد المطلوبة وتم التراجع بأمان.',
+                'site_data',
+                peerThreadResolved.nodeId
+              );
+            }
           }
         } else {
           const inserted = await storage.executeOnNode(
@@ -3379,7 +3443,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const ownerNumioNumber = req.user!.numioNumber;
       const ownerDisplayName = req.user!.displayName || ownerNumioNumber;
 
-      const groupMembership = await getGroupMembership(threadId, userId);
+      const [groupMembership, preloadedThread] = await Promise.all([
+        getGroupMembership(threadId, userId),
+        findThreadById(threadId),
+      ]);
       if (groupMembership) {
         const leaveResult = await performLeaveGroup({
           groupId: threadId,
@@ -3397,7 +3464,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         return;
       }
 
-      const threadFound = await findThreadById(threadId);
+      const threadFound = preloadedThread;
       if (!threadFound || String(threadFound.row.owner_user_id) !== userId) {
         res.status(404).json({ error: 'المحادثة غير موجودة.' });
         return;
@@ -3407,9 +3474,21 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const peerNumioNumber = threadRow.peer_numio_number
         ? String(threadRow.peer_numio_number)
         : null;
-      const [contactsMap, peerFound] = await Promise.all([
+      const [contactsMap, peerFound, msgRows] = await Promise.all([
         fetchUserContactsMap(userId),
         peerNumioNumber ? findUserByNumioNumber(peerNumioNumber) : Promise.resolve(null),
+        storage.executeOnNode(
+          'site_data',
+          threadFound.nodeId,
+          'read',
+          (sql) => sql`
+            SELECT id, sender, body, deleted_for_all, created_at, attachment_id, call_meta
+            FROM messages
+            WHERE thread_id = ${threadId}
+            ORDER BY created_at ASC
+            LIMIT 1000
+          `
+        ) as Promise<DbRow[]>,
       ]);
       const peerNickname = peerNumioNumber ? (contactsMap.get(peerNumioNumber) ?? '') : '';
       const peerDisplay = peerFound?.row.display_name
@@ -3418,23 +3497,11 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const threadName = String(threadRow.name ?? '').trim();
       const peerName = peerNickname || peerDisplay || threadName || peerNumioNumber || 'محادثة';
 
-      const msgRows = (await storage.executeOnNode(
-        'site_data',
-        threadFound.nodeId,
-        'read',
-        (sql) => sql`
-          SELECT id, sender, body, deleted_for_all, created_at, attachment_id, call_meta
-          FROM messages
-          WHERE thread_id = ${threadId}
-          ORDER BY created_at ASC
-          LIMIT 1000
-        `
-      )) as DbRow[];
-
       const attIds = msgRows
         .map((m) => (m.attachment_id ? String(m.attachment_id) : ''))
         .filter(Boolean);
-      const attMap = await fetchAttachmentMetaMap(attIds);
+      const attMap =
+        attIds.length > 0 ? await fetchAttachmentMetaMap(attIds) : new Map<string, DbRow>();
 
       const archivedMessages = msgRows.map((m) => {
         const att = m.attachment_id ? attMap.get(String(m.attachment_id)) : undefined;
@@ -3468,38 +3535,43 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       };
       const threadTitle = `محادثة مع ${peerName}${peerNumioNumber && peerName !== peerNumioNumber ? ` (${peerNumioNumber})` : ''}`;
 
-      await archiveToPanelTrash({
-        ownerUserId: userId,
-        ownerNumioNumber,
-        ownerDisplayName,
-        itemType: 'thread',
-        title: threadTitle,
-        peerNumioNumber,
-        peerName,
-        payload: threadPayload,
-      });
-
-      const deletedRows = await storage.executeOnNode(
-        'site_data',
-        threadFound.nodeId,
-        'write',
-        (sql) => sql`
-          DELETE FROM threads
-          WHERE id = ${threadId} AND owner_user_id = ${userId}
-          RETURNING id
-        `
-      );
+      const [, deletedRows] = await Promise.all([
+        archiveToPanelTrash({
+          ownerUserId: userId,
+          ownerNumioNumber,
+          ownerDisplayName,
+          itemType: 'thread',
+          title: threadTitle,
+          peerNumioNumber,
+          peerName,
+          payload: threadPayload,
+        }),
+        storage.executeOnNode(
+          'site_data',
+          threadFound.nodeId,
+          'write',
+          (sql) => sql`
+            DELETE FROM threads
+            WHERE id = ${threadId} AND owner_user_id = ${userId}
+            RETURNING id
+          `
+        ),
+      ]);
       if (deletedRows.length === 0) {
         res.status(404).json({ error: 'المحادثة غير موجودة.' });
         return;
       }
-      await storage.getRegistry().markDeleted('site_data', 'thread', threadId).catch(() => {});
-      if (attIds.length > 0) {
-        await markViewOnceAttachmentsDeleted(attIds);
-        await moveAttachmentsToPanelIfUnreferenced(attIds);
-      }
 
       realtime.broadcastThreadDeleted({ userId, threadId });
+      runInBackground(
+        (async () => {
+          await storage.getRegistry().markDeleted('site_data', 'thread', threadId).catch(() => {});
+          if (attIds.length > 0) {
+            await markViewOnceAttachmentsDeleted(attIds);
+            await moveAttachmentsToPanelIfUnreferenced(attIds);
+          }
+        })()
+      );
       res.json({ ok: true });
     } catch (err) {
       handleDbError(res, err, 'تعذر حذف المحادثة.');
@@ -3527,19 +3599,21 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         const ownerNumioNumber = req.user!.numioNumber;
         const ownerDisplayName = req.user!.displayName || ownerNumioNumber;
 
-        const groupMembership = await getGroupMembership(threadId, userId);
+        const [groupMembership, preloadedThread] = await Promise.all([
+          getGroupMembership(threadId, userId),
+          findThreadById(threadId),
+        ]);
         if (groupMembership) {
-          const groupThread = await findThreadById(threadId);
-          if (!groupThread) {
+          if (!preloadedThread) {
             res.status(404).json({ error: 'المجموعة غير موجودة.' });
             return;
           }
           const gMsgRows = (await storage.executeOnNode(
             'site_data',
-            groupThread.nodeId,
+            preloadedThread.nodeId,
             'read',
             (sql) => sql`
-              SELECT m.id, m.sender_user_id, COALESCE(m.is_system, FALSE) AS is_system,
+              SELECT m.id, m.sender_user_id, m.attachment_id, COALESCE(m.is_system, FALSE) AS is_system,
                      t.pinned_message_id, gm_author.role AS author_role
               FROM messages m
               INNER JOIN threads t ON t.id = m.thread_id
@@ -3569,43 +3643,60 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
               res.status(403).json({ error: 'لا تملك صلاحية حذف هذه الرسالة لدى الجميع.' });
               return;
             }
-            const attIdRow = (await storage.executeOnNode(
-              'site_data',
-              groupThread.nodeId,
-              'read',
-              (sql) => sql`SELECT attachment_id FROM messages WHERE id = ${messageId} AND thread_id = ${threadId} LIMIT 1`
-            )) as DbRow[];
-            await storage.executeOnNode('site_data', groupThread.nodeId, 'write', (sql) => sql`
-              UPDATE messages
-              SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
-              WHERE id = ${messageId} AND thread_id = ${threadId}
-            `);
-            if (attIdRow[0]?.attachment_id) {
-              const deletedAttId = String(attIdRow[0].attachment_id);
-              await markViewOnceAttachmentsDeleted([deletedAttId]);
-              await moveAttachmentsToPanelIfUnreferenced([deletedAttId]);
-            }
-            const memberIds = await getGroupMemberIds(threadId);
-            if (String(gMsg.pinned_message_id ?? '') === messageId) {
-              await storage.executeOnNode('site_data', groupThread.nodeId, 'write', (sql) => sql`
-                UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}
-              `);
-              for (const uid of memberIds) {
-                realtime.broadcastPinChanged({ userId: uid, threadId, pinnedMessageId: null });
-              }
-            }
-            for (const uid of memberIds) {
-              realtime.broadcastMessageDeleted({
-                userId: uid,
-                threadId,
-                messageId,
-                mode: 'everyone',
-              });
-            }
+            const deletedAttId = gMsg.attachment_id ? String(gMsg.attachment_id) : '';
+            const wasPinned = String(gMsg.pinned_message_id ?? '') === messageId;
+            await storage.executeOnNode('site_data', preloadedThread.nodeId, 'write', (sql) =>
+              wasPinned
+                ? sql.transaction([
+                    sql`
+                      UPDATE messages
+                      SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
+                      WHERE id = ${messageId} AND thread_id = ${threadId}
+                    `,
+                    sql`UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}`,
+                  ])
+                : sql`
+                    UPDATE messages
+                    SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
+                    WHERE id = ${messageId} AND thread_id = ${threadId}
+                  `
+            );
+            runInBackground(
+              (async () => {
+                const tasks: Promise<unknown>[] = [
+                  getGroupMemberIds(threadId).then((memberIds) => {
+                    for (const uid of memberIds) {
+                      if (wasPinned) {
+                        realtime.broadcastPinChanged({
+                          userId: uid,
+                          threadId,
+                          pinnedMessageId: null,
+                        });
+                      }
+                      realtime.broadcastMessageDeleted({
+                        userId: uid,
+                        threadId,
+                        messageId,
+                        mode: 'everyone',
+                      });
+                    }
+                  }),
+                ];
+                if (deletedAttId) {
+                  tasks.push(
+                    (async () => {
+                      await markViewOnceAttachmentsDeleted([deletedAttId]);
+                      await moveAttachmentsToPanelIfUnreferenced([deletedAttId]);
+                    })()
+                  );
+                }
+                await Promise.all(tasks);
+              })()
+            );
             res.json({ ok: true, mode: 'everyone', messageId });
             return;
           }
-          await storage.executeOnNode('site_data', groupThread.nodeId, 'write', (sql) => sql`
+          await storage.executeOnNode('site_data', preloadedThread.nodeId, 'write', (sql) => sql`
             INSERT INTO group_message_deletions (message_id, user_id)
             VALUES (${messageId}, ${userId})
             ON CONFLICT (message_id, user_id) DO NOTHING
@@ -3620,7 +3711,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           return;
         }
 
-        const threadFound = await findThreadById(threadId);
+        const threadFound = preloadedThread;
         if (!threadFound || String(threadFound.row.owner_user_id) !== userId) {
           res.status(404).json({ error: 'الرسالة غير موجودة.' });
           return;
@@ -3712,20 +3803,39 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             return;
           }
 
-          await archiveMsg();
-          if (msgRow.attachment_id) {
-            await markViewOnceAttachmentsDeleted([String(msgRow.attachment_id)]);
-          }
-          await storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) => sql`
-            UPDATE messages
-            SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
-            WHERE id = ${messageId}
-          `);
+          const wasPinned = String(threadFound.row.pinned_message_id ?? '') === messageId;
+          const deletedAttId = msgRow.attachment_id ? String(msgRow.attachment_id) : '';
+          const [, , peerUpdatedRes] = await Promise.all([
+            archiveMsg(),
+            storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) =>
+              wasPinned
+                ? sql.transaction([
+                    sql`
+                      UPDATE messages
+                      SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
+                      WHERE id = ${messageId}
+                    `,
+                    sql`UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}`,
+                  ])
+                : sql`
+                    UPDATE messages
+                    SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW()
+                    WHERE id = ${messageId}
+                  `
+            ),
+            storage.queryAll(
+              'site_data',
+              (sql) => sql`
+                UPDATE messages
+                SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW(), is_read = TRUE
+                WHERE source_message_id = ${messageId}
+                RETURNING id, thread_id, user_id
+              `,
+              { strict: false, kind: 'write' }
+            ),
+          ]);
 
-          if (String(threadFound.row.pinned_message_id ?? '') === messageId) {
-            await storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) => sql`
-              UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}
-            `);
+          if (wasPinned) {
             realtime.broadcastPinChanged({
               userId,
               threadId,
@@ -3733,54 +3843,20 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             });
           }
 
-          const peerUpdatedRes = await storage.queryAll(
-            'site_data',
-            (sql) => sql`
-              UPDATE messages
-              SET body = '', attachment_id = NULL, deleted_for_all = TRUE, deleted_at = NOW(), is_read = TRUE
-              WHERE source_message_id = ${messageId}
-              RETURNING id, thread_id, user_id
-            `,
-            { strict: false, kind: 'write' }
+          const peerRows = peerUpdatedRes.results.flatMap((pr) =>
+            pr.value.map((pRow) => ({ nodeId: pr.nodeId, pRow }))
           );
-
-          for (const pr of peerUpdatedRes.results) {
-            for (const pRow of pr.value) {
-              const pUserId = String(pRow.user_id ?? '');
-              const pThreadId = String(pRow.thread_id ?? '');
-              const pMsgId = String(pRow.id ?? '');
-              if (!pUserId || !pThreadId || !pMsgId) continue;
-
-              const clearedPin = await storage.executeOnNode(
-                'site_data',
-                pr.nodeId,
-                'write',
-                (sql) => sql`
-                  UPDATE threads
-                  SET pinned_message_id = NULL
-                  WHERE id = ${pThreadId} AND pinned_message_id = ${pMsgId}
-                  RETURNING id
-                `
-              );
-              if (clearedPin.length > 0) {
-                realtime.broadcastPinChanged({
-                  userId: pUserId,
-                  threadId: pThreadId,
-                  pinnedMessageId: null,
-                });
-              }
-
-              realtime.broadcastMessageDeleted({
-                userId: pUserId,
-                threadId: pThreadId,
-                messageId: pMsgId,
-                mode: 'everyone',
-              });
-            }
-          }
-
-          if (msgRow.attachment_id) {
-            await moveAttachmentsToPanelIfUnreferenced([String(msgRow.attachment_id)]);
+          for (const { pRow } of peerRows) {
+            const pUserId = String(pRow.user_id ?? '');
+            const pThreadId = String(pRow.thread_id ?? '');
+            const pMsgId = String(pRow.id ?? '');
+            if (!pUserId || !pThreadId || !pMsgId) continue;
+            realtime.broadcastMessageDeleted({
+              userId: pUserId,
+              threadId: pThreadId,
+              messageId: pMsgId,
+              mode: 'everyone',
+            });
           }
 
           realtime.broadcastMessageDeleted({
@@ -3790,26 +3866,64 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             mode: 'everyone',
           });
 
+          runInBackground(
+            (async () => {
+              const tasks: Promise<unknown>[] = peerRows.map(async ({ nodeId, pRow }) => {
+                const pUserId = String(pRow.user_id ?? '');
+                const pThreadId = String(pRow.thread_id ?? '');
+                const pMsgId = String(pRow.id ?? '');
+                if (!pUserId || !pThreadId || !pMsgId) return;
+                const clearedPin = await storage.executeOnNode(
+                  'site_data',
+                  nodeId,
+                  'write',
+                  (sql) => sql`
+                    UPDATE threads
+                    SET pinned_message_id = NULL
+                    WHERE id = ${pThreadId} AND pinned_message_id = ${pMsgId}
+                    RETURNING id
+                  `
+                );
+                if (clearedPin.length > 0) {
+                  realtime.broadcastPinChanged({
+                    userId: pUserId,
+                    threadId: pThreadId,
+                    pinnedMessageId: null,
+                  });
+                }
+              });
+              if (deletedAttId) {
+                tasks.push(
+                  (async () => {
+                    await markViewOnceAttachmentsDeleted([deletedAttId]);
+                    await moveAttachmentsToPanelIfUnreferenced([deletedAttId]);
+                  })()
+                );
+              }
+              await Promise.all(tasks);
+            })()
+          );
+
           res.json({ ok: true, mode: 'everyone', messageId });
           return;
         }
 
         // Delete for me only
-        await archiveMsg();
-        if (msgRow.attachment_id) {
-          await markViewOnceAttachmentsDeleted([String(msgRow.attachment_id)]);
-        }
-        await storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) => sql`
-          DELETE FROM messages WHERE id = ${messageId} AND thread_id = ${threadId}
-        `);
-        if (msgRow.attachment_id) {
-          await moveAttachmentsToPanelIfUnreferenced([String(msgRow.attachment_id)]);
-        }
+        const wasPinned = String(threadFound.row.pinned_message_id ?? '') === messageId;
+        const deletedAttId = msgRow.attachment_id ? String(msgRow.attachment_id) : '';
+        await Promise.all([
+          archiveMsg(),
+          storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) =>
+            wasPinned
+              ? sql.transaction([
+                  sql`DELETE FROM messages WHERE id = ${messageId} AND thread_id = ${threadId}`,
+                  sql`UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}`,
+                ])
+              : sql`DELETE FROM messages WHERE id = ${messageId} AND thread_id = ${threadId}`
+          ),
+        ]);
 
-        if (String(threadFound.row.pinned_message_id ?? '') === messageId) {
-          await storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) => sql`
-            UPDATE threads SET pinned_message_id = NULL WHERE id = ${threadId}
-          `);
+        if (wasPinned) {
           realtime.broadcastPinChanged({
             userId,
             threadId,
@@ -3822,6 +3936,15 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           messageId,
           mode: 'me',
         });
+
+        if (deletedAttId) {
+          runInBackground(
+            (async () => {
+              await markViewOnceAttachmentsDeleted([deletedAttId]);
+              await moveAttachmentsToPanelIfUnreferenced([deletedAttId]);
+            })()
+          );
+        }
 
         res.json({ ok: true, mode: 'me', messageId });
       } catch (err) {
@@ -5397,27 +5520,38 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         `,
         { strict: false, kind: 'write' }
       );
-      for (const rs of updatedRes.results) {
-        for (const r of rs.value) {
-          const uid = r.user_id ? String(r.user_id) : '';
-          const tid = String(r.thread_id ?? '');
-          const mid = String(r.id ?? '');
-          await storage.executeOnNode('site_data', rs.nodeId, 'write', (sql) => sql`
-            UPDATE threads SET pinned_message_id = NULL WHERE id = ${tid} AND pinned_message_id = ${mid}
-          `);
-          if (uid) {
-            realtime.broadcastMessageDeleted({ userId: uid, threadId: tid, messageId: mid, mode: 'everyone' });
-          }
+      const updatedRows = updatedRes.results.flatMap((rs) =>
+        rs.value.map((r) => ({ nodeId: rs.nodeId, r }))
+      );
+      for (const { r } of updatedRows) {
+        const uid = r.user_id ? String(r.user_id) : '';
+        const tid = String(r.thread_id ?? '');
+        const mid = String(r.id ?? '');
+        if (uid) {
+          realtime.broadcastMessageDeleted({ userId: uid, threadId: tid, messageId: mid, mode: 'everyone' });
         }
       }
-      if (deletedAttIds.length > 0) {
-        await moveAttachmentsToPanelIfUnreferenced(deletedAttIds);
-      }
-      await writeAdminAuditLog({
-        actorLabel: adminActorLabel(req),
-        action: 'حذف رسالة (إشراف)',
-        target: messageId,
-      });
+      const actorLabel = adminActorLabel(req);
+      runInBackground(
+        (async () => {
+          await Promise.all([
+            ...updatedRows.map(({ nodeId, r }) =>
+              storage.executeOnNode('site_data', nodeId, 'write', (sql) => sql`
+                UPDATE threads SET pinned_message_id = NULL
+                WHERE id = ${String(r.thread_id ?? '')} AND pinned_message_id = ${String(r.id ?? '')}
+              `)
+            ),
+            ...(deletedAttIds.length > 0
+              ? [moveAttachmentsToPanelIfUnreferenced(deletedAttIds)]
+              : []),
+            writeAdminAuditLog({
+              actorLabel,
+              action: 'حذف رسالة (إشراف)',
+              target: messageId,
+            }),
+          ]);
+        })()
+      );
       res.json({ ok: true });
     } catch (err) {
       handleDbError(res, err, 'تعذر حذف الرسالة.');
@@ -5522,17 +5656,34 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         if (deleted.length > 0 && deleted[0].owner_user_id) {
           realtime.broadcastThreadDeleted({ userId: String(deleted[0].owner_user_id), threadId });
         }
-        await storage.getRegistry().markDeleted('site_data', Boolean(found.row.is_group) ? 'group' : 'thread', threadId).catch(() => {});
-        if (deletedAttIds.length > 0) {
-          await markViewOnceAttachmentsDeleted(deletedAttIds);
-          await moveAttachmentsToPanelIfUnreferenced(deletedAttIds);
-        }
+        const actorLabel = adminActorLabel(req);
+        runInBackground(
+          (async () => {
+            await Promise.all([
+              storage.getRegistry().markDeleted('site_data', Boolean(found.row.is_group) ? 'group' : 'thread', threadId).catch(() => {}),
+              deletedAttIds.length > 0
+                ? (async () => {
+                    await markViewOnceAttachmentsDeleted(deletedAttIds);
+                    await moveAttachmentsToPanelIfUnreferenced(deletedAttIds);
+                  })()
+                : Promise.resolve(),
+              writeAdminAuditLog({
+                actorLabel,
+                action: 'حذف محادثة (إشراف)',
+                target: threadId,
+              }),
+            ]);
+          })()
+        );
+      } else {
+        runInBackground(
+          writeAdminAuditLog({
+            actorLabel: adminActorLabel(req),
+            action: 'حذف محادثة (إشراف)',
+            target: threadId,
+          })
+        );
       }
-      await writeAdminAuditLog({
-        actorLabel: adminActorLabel(req),
-        action: 'حذف محادثة (إشراف)',
-        target: threadId,
-      });
       res.json({ ok: true });
     } catch (err) {
       handleDbError(res, err, 'تعذر حذف المحادثة.');
@@ -6201,17 +6352,21 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         return;
       }
       const deletedRow = hit.value[0] as DbRow;
-      await storage.getRegistry().markDeleted('panel_data', 'admin_trash', id).catch(() => {});
-      await cleanupPanelAttachmentsByTrashPayloads([
-        deletedRow.payload as Record<string, unknown> | null | undefined,
-      ]).catch(() => {});
-
-      await writeAdminAuditLog({
-        actorLabel: adminActorLabel(req),
-        action: 'حذف نهائي من المهملات',
-        target: String(deletedRow.owner_numio_number ?? id),
-        details: `نوع العنصر: ${String(deletedRow.item_type ?? '')}`,
-      });
+      const actorLabel = adminActorLabel(req);
+      runInBackground(
+        Promise.all([
+          storage.getRegistry().markDeleted('panel_data', 'admin_trash', id).catch(() => {}),
+          cleanupPanelAttachmentsByTrashPayloads([
+            deletedRow.payload as Record<string, unknown> | null | undefined,
+          ]).catch(() => {}),
+          writeAdminAuditLog({
+            actorLabel,
+            action: 'حذف نهائي من المهملات',
+            target: String(deletedRow.owner_numio_number ?? id),
+            details: `نوع العنصر: ${String(deletedRow.item_type ?? '')}`,
+          }),
+        ])
+      );
       res.json({ ok: true });
     } catch (err) {
       handleDbError(res, err, 'تعذر حذف العنصر نهائياً.');
@@ -6260,23 +6415,26 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         const deletedPayloads = delRes.results.flatMap((r) =>
           r.value.map((row) => row.payload as Record<string, unknown> | null | undefined)
         );
-        await Promise.all(
-          deletedIds.map((id) =>
-            storage.getRegistry().markDeleted('panel_data', 'admin_trash', id).catch(() => {})
-          )
+        const actorLabel = adminActorLabel(req);
+        runInBackground(
+          Promise.all([
+            ...deletedIds.map((id) =>
+              storage.getRegistry().markDeleted('panel_data', 'admin_trash', id).catch(() => {})
+            ),
+            cleanupPanelAttachmentsByTrashPayloads(deletedPayloads).catch(() => {}),
+            writeAdminAuditLog({
+              actorLabel,
+              action:
+                typeFilter === 'call'
+                  ? 'إفراغ سجل المكالمات المحذوفة لمستخدم'
+                  : typeFilter === 'message'
+                    ? 'إفراغ الرسائل المحذوفة لمستخدم'
+                    : 'تفريغ مهملات مستخدم',
+              target: ownerNum,
+              details: `عدد العناصر المحذوفة نهائياً: ${deletedIds.length}`,
+            }),
+          ])
         );
-        await cleanupPanelAttachmentsByTrashPayloads(deletedPayloads).catch(() => {});
-        await writeAdminAuditLog({
-          actorLabel: adminActorLabel(req),
-          action:
-            typeFilter === 'call'
-              ? 'إفراغ سجل المكالمات المحذوفة لمستخدم'
-              : typeFilter === 'message'
-                ? 'إفراغ الرسائل المحذوفة لمستخدم'
-                : 'تفريغ مهملات مستخدم',
-          target: ownerNum,
-          details: `عدد العناصر المحذوفة نهائياً: ${deletedIds.length}`,
-        });
         res.json({ ok: true, deletedCount: deletedIds.length });
         return;
       }

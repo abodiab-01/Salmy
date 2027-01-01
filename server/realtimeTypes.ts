@@ -80,4 +80,6 @@ export interface RealtimeHub {
   }) => void;
   disconnectUser: (userId: string) => void;
   getOnlineUserCount: () => number;
+  /** Runs non-critical post-commit tasks (cleanup, audit logs, fan-out) after response without blocking latency */
+  scheduleBackground?: (task: Promise<unknown>) => void;
 }

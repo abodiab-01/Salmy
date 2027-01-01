@@ -6,6 +6,7 @@ import {
   Check,
   CheckCheck,
   ClipboardPaste,
+  Clock,
   Copy,
   Lock,
   LogOut,
@@ -111,6 +112,7 @@ import { GroupsHubModal } from './GroupsHubModal';
 import { GroupInfoModal } from './GroupInfoModal';
 import { GroupInvitePreviewModal } from './GroupInvitePreviewModal';
 import { SecurityNotesModal } from './SecurityNotesModal';
+import { FeedView } from './FeedView';
 import { formatLastSeen } from '../lib/presence';
 import { tx as txGlobal, useLanguage } from '../lib/i18n';
 
@@ -2103,25 +2105,76 @@ export function NumioAppShell({
   const handleSendMessage = useCallback(
     async (rawText: string) => {
       const text = rawText.trim();
-      if (!text || !activeThread || sending) return;
+      if (!text || !activeThread) return;
 
       const targetId = activeThread.id;
+      const isGroupTarget = Boolean(activeThread.isGroup);
+      const tempId = `pending-${crypto.randomUUID()}`;
+      const nowIso = new Date().toISOString();
+      const timeLabel = (() => {
+        try {
+          return new Date().toLocaleTimeString(lang === 'en' ? 'en-US' : 'ar-EG', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+        } catch {
+          return '';
+        }
+      })();
+      const optimisticMsg: ApiMessage = {
+        id: tempId,
+        sender: 'me',
+        text,
+        time: timeLabel,
+        read: false,
+        createdAt: nowIso,
+        pending: true,
+        ...(isGroupTarget
+          ? {
+              senderUserId: user.id,
+              senderNumioNumber: user.numioNumber,
+              senderName: user.displayName || user.numioNumber,
+              senderIsVerified: Boolean(user.isVerified),
+            }
+          : {}),
+      };
+
       stopTypingForPeer();
-      setSending(true);
       setSendError('');
       setUnreadDividerMsgId(null);
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === targetId ? { ...t, messages: [...t.messages, optimisticMsg] } : t
+        )
+      );
+
       try {
         const saved: ApiMessage = await sendThreadMessage(token, targetId, text);
-        appendMessageToThread(targetId, saved);
+        setThreads((prev) =>
+          prev.map((t) => {
+            if (t.id !== targetId) return t;
+            if (t.messages.some((m) => m.id === saved.id)) {
+              return { ...t, messages: t.messages.filter((m) => m.id !== tempId) };
+            }
+            const idx = t.messages.findIndex((m) => m.id === tempId);
+            if (idx === -1) return { ...t, messages: [...t.messages, saved] };
+            const nextMessages = [...t.messages];
+            nextMessages[idx] = saved;
+            return { ...t, messages: nextMessages };
+          })
+        );
         playMessageSent();
       } catch (err) {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === targetId ? { ...t, messages: t.messages.filter((m) => m.id !== tempId) } : t
+          )
+        );
         setSendError(err instanceof ApiError ? err.message : tx('تعذر إرسال الرسالة.', 'Could not send message.'));
         throw err;
-      } finally {
-        setSending(false);
       }
     },
-    [activeThread, sending, stopTypingForPeer, token, tx]
+    [activeThread, lang, stopTypingForPeer, token, tx, user.displayName, user.id, user.isVerified, user.numioNumber]
   );
 
   const readOutgoingBlobAsBase64 = (blob: Blob): Promise<string> =>
@@ -2454,6 +2507,17 @@ export function NumioAppShell({
         const withoutDup = prev.filter((c) => c.numioNumber !== created.numioNumber);
         return [created, ...withoutDup];
       });
+      setThreads((prev) =>
+        prev.map((t) =>
+          !t.isGroup && t.peerNumioNumber === created.numioNumber
+            ? {
+                ...t,
+                name: created.nickname,
+                initials: created.nickname.trim().slice(0, 1) || t.initials,
+              }
+            : t
+        )
+      );
       setNewContactNumber('');
       setNewContactName('');
       setQrScannedNote(false);
@@ -2481,12 +2545,14 @@ export function NumioAppShell({
 
   const handleDeleteContact = async (contactId: string) => {
     setContactsError('');
+    const prevContacts = contacts;
+    setContacts((prev) => prev.filter((c) => c.id !== contactId));
+    setDeleteContactTarget(null);
     try {
       await deleteContact(token, contactId);
-      setContacts((prev) => prev.filter((c) => c.id !== contactId));
-      setDeleteContactTarget(null);
       void loadThreads(activeThreadId ?? undefined, true);
     } catch (err) {
+      setContacts(prevContacts);
       setContactsError(
         err instanceof ApiError ? err.message : tx('تعذر حذف جهة الاتصال.', 'Could not delete contact.')
       );
@@ -2495,19 +2561,23 @@ export function NumioAppShell({
 
   const handleConfirmDeleteThread = async () => {
     if (!deleteThreadTarget || deletingThread) return;
+    const targetId = deleteThreadTarget.id;
+    const prevThreads = threads;
+    const prevActiveId = activeThreadId;
     setDeletingThread(true);
     setSendError('');
+    setDeleteThreadTarget(null);
+    setMobileThreadOpen(false);
+    setThreads((prev) => {
+      const next = prev.filter((t) => t.id !== targetId);
+      setActiveThreadId((curr) => (curr === targetId ? next[0]?.id ?? null : curr));
+      return next;
+    });
     try {
-      const targetId = deleteThreadTarget.id;
       await deleteThread(token, targetId);
-      setThreads((prev) => {
-        const next = prev.filter((t) => t.id !== targetId);
-        setActiveThreadId((curr) => (curr === targetId ? next[0]?.id ?? null : curr));
-        return next;
-      });
-      setDeleteThreadTarget(null);
-      setMobileThreadOpen(false);
     } catch (err) {
+      setThreads(prevThreads);
+      setActiveThreadId(prevActiveId);
       setSendError(
         err instanceof ApiError ? err.message : tx('تعذر حذف المحادثة.', 'Could not delete chat.')
       );
@@ -2518,15 +2588,17 @@ export function NumioAppShell({
 
   const handleExecuteDeleteMessage = async (scope: 'me' | 'everyone') => {
     if (!deleteMsgTarget || deletingMsg) return;
+    const { threadId, message } = deleteMsgTarget;
+    const prevThreads = threads;
     setDeletingMsg(true);
     setSendError('');
+    setDeleteMsgTarget(null);
+    setSelectedMsgActionsId(null);
+    handleRealtimeMessageDeleted({ threadId, messageId: message.id, mode: scope });
     try {
-      const { threadId, message } = deleteMsgTarget;
       await deleteMessage(token, threadId, message.id, scope);
-      handleRealtimeMessageDeleted({ threadId, messageId: message.id, mode: scope });
-      setDeleteMsgTarget(null);
-      setSelectedMsgActionsId(null);
     } catch (err) {
+      setThreads(prevThreads);
       setSendError(
         err instanceof ApiError ? err.message : tx('تعذر حذف الرسالة.', 'Could not delete message.')
       );
@@ -4100,7 +4172,12 @@ export function NumioAppShell({
                                   <span>{msg.time}</span>
                                   {isMe &&
                                     !isDeleted &&
-                                    (msg.read ? (
+                                    (msg.pending ? (
+                                      <Clock
+                                        className="h-3 w-3 text-[#94A3B8]"
+                                        aria-label={tx('جاري الإرسال...', 'Sending...')}
+                                      />
+                                    ) : msg.read ? (
                                       <CheckCheck
                                         className="h-3.5 w-3.5 text-[#1D63ED]"
                                         aria-label={tx('تمت القراءة', 'Read')}
@@ -4431,23 +4508,8 @@ export function NumioAppShell({
           />
         )}
 
-        {/* FEED TAB — Placeholder only (no features yet) */}
-        {activeTab === 'feed' && (
-          <div className="flex h-full min-h-0 w-full flex-col items-center justify-center bg-[#F6F8FB] px-6 text-center dark:bg-[#080B12]">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#E2E8F0] bg-white text-[#1D63ED] dark:border-white/10 dark:bg-white/[0.05] dark:text-[#60A5FA]">
-              <Newspaper className="h-6 w-6" strokeWidth={1.75} aria-hidden="true" />
-            </div>
-            <h2 className="mt-4 text-[17px] font-bold text-[#080B12] dark:text-white">
-              {tx('المستجدات', 'Feed')}
-            </h2>
-            <p className="mt-1.5 max-w-[300px] text-[13px] leading-relaxed text-[#64748B] dark:text-[#94A3B8]">
-              {tx(
-                'سيتم إضافة المستجدات هنا قريباً.',
-                'Updates and posts will appear here soon.'
-              )}
-            </p>
-          </div>
-        )}
+        {/* FEED TAB — Updates with Search, +, expiring text/image/video posts, reactions & comments */}
+        {activeTab === 'feed' && <FeedView token={token} onNotify={showActionToast} />}
 
         {/* ACCOUNT TAB — Modernized Profile, Protection Checklist & Settings */}
         {activeTab === 'account' && (

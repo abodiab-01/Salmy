@@ -106,6 +106,15 @@ const workerRealtimeHub: RealtimeHub = {
   disconnectUser: (userId) => {
     dispatchRealtimeEvent({ action: 'disconnectUser', userId });
   },
+  scheduleBackground: (task) => {
+    const safeTask = task.then(() => undefined).catch((err) => {
+      console.error('Background task failed:', err instanceof Error ? err.message : err);
+    });
+    const store = realtimeContext.getStore();
+    if (store) {
+      store.ctx.waitUntil(safeTask);
+    }
+  },
 };
 
 const app = createExpressApp(workerRealtimeHub);

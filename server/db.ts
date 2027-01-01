@@ -629,6 +629,45 @@ async function initSiteNodeSchema(sql: NeonQueryFunction<false, false>): Promise
     sql`CREATE INDEX IF NOT EXISTS call_logs_created_idx ON call_logs(created_at DESC)`,
     sql`CREATE INDEX IF NOT EXISTS call_logs_caller_idx ON call_logs(caller_user_id, created_at DESC)`,
     sql`CREATE INDEX IF NOT EXISTS call_logs_callee_idx ON call_logs(callee_user_id, created_at DESC)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS feed_posts (
+        id UUID PRIMARY KEY,
+        author_user_id UUID NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        media_kind TEXT CHECK (media_kind IN ('image', 'video')),
+        media_mime_type TEXT,
+        media_file_name TEXT,
+        media_size_bytes INT,
+        media_object_id TEXT,
+        media_shard_id TEXT,
+        media_base64 TEXT,
+        duration_minutes INT NOT NULL CHECK (duration_minutes >= 1 AND duration_minutes <= 20160),
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`CREATE INDEX IF NOT EXISTS feed_posts_expires_at_idx ON feed_posts(expires_at)`,
+    sql`CREATE INDEX IF NOT EXISTS feed_posts_created_at_idx ON feed_posts(created_at DESC)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS feed_reactions (
+        post_id UUID NOT NULL,
+        user_id UUID NOT NULL,
+        emoji TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (post_id, user_id)
+      )
+    `,
+    sql`CREATE INDEX IF NOT EXISTS feed_reactions_post_idx ON feed_reactions(post_id)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS feed_comments (
+        id UUID PRIMARY KEY,
+        post_id UUID NOT NULL,
+        author_user_id UUID NOT NULL,
+        body TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`CREATE INDEX IF NOT EXISTS feed_comments_post_idx ON feed_comments(post_id, created_at ASC)`,
   ]);
 }
 

@@ -76,6 +76,7 @@ export interface ApiMessage {
   senderIsVerified?: boolean;
   isSystem?: boolean;
   /** Client-only optimistic upload metadata while sending attachments/messages */
+  pending?: boolean;
   uploadState?: 'uploading' | 'error';
   uploadProgress?: number;
   localPreviewUrl?: string | null;
@@ -1852,4 +1853,151 @@ export async function fetchAdminShardRegistry(
     headers: buildAuthHeaders(token),
   });
 }
+
+// ---------- Feed / Updates (المستجدات) ----------
+
+export const MIN_FEED_DURATION_MINUTES = 1;
+export const MAX_FEED_DURATION_MINUTES = 14 * 24 * 60; // 20,160 minutes (14 days)
+export const FEED_REACTION_EMOJIS = ['❤️', '👍', '🔥', '😂', '😮', '👏'] as const;
+
+export interface ApiFeedAuthor {
+  id: string;
+  numioNumber: string;
+  displayName: string;
+  initials: string;
+  isVerified: boolean;
+  isNamedAccount: boolean;
+  avatarUrl: string | null;
+  isMe: boolean;
+}
+
+export interface ApiFeedMedia {
+  kind: 'image' | 'video';
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+  url: string;
+}
+
+export interface ApiFeedPost {
+  id: string;
+  text: string;
+  media: ApiFeedMedia | null;
+  durationMinutes: number;
+  expiresAt: string;
+  createdAt: string;
+  author: ApiFeedAuthor;
+  reactionCounts: Record<string, number>;
+  totalReactions: number;
+  myReaction: string | null;
+  commentsCount: number;
+}
+
+export interface ApiFeedComment {
+  id: string;
+  postId: string;
+  text: string;
+  createdAt: string;
+  canDelete: boolean;
+  author: ApiFeedAuthor;
+}
+
+export async function fetchFeedPosts(
+  token: string,
+  search?: string,
+  limit = 50
+): Promise<ApiFeedPost[]> {
+  const qs = new URLSearchParams();
+  if (search && search.trim()) qs.set('search', search.trim());
+  qs.set('limit', String(limit));
+  const data = await requestJson<{ posts: ApiFeedPost[] }>(`/api/feed/posts?${qs.toString()}`, {
+    headers: buildAuthHeaders(token),
+  });
+  return data.posts ?? [];
+}
+
+export async function createFeedPost(
+  token: string,
+  payload: {
+    text?: string;
+    durationMinutes: number;
+    media?: {
+      kind: 'image' | 'video';
+      fileName: string;
+      mimeType: string;
+      dataBase64: string;
+    } | null;
+  }
+): Promise<ApiFeedPost> {
+  const data = await requestJson<{ post: ApiFeedPost }>('/api/feed/posts', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify(payload),
+  });
+  return data.post;
+}
+
+export async function deleteFeedPost(token: string, postId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/feed/posts/${encodeURIComponent(postId)}`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function toggleFeedReaction(
+  token: string,
+  postId: string,
+  emoji: string
+): Promise<{
+  reactionCounts: Record<string, number>;
+  totalReactions: number;
+  myReaction: string | null;
+}> {
+  return requestJson(`/api/feed/posts/${encodeURIComponent(postId)}/react`, {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify({ emoji }),
+  });
+}
+
+export async function fetchFeedComments(token: string, postId: string): Promise<ApiFeedComment[]> {
+  const data = await requestJson<{ comments: ApiFeedComment[] }>(
+    `/api/feed/posts/${encodeURIComponent(postId)}/comments`,
+    {
+      headers: buildAuthHeaders(token),
+    }
+  );
+  return data.comments ?? [];
+}
+
+export async function addFeedComment(
+  token: string,
+  postId: string,
+  text: string
+): Promise<ApiFeedComment> {
+  const data = await requestJson<{ comment: ApiFeedComment }>(
+    `/api/feed/posts/${encodeURIComponent(postId)}/comments`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(token),
+      body: JSON.stringify({ text }),
+    }
+  );
+  return data.comment;
+}
+
+export async function deleteFeedComment(
+  token: string,
+  postId: string,
+  commentId: string
+): Promise<void> {
+  await requestJson<{ ok: boolean }>(
+    `/api/feed/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}`,
+    {
+      method: 'DELETE',
+      headers: buildAuthHeaders(token),
+    }
+  );
+}
+
 
