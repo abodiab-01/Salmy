@@ -311,6 +311,170 @@ export async function isBlockedBetween(
   return { aBlockedB, bBlockedA };
 }
 
+export interface UserPrivacySnapshot {
+  userId: string;
+  numioNumber: string;
+  lastSeenAt: string | null;
+  whoCanSeeOnline: 'nobody' | 'contacts' | 'everyone';
+  whoCanSeeLastSeen: 'nobody' | 'contacts' | 'everyone';
+  whoCanSeeTyping: 'nobody' | 'contacts' | 'everyone';
+  whoCanSeeFeed: 'nobody' | 'contacts' | 'everyone';
+}
+
+function normPrivacy(val: unknown): 'nobody' | 'contacts' | 'everyone' {
+  if (val === 'nobody' || val === 'contacts' || val === 'everyone') return val;
+  return 'everyone';
+}
+
+export function canSeeByReciprocalRule(params: {
+  viewerSetting: 'nobody' | 'contacts' | 'everyone';
+  targetSetting: 'nobody' | 'contacts' | 'everyone';
+  viewerSavedTarget: boolean;
+  targetSavedViewer: boolean;
+}): boolean {
+  const { viewerSetting, targetSetting, viewerSavedTarget, targetSavedViewer } = params;
+  if (viewerSetting === 'nobody' || targetSetting === 'nobody') return false;
+  if (targetSetting === 'contacts' && !targetSavedViewer) return false;
+  if (viewerSetting === 'contacts' && !viewerSavedTarget) return false;
+  return true;
+}
+
+/**
+ * Fetches privacy settings for viewer + target peers AND mutual saved-contact edges
+ * in a single parallel batch (2 scatter-gather queries total across shards).
+ */
+export async function fetchReciprocalPrivacyContext(
+  viewerId: string,
+  peerIds: string[]
+): Promise<{
+  viewer: UserPrivacySnapshot | null;
+  peers: Map<string, UserPrivacySnapshot>;
+  viewerSavedPeerIds: Set<string>;
+  peerSavedViewerIds: Set<string>;
+}> {
+  const uniquePeers = Array.from(new Set(peerIds.filter((id) => Boolean(id) && id !== viewerId)));
+  const allUserIds = Array.from(new Set([viewerId, ...uniquePeers]));
+  const peers = new Map<string, UserPrivacySnapshot>();
+  const viewerSavedPeerIds = new Set<string>();
+  const peerSavedViewerIds = new Set<string>();
+
+  if (allUserIds.length === 0) {
+    return { viewer: null, peers, viewerSavedPeerIds, peerSavedViewerIds };
+  }
+
+  const storage = getStorageManager();
+  await ensureSchema();
+
+  const [usersRes, contactsRes] = await Promise.all([
+    storage.queryAll(
+      'site_data',
+      (sql) => sql`
+        SELECT id, numio_number, last_seen_at,
+               who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed
+        FROM users
+        WHERE id = ANY(${allUserIds}::uuid[])
+      `,
+      { strict: false }
+    ),
+    uniquePeers.length > 0
+      ? storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT owner_user_id, contact_user_id, contact_numio_number
+            FROM contacts
+            WHERE owner_user_id = ${viewerId}
+               OR owner_user_id = ANY(${uniquePeers}::uuid[])
+          `,
+          { strict: false }
+        )
+      : Promise.resolve({ results: [] as Array<{ nodeId: string; value: DbRow[] }> }),
+  ]);
+
+  let viewer: UserPrivacySnapshot | null = null;
+  const userIdByNumber = new Map<string, string>();
+  for (const r of usersRes.results) {
+    for (const row of r.value) {
+      const uid = String(row.id ?? '');
+      if (!uid) continue;
+      const numioNumber = String(row.numio_number ?? '');
+      const lastSeenAt = row.last_seen_at
+        ? (() => {
+            const d = new Date(String(row.last_seen_at));
+            return Number.isNaN(d.getTime()) ? null : d.toISOString();
+          })()
+        : null;
+      const snap: UserPrivacySnapshot = {
+        userId: uid,
+        numioNumber,
+        lastSeenAt,
+        whoCanSeeOnline: normPrivacy(row.who_can_see_online),
+        whoCanSeeLastSeen: normPrivacy(row.who_can_see_last_seen),
+        whoCanSeeTyping: normPrivacy(row.who_can_see_typing),
+        whoCanSeeFeed: normPrivacy(row.who_can_see_feed),
+      };
+      if (numioNumber) userIdByNumber.set(numioNumber, uid);
+      if (uid === viewerId) {
+        viewer = snap;
+      } else {
+        peers.set(uid, snap);
+      }
+    }
+  }
+
+  const viewerNumber = viewer?.numioNumber ?? '';
+  const peerIdSet = new Set(uniquePeers);
+  for (const r of contactsRes.results) {
+    for (const row of r.value) {
+      const ownerId = String(row.owner_user_id ?? '');
+      const contactUid = row.contact_user_id ? String(row.contact_user_id) : '';
+      const contactNum = row.contact_numio_number ? String(row.contact_numio_number) : '';
+      const resolvedContactId = contactUid || (contactNum ? userIdByNumber.get(contactNum) ?? '' : '');
+
+      if (ownerId === viewerId && resolvedContactId && peerIdSet.has(resolvedContactId)) {
+        viewerSavedPeerIds.add(resolvedContactId);
+      } else if (
+        peerIdSet.has(ownerId) &&
+        (contactUid === viewerId || (viewerNumber && contactNum === viewerNumber))
+      ) {
+        peerSavedViewerIds.add(ownerId);
+      }
+    }
+  }
+
+  return { viewer, peers, viewerSavedPeerIds, peerSavedViewerIds };
+}
+
+/**
+ * Returns peer user IDs that share a thread or saved contact relationship with `userId`.
+ */
+export async function getRelatedPeerIdsForUser(userId: string): Promise<string[]> {
+  const storage = getStorageManager();
+  await ensureSchema();
+  const { results } = await storage.queryAll(
+    'site_data',
+    (sql) => sql`
+      SELECT DISTINCT peer_id FROM (
+        SELECT peer_user_id AS peer_id FROM threads WHERE owner_user_id = ${userId} AND peer_user_id IS NOT NULL
+        UNION
+        SELECT owner_user_id AS peer_id FROM threads WHERE peer_user_id = ${userId} AND owner_user_id IS NOT NULL
+        UNION
+        SELECT contact_user_id AS peer_id FROM contacts WHERE owner_user_id = ${userId} AND contact_user_id IS NOT NULL
+        UNION
+        SELECT owner_user_id AS peer_id FROM contacts WHERE contact_user_id = ${userId} AND owner_user_id IS NOT NULL
+      ) rel
+      WHERE peer_id <> ${userId}
+    `,
+    { strict: false }
+  );
+  const set = new Set<string>();
+  for (const res of results) {
+    for (const r of res.value) {
+      if (r.peer_id) set.add(String(r.peer_id));
+    }
+  }
+  return Array.from(set);
+}
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**

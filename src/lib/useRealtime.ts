@@ -189,7 +189,14 @@ export function useRealtime({
             for (const [k, v] of Object.entries(data.lastSeenByPeerId as Record<string, unknown>)) {
               if (typeof v === 'string' && v) incoming[k] = v;
             }
-            setLastSeenMap((prev) => ({ ...prev, ...incoming }));
+            setLastSeenMap(incoming);
+          }
+          return;
+        }
+
+        if (type === 'presence:refresh_required') {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'presence:sync' }));
           }
           return;
         }

@@ -12,7 +12,13 @@ import {
 } from './db.ts';
 import type { RealtimeHub } from './realtimeTypes.ts';
 import { ShardUnavailableError } from './sharding/databaseManager.ts';
-import { fetchUsersMapByIds, getStorageUnavailableMessage, type DbRow } from './storageRepo.ts';
+import {
+  canSeeByReciprocalRule,
+  fetchReciprocalPrivacyContext,
+  fetchUsersMapByIds,
+  getStorageUnavailableMessage,
+  type DbRow,
+} from './storageRepo.ts';
 
 export const MIN_FEED_DURATION_MINUTES = 1;
 export const MAX_FEED_DURATION_MINUTES = 14 * 24 * 60; // 20,160 minutes (14 days)
@@ -275,6 +281,19 @@ async function findActiveFeedPost(
   return { nodeId, row, expired: Boolean(row.is_expired) };
 }
 
+async function canViewerAccessFeedAuthor(viewerId: string, authorId: string): Promise<boolean> {
+  if (!viewerId || !authorId) return false;
+  if (viewerId === authorId) return true;
+  const ctx = await fetchReciprocalPrivacyContext(viewerId, [authorId]);
+  const peerSnap = ctx.peers.get(authorId);
+  return canSeeByReciprocalRule({
+    viewerSetting: ctx.viewer?.whoCanSeeFeed ?? 'everyone',
+    targetSetting: peerSnap?.whoCanSeeFeed ?? 'everyone',
+    viewerSavedTarget: ctx.viewerSavedPeerIds.has(authorId),
+    targetSavedViewer: ctx.peerSavedViewerIds.has(authorId),
+  });
+}
+
 export function registerFeedRoutes(
   app: Express,
   realtime: RealtimeHub,
@@ -332,13 +351,40 @@ export function registerFeedRoutes(
         (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
       );
 
-      const postIds = rawPosts.map((p) => String(p.id));
+      const currentUserId = req.user!.id;
       const authorIds = Array.from(
         new Set(rawPosts.map((p) => String(p.author_user_id ?? '')).filter(Boolean))
       );
 
+      // Apply strict reciprocal feed privacy before fetching reactions/comments
+      const privacyCtx = await fetchReciprocalPrivacyContext(currentUserId, authorIds);
+      const viewerFeedSetting = privacyCtx.viewer?.whoCanSeeFeed ?? 'everyone';
+      const visiblePosts = rawPosts.filter((p) => {
+        const authorId = String(p.author_user_id ?? '');
+        if (!authorId) return false;
+        if (authorId === currentUserId) return true;
+        if (viewerFeedSetting === 'nobody') return false;
+        const peerSnap = privacyCtx.peers.get(authorId);
+        return canSeeByReciprocalRule({
+          viewerSetting: viewerFeedSetting,
+          targetSetting: peerSnap?.whoCanSeeFeed ?? 'everyone',
+          viewerSavedTarget: privacyCtx.viewerSavedPeerIds.has(authorId),
+          targetSavedViewer: privacyCtx.peerSavedViewerIds.has(authorId),
+        });
+      });
+
+      if (visiblePosts.length === 0) {
+        res.json({ posts: [] });
+        return;
+      }
+
+      const postIds = visiblePosts.map((p) => String(p.id));
+      const visibleAuthorIds = Array.from(
+        new Set(visiblePosts.map((p) => String(p.author_user_id ?? '')).filter(Boolean))
+      );
+
       const [usersMap, reactionsRes, commentCountsRes] = await Promise.all([
-        fetchUsersMapByIds(authorIds),
+        fetchUsersMapByIds(visibleAuthorIds),
         storage.queryAll(
           'site_data',
           (sql) => sql`
@@ -375,7 +421,6 @@ export function registerFeedRoutes(
       const reactionCountsMap = new Map<string, Record<string, number>>();
       const myReactionMap = new Map<string, string>();
       const totalReactionsMap = new Map<string, number>();
-      const currentUserId = req.user!.id;
 
       for (const entry of reactionByPostUser.values()) {
         const counts = reactionCountsMap.get(entry.postId) ?? {};
@@ -396,7 +441,7 @@ export function registerFeedRoutes(
         }
       }
 
-      const posts = rawPosts
+      const posts = visiblePosts
         .map((p) => {
           const id = String(p.id);
           const authorId = String(p.author_user_id ?? '');
@@ -603,6 +648,11 @@ export function registerFeedRoutes(
       }
 
       const row = found.row;
+      const allowed = await canViewerAccessFeedAuthor(req.user!.id, String(row.author_user_id ?? ''));
+      if (!allowed) {
+        res.status(403).json({ error: 'لا يمكنك عرض هذا المنشور بسبب إعدادات خصوصية المستجدات.' });
+        return;
+      }
       if (!row.media_kind) {
         res.status(404).json({ error: 'لا يوجد مرفق لهذا المنشور.' });
         return;
@@ -698,6 +748,11 @@ export function registerFeedRoutes(
       }
 
       const userId = req.user!.id;
+      const allowed = await canViewerAccessFeedAuthor(userId, String(found.row.author_user_id ?? ''));
+      if (!allowed) {
+        res.status(403).json({ error: 'لا يمكنك التفاعل مع هذا المنشور بسبب إعدادات خصوصية المستجدات.' });
+        return;
+      }
       const emoji = parsed.data.emoji;
       const existingRows = (await storage.executeOnNode(
         'site_data',
@@ -771,6 +826,14 @@ export function registerFeedRoutes(
         res.status(404).json({ error: 'المنشور غير موجود أو انتهت مدته.' });
         return;
       }
+      const allowed = await canViewerAccessFeedAuthor(
+        req.user!.id,
+        String(found.row.author_user_id ?? '')
+      );
+      if (!allowed) {
+        res.status(403).json({ error: 'لا يمكنك عرض تعليقات هذا المنشور بسبب إعدادات خصوصية المستجدات.' });
+        return;
+      }
 
       const rows = (await storage.executeOnNode(
         'site_data',
@@ -838,6 +901,14 @@ export function registerFeedRoutes(
           );
         }
         res.status(404).json({ error: 'المنشور غير موجود أو انتهت مدته.' });
+        return;
+      }
+      const allowed = await canViewerAccessFeedAuthor(
+        req.user!.id,
+        String(found.row.author_user_id ?? '')
+      );
+      if (!allowed) {
+        res.status(403).json({ error: 'لا يمكنك التعليق على هذا المنشور بسبب إعدادات خصوصية المستجدات.' });
         return;
       }
 

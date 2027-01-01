@@ -10,6 +10,7 @@ import {
   normalizeAvatarPrivacy,
   normalizeCallPrivacy,
   normalizeNumioNumber,
+  normalizePrivacyAudience,
   requireAuth,
   revokeOtherUserSessions,
   mapUserRowToAuthenticatedUser,
@@ -76,6 +77,7 @@ import {
   findUserByEmail,
   findUserById,
   findUserByNumioNumber,
+  getRelatedPeerIdsForUser,
   getStorageUnavailableMessage,
   isBlockedBetween,
   migrateSiteMediaToPanelIfNeeded,
@@ -160,6 +162,10 @@ const updateAccountSchema = z
       .optional(),
     whoCanCall: z.enum(['nobody', 'contacts', 'everyone']).optional(),
     whoCanSeeAvatar: z.enum(['nobody', 'contacts', 'everyone']).optional(),
+    whoCanSeeOnline: z.enum(['nobody', 'contacts', 'everyone']).optional(),
+    whoCanSeeLastSeen: z.enum(['nobody', 'contacts', 'everyone']).optional(),
+    whoCanSeeTyping: z.enum(['nobody', 'contacts', 'everyone']).optional(),
+    whoCanSeeFeed: z.enum(['nobody', 'contacts', 'everyone']).optional(),
   })
   .refine(
     (data) =>
@@ -168,7 +174,11 @@ const updateAccountSchema = z
           data.password ||
           data.email ||
           data.whoCanCall ||
-          data.whoCanSeeAvatar
+          data.whoCanSeeAvatar ||
+          data.whoCanSeeOnline ||
+          data.whoCanSeeLastSeen ||
+          data.whoCanSeeTyping ||
+          data.whoCanSeeFeed
       ),
     'يرجى إدخال قيمة واحدة على الأقل للتحديث.'
   );
@@ -1425,6 +1435,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           totpEnabled: false,
           whoCanCall: 'contacts',
           whoCanSeeAvatar: 'everyone',
+          whoCanSeeOnline: 'everyone',
+          whoCanSeeLastSeen: 'everyone',
+          whoCanSeeTyping: 'everyone',
+          whoCanSeeFeed: 'everyone',
           avatarUrl: null,
           isAdmin: isAdminNumber(numioNumber),
         },
@@ -1509,6 +1523,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           totpEnabled,
           whoCanCall: normalizeCallPrivacy(userRow.who_can_call),
           whoCanSeeAvatar: normalizeAvatarPrivacy(userRow.who_can_see_avatar),
+          whoCanSeeOnline: normalizePrivacyAudience(userRow.who_can_see_online, 'everyone'),
+          whoCanSeeLastSeen: normalizePrivacyAudience(userRow.who_can_see_last_seen, 'everyone'),
+          whoCanSeeTyping: normalizePrivacyAudience(userRow.who_can_see_typing, 'everyone'),
+          whoCanSeeFeed: normalizePrivacyAudience(userRow.who_can_see_feed, 'everyone'),
           avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
           isNamedAccount: Boolean(userRow.is_named_account),
           isVerified: Boolean(userRow.is_verified),
@@ -1564,24 +1582,65 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         await revokeOtherUserSessions(userId, req.sessionTokenHash);
       }
 
-      if (parsed.data.whoCanCall) {
+      if (
+        parsed.data.whoCanCall ||
+        parsed.data.whoCanSeeAvatar ||
+        parsed.data.whoCanSeeOnline ||
+        parsed.data.whoCanSeeLastSeen ||
+        parsed.data.whoCanSeeTyping ||
+        parsed.data.whoCanSeeFeed
+      ) {
+        const nextCall = parsed.data.whoCanCall ?? null;
+        const nextAvatar = parsed.data.whoCanSeeAvatar ?? null;
+        const nextOnline = parsed.data.whoCanSeeOnline ?? null;
+        const nextLastSeen = parsed.data.whoCanSeeLastSeen ?? null;
+        const nextTyping = parsed.data.whoCanSeeTyping ?? null;
+        const nextFeed = parsed.data.whoCanSeeFeed ?? null;
         await storage.executeOnNode('site_data', nodeId, 'write', (sql) => sql`
-          UPDATE users SET who_can_call = ${parsed.data.whoCanCall} WHERE id = ${userId}
-        `);
-      }
-
-      if (parsed.data.whoCanSeeAvatar) {
-        await storage.executeOnNode('site_data', nodeId, 'write', (sql) => sql`
-          UPDATE users SET who_can_see_avatar = ${parsed.data.whoCanSeeAvatar} WHERE id = ${userId}
+          UPDATE users
+          SET who_can_call = COALESCE(${nextCall}, who_can_call),
+              who_can_see_avatar = COALESCE(${nextAvatar}, who_can_see_avatar),
+              who_can_see_online = COALESCE(${nextOnline}, who_can_see_online),
+              who_can_see_last_seen = COALESCE(${nextLastSeen}, who_can_see_last_seen),
+              who_can_see_typing = COALESCE(${nextTyping}, who_can_see_typing),
+              who_can_see_feed = COALESCE(${nextFeed}, who_can_see_feed)
+          WHERE id = ${userId}
         `);
       }
 
       const updatedRows = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
         SELECT id, numio_number, display_name, email, password_hash, totp_enabled,
-               who_can_call, who_can_see_avatar, avatar_version, is_named_account, is_verified
+               who_can_call, who_can_see_avatar,
+               who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
+               avatar_version, is_named_account, is_verified
         FROM users WHERE id = ${userId} LIMIT 1
       `);
       const row = updatedRows[0];
+
+      const presencePrivacyChanged = Boolean(
+        parsed.data.whoCanSeeOnline ||
+          parsed.data.whoCanSeeLastSeen ||
+          parsed.data.whoCanSeeTyping
+      );
+      if (presencePrivacyChanged) {
+        const typingChanged = Boolean(parsed.data.whoCanSeeTyping);
+        runInBackground(
+          (async () => {
+            const peerIds = await getRelatedPeerIdsForUser(userId);
+            realtime.sendToUser(userId, { type: 'presence:refresh_required' });
+            for (const peerId of peerIds) {
+              if (typingChanged) {
+                realtime.sendToUser(peerId, {
+                  type: 'typing:update',
+                  fromUserId: userId,
+                  typing: false,
+                });
+              }
+              realtime.sendToUser(peerId, { type: 'presence:refresh_required' });
+            }
+          })()
+        );
+      }
 
       res.json({
         user: {
@@ -1593,6 +1652,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           totpEnabled: Boolean(row.totp_enabled),
           whoCanCall: normalizeCallPrivacy(row.who_can_call),
           whoCanSeeAvatar: normalizeAvatarPrivacy(row.who_can_see_avatar),
+          whoCanSeeOnline: normalizePrivacyAudience(row.who_can_see_online, 'everyone'),
+          whoCanSeeLastSeen: normalizePrivacyAudience(row.who_can_see_last_seen, 'everyone'),
+          whoCanSeeTyping: normalizePrivacyAudience(row.who_can_see_typing, 'everyone'),
+          whoCanSeeFeed: normalizePrivacyAudience(row.who_can_see_feed, 'everyone'),
           avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
@@ -1661,7 +1724,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
       const updatedRows = await storage.executeOnNode('site_data', found.nodeId, 'read', (sql) => sql`
         SELECT id, numio_number, display_name, email, password_hash, totp_enabled,
-               who_can_call, who_can_see_avatar, avatar_version, is_named_account, is_verified
+               who_can_call, who_can_see_avatar,
+               who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
+               avatar_version, is_named_account, is_verified
         FROM users WHERE id = ${userId} LIMIT 1
       `);
       const row = updatedRows[0];
@@ -1676,6 +1741,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           totpEnabled: Boolean(row.totp_enabled),
           whoCanCall: normalizeCallPrivacy(row.who_can_call),
           whoCanSeeAvatar: normalizeAvatarPrivacy(row.who_can_see_avatar),
+          whoCanSeeOnline: normalizePrivacyAudience(row.who_can_see_online, 'everyone'),
+          whoCanSeeLastSeen: normalizePrivacyAudience(row.who_can_see_last_seen, 'everyone'),
+          whoCanSeeTyping: normalizePrivacyAudience(row.who_can_see_typing, 'everyone'),
+          whoCanSeeFeed: normalizePrivacyAudience(row.who_can_see_feed, 'everyone'),
           avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
@@ -1708,7 +1777,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
 
       const updatedRows = await storage.executeOnNode('site_data', found.nodeId, 'read', (sql) => sql`
         SELECT id, numio_number, display_name, email, password_hash, totp_enabled,
-               who_can_call, who_can_see_avatar, avatar_version, is_named_account, is_verified
+               who_can_call, who_can_see_avatar,
+               who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
+               avatar_version, is_named_account, is_verified
         FROM users WHERE id = ${userId} LIMIT 1
       `);
       const row = updatedRows[0];
@@ -1723,6 +1794,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           totpEnabled: Boolean(row.totp_enabled),
           whoCanCall: normalizeCallPrivacy(row.who_can_call),
           whoCanSeeAvatar: normalizeAvatarPrivacy(row.who_can_see_avatar),
+          whoCanSeeOnline: normalizePrivacyAudience(row.who_can_see_online, 'everyone'),
+          whoCanSeeLastSeen: normalizePrivacyAudience(row.who_can_see_last_seen, 'everyone'),
+          whoCanSeeTyping: normalizePrivacyAudience(row.who_can_see_typing, 'everyone'),
+          whoCanSeeFeed: normalizePrivacyAudience(row.who_can_see_feed, 'everyone'),
           avatarUrl: null,
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
@@ -1871,6 +1946,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           totpEnabled: true,
           whoCanCall: normalizeCallPrivacy(row.who_can_call),
           whoCanSeeAvatar: normalizeAvatarPrivacy(row.who_can_see_avatar),
+          whoCanSeeOnline: normalizePrivacyAudience(row.who_can_see_online, 'everyone'),
+          whoCanSeeLastSeen: normalizePrivacyAudience(row.who_can_see_last_seen, 'everyone'),
+          whoCanSeeTyping: normalizePrivacyAudience(row.who_can_see_typing, 'everyone'),
+          whoCanSeeFeed: normalizePrivacyAudience(row.who_can_see_feed, 'everyone'),
           avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
@@ -1925,6 +2004,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           totpEnabled: false,
           whoCanCall: normalizeCallPrivacy(row.who_can_call),
           whoCanSeeAvatar: normalizeAvatarPrivacy(row.who_can_see_avatar),
+          whoCanSeeOnline: normalizePrivacyAudience(row.who_can_see_online, 'everyone'),
+          whoCanSeeLastSeen: normalizePrivacyAudience(row.who_can_see_last_seen, 'everyone'),
+          whoCanSeeTyping: normalizePrivacyAudience(row.who_can_see_typing, 'everyone'),
+          whoCanSeeFeed: normalizePrivacyAudience(row.who_can_see_feed, 'everyone'),
           avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
@@ -4294,8 +4377,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         'site_data',
         (sql) => sql`
           SELECT id, numio_number, display_name, email, password_hash,
-                 totp_enabled, who_can_call, who_can_see_avatar, avatar_version,
-                 is_named_account, is_verified, is_banned
+                 totp_enabled, who_can_call, who_can_see_avatar,
+                 who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
+                 avatar_version, is_named_account, is_verified, is_banned
           FROM users
           WHERE numio_number = ${targetNum}
           LIMIT 1

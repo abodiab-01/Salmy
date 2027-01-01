@@ -1478,6 +1478,24 @@ export function NumioAppShell({
   sendRealtimeEventRef.current = sendEvent;
   requestPresenceSyncRef.current = requestPresenceSync;
 
+  const effectiveOnlineUserIds = useMemo(
+    () => (user.whoCanSeeOnline === 'nobody' ? new Set<string>() : onlineUserIds),
+    [user.whoCanSeeOnline, onlineUserIds]
+  );
+  const effectiveTypingUserIds = useMemo(
+    () => (user.whoCanSeeTyping === 'nobody' ? new Set<string>() : typingUserIds),
+    [user.whoCanSeeTyping, typingUserIds]
+  );
+  const effectiveLastSeenMap = useMemo(
+    () => (user.whoCanSeeLastSeen === 'nobody' ? ({} as Record<string, string>) : lastSeenMap),
+    [user.whoCanSeeLastSeen, lastSeenMap]
+  );
+
+  useEffect(() => {
+    if (!connected) return;
+    requestPresenceSyncRef.current();
+  }, [connected, user.whoCanSeeOnline, user.whoCanSeeLastSeen, user.whoCanSeeTyping]);
+
   useEffect(() => {
     const id = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
@@ -2082,7 +2100,13 @@ export function NumioAppShell({
         activeThread?.peerNumioNumber &&
           blockedUsers.some((b) => b.numioNumber === activeThread.peerNumioNumber)
       );
-      if (!peerId || isBlocked || peerId === user.id || !hasText) {
+      if (
+        !peerId ||
+        isBlocked ||
+        peerId === user.id ||
+        !hasText ||
+        user.whoCanSeeTyping === 'nobody'
+      ) {
         stopTypingForPeer();
         return;
       }
@@ -2099,7 +2123,14 @@ export function NumioAppShell({
         stopTypingForPeer();
       }, 2800);
     },
-    [activeThread?.peerUserId, activeThread?.peerNumioNumber, blockedUsers, user.id, stopTypingForPeer]
+    [
+      activeThread?.peerUserId,
+      activeThread?.peerNumioNumber,
+      blockedUsers,
+      user.id,
+      user.whoCanSeeTyping,
+      stopTypingForPeer,
+    ]
   );
 
   const handleSendMessage = useCallback(
@@ -3060,10 +3091,10 @@ export function NumioAppShell({
 
   const hideBottomBarOnMobileThread = activeTab === 'chats' && mobileThreadOpen;
   const activePeerOnline = Boolean(
-    activeThread?.peerUserId && onlineUserIds.has(activeThread.peerUserId)
+    activeThread?.peerUserId && effectiveOnlineUserIds.has(activeThread.peerUserId)
   );
   const activePeerTyping = Boolean(
-    activeThread?.peerUserId && typingUserIds.has(activeThread.peerUserId)
+    activeThread?.peerUserId && effectiveTypingUserIds.has(activeThread.peerUserId)
   );
   const handlePreviewImage = useCallback((src: string, name: string) => {
     setPreviewImage({ src, name });
@@ -3083,7 +3114,7 @@ export function NumioAppShell({
   }, [activePeerTyping, activeTab, scrollMessagesToBottom]);
   const activePeerLastSeenText =
     !activePeerOnline && activeThread?.peerUserId
-      ? formatLastSeen(lastSeenMap[activeThread.peerUserId], presenceNowMs, lang)
+      ? formatLastSeen(effectiveLastSeenMap[activeThread.peerUserId], presenceNowMs, lang)
       : null;
   const blockedNumbersSet = useMemo(
     () => new Set(blockedUsers.map((b) => b.numioNumber)),
@@ -3427,10 +3458,10 @@ export function NumioAppShell({
                     const selected = thread.id === activeThreadId;
                     const unread = thread.unreadCount ?? computeUnreadCount(thread.messages);
                     const isOnline = Boolean(
-                      thread.peerUserId && onlineUserIds.has(thread.peerUserId)
+                      thread.peerUserId && effectiveOnlineUserIds.has(thread.peerUserId)
                     );
                     const isTyping = Boolean(
-                      thread.peerUserId && typingUserIds.has(thread.peerUserId)
+                      thread.peerUserId && effectiveTypingUserIds.has(thread.peerUserId)
                     );
                     const isPinnedTop = pinnedSet.has(thread.id);
                     const isMutedThread = mutedSet.has(thread.id);
@@ -4471,7 +4502,7 @@ export function NumioAppShell({
         {activeTab === 'calls' && (
           <CallsView
             calls={callHistory}
-            onlineUserIds={onlineUserIds}
+            onlineUserIds={effectiveOnlineUserIds}
             blockedNumbers={blockedNumbersSet}
             loading={loadingCalls}
             error={callsError}
@@ -4488,9 +4519,9 @@ export function NumioAppShell({
             token={token}
             contacts={contacts}
             blockedUsers={blockedUsers}
-            onlineUserIds={onlineUserIds}
-            lastSeenMap={lastSeenMap}
-            typingUserIds={typingUserIds}
+            onlineUserIds={effectiveOnlineUserIds}
+            lastSeenMap={effectiveLastSeenMap}
+            typingUserIds={effectiveTypingUserIds}
             presenceNowMs={presenceNowMs}
             loadingContacts={loadingContacts}
             loadingBlocks={loadingBlocks}
@@ -4509,7 +4540,13 @@ export function NumioAppShell({
         )}
 
         {/* FEED TAB — Updates with Search, +, expiring text/image/video posts, reactions & comments */}
-        {activeTab === 'feed' && <FeedView token={token} onNotify={showActionToast} />}
+        {activeTab === 'feed' && (
+          <FeedView
+            token={token}
+            whoCanSeeFeed={user.whoCanSeeFeed}
+            onNotify={showActionToast}
+          />
+        )}
 
         {/* ACCOUNT TAB — Modernized Profile, Protection Checklist & Settings */}
         {activeTab === 'account' && (
@@ -5142,7 +5179,7 @@ export function NumioAppShell({
         isOpen={dialpadOpen}
         ownNumioNumber={user.numioNumber}
         contacts={contacts}
-        onlineUserIds={onlineUserIds}
+        onlineUserIds={effectiveOnlineUserIds}
         onClose={() => setDialpadOpen(false)}
         onOpenQrScanner={() => setQrScannerOpen(true)}
         onLookupNumber={(num) => lookupContact(token, num)}
@@ -5230,7 +5267,7 @@ export function NumioAppShell({
         groupId={groupInfoId}
         token={token}
         currentUserId={user.id}
-        onlineUserIds={onlineUserIds}
+        onlineUserIds={effectiveOnlineUserIds}
         onClose={() => setGroupInfoId(null)}
         onGroupUpdated={() => {
           void loadThreads(undefined, true);

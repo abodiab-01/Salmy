@@ -133,8 +133,13 @@ export interface ApiContact {
   createdAt: string;
 }
 
-export type CallPrivacySetting = 'nobody' | 'contacts' | 'everyone';
-export type AvatarPrivacySetting = 'nobody' | 'contacts' | 'everyone';
+export type PrivacyAudience = 'nobody' | 'contacts' | 'everyone';
+export type CallPrivacySetting = PrivacyAudience;
+export type AvatarPrivacySetting = PrivacyAudience;
+export type OnlinePrivacySetting = PrivacyAudience;
+export type LastSeenPrivacySetting = PrivacyAudience;
+export type TypingPrivacySetting = PrivacyAudience;
+export type FeedPrivacySetting = PrivacyAudience;
 
 export interface ApiUser {
   id: string;
@@ -145,6 +150,10 @@ export interface ApiUser {
   totpEnabled?: boolean;
   whoCanCall?: CallPrivacySetting;
   whoCanSeeAvatar?: AvatarPrivacySetting;
+  whoCanSeeOnline?: OnlinePrivacySetting;
+  whoCanSeeLastSeen?: LastSeenPrivacySetting;
+  whoCanSeeTyping?: TypingPrivacySetting;
+  whoCanSeeFeed?: FeedPrivacySetting;
   avatarUrl?: string | null;
   isNamedAccount?: boolean;
   isVerified?: boolean;
@@ -498,6 +507,10 @@ export async function updateAccountSettings(
     email?: string;
     whoCanCall?: CallPrivacySetting;
     whoCanSeeAvatar?: AvatarPrivacySetting;
+    whoCanSeeOnline?: OnlinePrivacySetting;
+    whoCanSeeLastSeen?: LastSeenPrivacySetting;
+    whoCanSeeTyping?: TypingPrivacySetting;
+    whoCanSeeFeed?: FeedPrivacySetting;
   }
 ): Promise<ApiUser> {
   const data = await requestJson<{ user: ApiUser }>('/api/auth/account', {

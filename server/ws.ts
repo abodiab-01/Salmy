@@ -8,10 +8,13 @@ import {
 } from './auth.ts';
 import { ensureSchema, getSiteConfig, getStorageManager, isDatabaseConfigured } from './db.ts';
 import {
+  canSeeByReciprocalRule,
+  fetchReciprocalPrivacyContext,
   fetchUsersMapByIds,
   findThreadById,
   findUserById,
   findUserByNumioNumber,
+  getRelatedPeerIdsForUser,
   isBlockedBetween,
 } from './storageRepo.ts';
 import type {
@@ -436,7 +439,92 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     return result;
   };
 
+  const buildPresenceForViewer = async (
+    viewerId: string,
+    peerIds: string[],
+    preloadedCtx?: Awaited<ReturnType<typeof fetchReciprocalPrivacyContext>>
+  ): Promise<{
+    onlinePeerIds: string[];
+    lastSeenByPeerId: Record<string, string>;
+    ctx: Awaited<ReturnType<typeof fetchReciprocalPrivacyContext>> | null;
+  }> => {
+    if (peerIds.length === 0) {
+      return { onlinePeerIds: [], lastSeenByPeerId: {}, ctx: preloadedCtx ?? null };
+    }
+    if (!isDatabaseConfigured()) {
+      return {
+        onlinePeerIds: getOnlineUsers(peerIds),
+        lastSeenByPeerId: await getPeerLastSeenMap(peerIds),
+        ctx: null,
+      };
+    }
+    try {
+      const ctx = preloadedCtx ?? (await fetchReciprocalPrivacyContext(viewerId, peerIds));
+      const viewerOnline = ctx.viewer?.whoCanSeeOnline ?? 'everyone';
+      const viewerLastSeen = ctx.viewer?.whoCanSeeLastSeen ?? 'everyone';
+      const onlinePeerIds: string[] = [];
+      const lastSeenByPeerId: Record<string, string> = {};
+
+      for (const peerId of peerIds) {
+        const peerSnap = ctx.peers.get(peerId);
+        const viewerSavedTarget = ctx.viewerSavedPeerIds.has(peerId);
+        const targetSavedViewer = ctx.peerSavedViewerIds.has(peerId);
+        const peerOnline = peerSnap?.whoCanSeeOnline ?? 'everyone';
+        const peerLastSeen = peerSnap?.whoCanSeeLastSeen ?? 'everyone';
+
+        if (
+          isUserOnline(peerId) &&
+          canSeeByReciprocalRule({
+            viewerSetting: viewerOnline,
+            targetSetting: peerOnline,
+            viewerSavedTarget,
+            targetSavedViewer,
+          })
+        ) {
+          onlinePeerIds.push(peerId);
+        }
+
+        if (
+          canSeeByReciprocalRule({
+            viewerSetting: viewerLastSeen,
+            targetSetting: peerLastSeen,
+            viewerSavedTarget,
+            targetSavedViewer,
+          })
+        ) {
+          const cachedIso = lastSeenCache.get(peerId);
+          const dbIso = peerSnap?.lastSeenAt ?? null;
+          if (dbIso && cachedIso) {
+            const newest =
+              new Date(dbIso).getTime() >= new Date(cachedIso).getTime() ? dbIso : cachedIso;
+            lastSeenByPeerId[peerId] = newest;
+            lastSeenCache.set(peerId, newest);
+          } else if (dbIso) {
+            lastSeenByPeerId[peerId] = dbIso;
+            lastSeenCache.set(peerId, dbIso);
+          } else if (cachedIso) {
+            lastSeenByPeerId[peerId] = cachedIso;
+          }
+        }
+      }
+
+      return { onlinePeerIds, lastSeenByPeerId, ctx };
+    } catch {
+      return { onlinePeerIds: [], lastSeenByPeerId: {}, ctx: null };
+    }
+  };
+
   const typingCheckCache = new Map<string, { allowed: boolean; expiresAt: number }>();
+
+  const invalidateTypingCacheForUser = (userId: string) => {
+    const prefix = `${userId}:`;
+    const suffix = `:${userId}`;
+    for (const key of typingCheckCache.keys()) {
+      if (key.startsWith(prefix) || key.endsWith(suffix)) {
+        typingCheckCache.delete(key);
+      }
+    }
+  };
 
   const isTypingAllowed = async (sender: AuthenticatedUser, peerUserId: string): Promise<boolean> => {
     const cacheKey = `${sender.id}:${peerUserId}`;
@@ -446,15 +534,28 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     }
     if (!isDatabaseConfigured()) return true;
     try {
-      const peer = await findUserById(peerUserId);
+      const [peer, privacyCtx] = await Promise.all([
+        findUserById(peerUserId),
+        fetchReciprocalPrivacyContext(sender.id, [peerUserId]),
+      ]);
       if (!peer) {
-        typingCheckCache.set(cacheKey, { allowed: false, expiresAt: Date.now() + 30_000 });
+        typingCheckCache.set(cacheKey, { allowed: false, expiresAt: Date.now() + 10_000 });
         return false;
       }
       const peerNumioNumber = String(peer.row.numio_number ?? '');
       const blocks = await isBlockedBetween(sender.id, sender.numioNumber, peerUserId, peerNumioNumber);
-      const allowed = !blocks.aBlockedB && !blocks.bBlockedA;
-      typingCheckCache.set(cacheKey, { allowed, expiresAt: Date.now() + 20_000 });
+      if (blocks.aBlockedB || blocks.bBlockedA) {
+        typingCheckCache.set(cacheKey, { allowed: false, expiresAt: Date.now() + 10_000 });
+        return false;
+      }
+      const peerSnap = privacyCtx.peers.get(peerUserId);
+      const allowed = canSeeByReciprocalRule({
+        viewerSetting: privacyCtx.viewer?.whoCanSeeTyping ?? sender.whoCanSeeTyping ?? 'everyone',
+        targetSetting: peerSnap?.whoCanSeeTyping ?? 'everyone',
+        viewerSavedTarget: privacyCtx.viewerSavedPeerIds.has(peerUserId),
+        targetSavedViewer: privacyCtx.peerSavedViewerIds.has(peerUserId),
+      });
+      typingCheckCache.set(cacheKey, { allowed, expiresAt: Date.now() + 5_000 });
       return allowed;
     } catch {
       return false;
@@ -464,31 +565,7 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
   const getRelatedPeerIds = async (userId: string): Promise<string[]> => {
     if (!isDatabaseConfigured()) return [];
     try {
-      await ensureSchema();
-      const storage = getStorageManager();
-      const { results } = await storage.queryAll(
-        'site_data',
-        (sql) => sql`
-          SELECT DISTINCT peer_id FROM (
-            SELECT peer_user_id AS peer_id FROM threads WHERE owner_user_id = ${userId} AND peer_user_id IS NOT NULL
-            UNION
-            SELECT owner_user_id AS peer_id FROM threads WHERE peer_user_id = ${userId} AND owner_user_id IS NOT NULL
-            UNION
-            SELECT contact_user_id AS peer_id FROM contacts WHERE owner_user_id = ${userId} AND contact_user_id IS NOT NULL
-            UNION
-            SELECT owner_user_id AS peer_id FROM contacts WHERE contact_user_id = ${userId} AND owner_user_id IS NOT NULL
-          ) rel
-          WHERE peer_id <> ${userId}
-        `,
-        { strict: false }
-      );
-      const set = new Set<string>();
-      for (const res of results) {
-        for (const r of res.value) {
-          if (r.peer_id) set.add(String(r.peer_id));
-        }
-      }
-      return Array.from(set);
+      return await getRelatedPeerIdsForUser(userId);
     } catch {
       return [];
     }
@@ -517,21 +594,39 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     updateLastSeen(user.id, nowIso);
 
     const peerIds = await getRelatedPeerIds(user.id);
-    const lastSeenByPeerId = await getPeerLastSeenMap(peerIds);
+    const { onlinePeerIds, lastSeenByPeerId, ctx } = await buildPresenceForViewer(user.id, peerIds);
     safeSend(ws, {
       type: 'auth:ok',
       userId: user.id,
-      onlinePeerIds: getOnlineUsers(peerIds),
+      onlinePeerIds,
       lastSeenByPeerId,
     });
 
-    if (!wasOnline) {
+    if (!wasOnline && peerIds.length > 0) {
+      const subjectOnline = ctx?.viewer?.whoCanSeeOnline ?? user.whoCanSeeOnline ?? 'everyone';
+      const subjectLastSeen = ctx?.viewer?.whoCanSeeLastSeen ?? user.whoCanSeeLastSeen ?? 'everyone';
       for (const peerId of peerIds) {
+        const peerSnap = ctx?.peers.get(peerId);
+        const peerSavedSubject = ctx?.peerSavedViewerIds.has(peerId) ?? false;
+        const subjectSavedPeer = ctx?.viewerSavedPeerIds.has(peerId) ?? false;
+        const canOnline = canSeeByReciprocalRule({
+          viewerSetting: peerSnap?.whoCanSeeOnline ?? 'everyone',
+          targetSetting: subjectOnline,
+          viewerSavedTarget: peerSavedSubject,
+          targetSavedViewer: subjectSavedPeer,
+        });
+        const canLastSeen = canSeeByReciprocalRule({
+          viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
+          targetSetting: subjectLastSeen,
+          viewerSavedTarget: peerSavedSubject,
+          targetSavedViewer: subjectSavedPeer,
+        });
+        if (!canOnline && !canLastSeen) continue;
         sendToUser(peerId, {
           type: 'presence:update',
           userId: user.id,
-          online: true,
-          lastSeenAt: nowIso,
+          online: canOnline,
+          ...(canLastSeen ? { lastSeenAt: nowIso } : {}),
         });
       }
     }
@@ -833,12 +928,13 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
 
       if (type === 'presence:sync') {
         const uid = ws.userId;
+        invalidateTypingCacheForUser(uid);
         void (async () => {
           const peerIds = await getRelatedPeerIds(uid);
-          const lastSeenByPeerId = await getPeerLastSeenMap(peerIds);
+          const { onlinePeerIds, lastSeenByPeerId } = await buildPresenceForViewer(uid, peerIds);
           safeSend(ws, {
             type: 'presence:sync_ok',
-            onlinePeerIds: getOnlineUsers(peerIds),
+            onlinePeerIds,
             lastSeenByPeerId,
           });
         })();
@@ -911,18 +1007,39 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
               sendToUser(otherId, { type: 'call:ended', callId, reason: 'disconnect' });
             }
           }
-          void getRelatedPeerIds(userId).then((peerIds) => {
+          invalidateTypingCacheForUser(userId);
+          void getRelatedPeerIds(userId).then(async (peerIds) => {
+            if (peerIds.length === 0) return;
+            let ctx: Awaited<ReturnType<typeof fetchReciprocalPrivacyContext>> | null = null;
+            if (isDatabaseConfigured()) {
+              try {
+                ctx = await fetchReciprocalPrivacyContext(userId, peerIds);
+              } catch {
+                ctx = null;
+              }
+            }
+            const subjectLastSeen = ctx?.viewer?.whoCanSeeLastSeen ?? 'everyone';
             for (const peerId of peerIds) {
               sendToUser(peerId, {
                 type: 'typing:update',
                 fromUserId: userId,
                 typing: false,
               });
+              const peerSnap = ctx?.peers.get(peerId);
+              const canLastSeen =
+                !isDatabaseConfigured() ||
+                (ctx !== null &&
+                  canSeeByReciprocalRule({
+                    viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
+                    targetSetting: subjectLastSeen,
+                    viewerSavedTarget: ctx.peerSavedViewerIds.has(peerId),
+                    targetSavedViewer: ctx.viewerSavedPeerIds.has(peerId),
+                  }));
               sendToUser(peerId, {
                 type: 'presence:update',
                 userId,
                 online: false,
-                lastSeenAt,
+                ...(canLastSeen ? { lastSeenAt } : {}),
               });
             }
           });

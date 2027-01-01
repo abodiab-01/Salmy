@@ -30,17 +30,49 @@ const PERMANENT_SESSION_EXPIRES_AT = '2099-12-31T23:59:59.000Z';
 const SESSION_REFRESH_INTERVAL_MS = 5 * 60 * 1000; // throttle sliding DB writes to once per 5 min
 const MAX_ACTIVE_SESSIONS_PER_USER = 25;
 
-export type CallPrivacySetting = 'nobody' | 'contacts' | 'everyone';
-export type AvatarPrivacySetting = 'nobody' | 'contacts' | 'everyone';
+export type PrivacyAudience = 'nobody' | 'contacts' | 'everyone';
+export type CallPrivacySetting = PrivacyAudience;
+export type AvatarPrivacySetting = PrivacyAudience;
+export type OnlinePrivacySetting = PrivacyAudience;
+export type LastSeenPrivacySetting = PrivacyAudience;
+export type TypingPrivacySetting = PrivacyAudience;
+export type FeedPrivacySetting = PrivacyAudience;
+
+export function normalizePrivacyAudience(
+  value: unknown,
+  fallback: PrivacyAudience = 'everyone'
+): PrivacyAudience {
+  if (value === 'nobody' || value === 'contacts' || value === 'everyone') {
+    return value;
+  }
+  return fallback;
+}
 
 export function normalizeCallPrivacy(value: unknown): CallPrivacySetting {
-  if (value === 'nobody' || value === 'everyone') return value;
-  return 'contacts';
+  return normalizePrivacyAudience(value, 'contacts');
 }
 
 export function normalizeAvatarPrivacy(value: unknown): AvatarPrivacySetting {
-  if (value === 'nobody' || value === 'contacts') return value;
-  return 'everyone';
+  return normalizePrivacyAudience(value, 'everyone');
+}
+
+/**
+ * Enforces strict reciprocal privacy between a viewer and a target user:
+ * - If EITHER user chose 'nobody', neither side can see it.
+ * - If target chose 'contacts', target must have saved viewer.
+ * - If viewer chose 'contacts', viewer must have saved target.
+ */
+export function evaluateReciprocalPrivacy(params: {
+  viewerSetting: PrivacyAudience;
+  targetSetting: PrivacyAudience;
+  viewerSavedTarget: boolean;
+  targetSavedViewer: boolean;
+}): boolean {
+  const { viewerSetting, targetSetting, viewerSavedTarget, targetSavedViewer } = params;
+  if (viewerSetting === 'nobody' || targetSetting === 'nobody') return false;
+  if (targetSetting === 'contacts' && !targetSavedViewer) return false;
+  if (viewerSetting === 'contacts' && !viewerSavedTarget) return false;
+  return true;
 }
 
 export function buildAvatarUrl(userId: string, avatarVersion: unknown): string | null {
@@ -58,6 +90,10 @@ export interface AuthenticatedUser {
   totpEnabled: boolean;
   whoCanCall: CallPrivacySetting;
   whoCanSeeAvatar: AvatarPrivacySetting;
+  whoCanSeeOnline: OnlinePrivacySetting;
+  whoCanSeeLastSeen: LastSeenPrivacySetting;
+  whoCanSeeTyping: TypingPrivacySetting;
+  whoCanSeeFeed: FeedPrivacySetting;
   avatarUrl: string | null;
   isNamedAccount?: boolean;
   isVerified?: boolean;
@@ -228,8 +264,9 @@ export async function findUserRowById(
       'site_data',
       (sql) => sql`
         SELECT id, numio_number, display_name, email, password_hash,
-               totp_enabled, who_can_call, who_can_see_avatar, avatar_version,
-               is_named_account, is_verified, is_banned
+               totp_enabled, who_can_call, who_can_see_avatar,
+               who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
+               avatar_version, is_named_account, is_verified, is_banned
         FROM users
         WHERE id = ${userId}
         LIMIT 1
@@ -258,6 +295,10 @@ export function mapUserRowToAuthenticatedUser(
     totpEnabled: Boolean(userRow.totp_enabled),
     whoCanCall: normalizeCallPrivacy(userRow.who_can_call),
     whoCanSeeAvatar: normalizeAvatarPrivacy(userRow.who_can_see_avatar),
+    whoCanSeeOnline: normalizePrivacyAudience(userRow.who_can_see_online, 'everyone'),
+    whoCanSeeLastSeen: normalizePrivacyAudience(userRow.who_can_see_last_seen, 'everyone'),
+    whoCanSeeTyping: normalizePrivacyAudience(userRow.who_can_see_typing, 'everyone'),
+    whoCanSeeFeed: normalizePrivacyAudience(userRow.who_can_see_feed, 'everyone'),
     avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
     isNamedAccount: Boolean(userRow.is_named_account),
     isVerified: Boolean(userRow.is_verified),
@@ -477,6 +518,10 @@ export async function authenticateSessionToken(
       totpEnabled: Boolean(userRow.totp_enabled),
       whoCanCall: normalizeCallPrivacy(userRow.who_can_call),
       whoCanSeeAvatar: normalizeAvatarPrivacy(userRow.who_can_see_avatar),
+      whoCanSeeOnline: normalizePrivacyAudience(userRow.who_can_see_online, 'everyone'),
+      whoCanSeeLastSeen: normalizePrivacyAudience(userRow.who_can_see_last_seen, 'everyone'),
+      whoCanSeeTyping: normalizePrivacyAudience(userRow.who_can_see_typing, 'everyone'),
+      whoCanSeeFeed: normalizePrivacyAudience(userRow.who_can_see_feed, 'everyone'),
       avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
       isNamedAccount: Boolean(userRow.is_named_account),
       isVerified: Boolean(userRow.is_verified),

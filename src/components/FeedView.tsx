@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock,
+  EyeOff,
   Loader2,
   MessageCircle,
   Newspaper,
@@ -32,6 +33,7 @@ import { VerifiedBadge } from './VerifiedBadge';
 
 interface FeedViewProps {
   token: string;
+  whoCanSeeFeed?: 'nobody' | 'contacts' | 'everyone';
   onNotify: (msg: string) => void;
 }
 
@@ -161,7 +163,7 @@ function FeedMedia({
   );
 }
 
-export function FeedView({ token, onNotify }: FeedViewProps) {
+export function FeedView({ token, whoCanSeeFeed = 'everyone', onNotify }: FeedViewProps) {
   const { isEn, tx } = useLanguage();
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -211,7 +213,7 @@ export function FeedView({ token, onNotify }: FeedViewProps) {
     }, searchQuery ? 250 : 0);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery, token]);
+  }, [searchQuery, token, whoCanSeeFeed]);
 
   // Live expiry tick every 10s — immediately hides posts that reach 0
   useEffect(() => {
@@ -485,6 +487,18 @@ export function FeedView({ token, onNotify }: FeedViewProps) {
       {/* Scrollable feed stream */}
       <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6">
         <div className="mx-auto max-w-[680px] space-y-3.5 pb-6">
+          {whoCanSeeFeed === 'nobody' && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FEF3C7]/70 px-3.5 py-2.5 text-[12px] text-[#92400E] dark:border-[#92400E]/40 dark:bg-[#78350F]/25 dark:text-[#FCD34D]">
+              <EyeOff className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                {tx(
+                  'خصوصية المستجدات مضبوطة على «لا أحد» — لا يرى الآخرون منشوراتك ولا تظهر لك مستجدات المستخدمين الآخرين (تظهر منشوراتك أنت فقط). يمكنك تعديل ذلك من حسابي ← الخصوصية.',
+                  'Updates privacy is set to Nobody — others cannot see your posts and you cannot see theirs (only your own posts appear). You can change this in My account > Privacy.'
+                )}
+              </span>
+            </div>
+          )}
+
           {error && (
             <div
               className="flex items-center justify-between gap-3 rounded-xl border border-[#F3D3CF] bg-[#FFF6F5] px-4 py-3 text-[12.5px] font-medium text-[#DC2626] dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
