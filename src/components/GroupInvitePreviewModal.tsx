@@ -140,7 +140,14 @@ export function GroupInvitePreviewModal({
                 </div>
               </div>
 
-              <p className="mt-3 text-[11.5px] text-[#64748B]">
+              <div className="mt-3 flex items-center justify-center gap-2 text-[12px] text-[#64748B]">
+                <span>{tx('كود المجموعة:', 'Group code:')}</span>
+                <span dir="ltr" className="font-id font-bold tracking-[0.06em] text-[#0D1117]">
+                  {preview.inviteCode}
+                </span>
+              </div>
+
+              <p className="mt-2 text-[11.5px] text-[#64748B]">
                 {tx('لا يتم عرض محادثات المجموعة إلا بعد الانضمام إليها.', 'Group messages are only visible after you join.')}
               </p>
 

@@ -110,7 +110,7 @@ import { NumioLogo } from './NumioLogo';
 import { QrCodeModal } from './QrCodeModal';
 import { QrScannerModal } from './QrScannerModal';
 import { CreateGroupModal } from './CreateGroupModal';
-import { GroupsHubModal } from './GroupsHubModal';
+import { JoinGroupModal } from './JoinGroupModal';
 import { GroupInfoModal } from './GroupInfoModal';
 import { GroupInvitePreviewModal } from './GroupInvitePreviewModal';
 import { SecurityNotesModal } from './SecurityNotesModal';
@@ -379,7 +379,7 @@ export function NumioAppShell({
   const [qrModalOpen, setQrModalOpen] = useState(false);
 
   // Unified Group Chat state
-  const [groupsHubOpen, setGroupsHubOpen] = useState(false);
+  const [joinGroupOpen, setJoinGroupOpen] = useState(false);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [securityNotesOpen, setSecurityNotesOpen] = useState(false);
   const [copiedHeaderNum, setCopiedHeaderNum] = useState(false);
@@ -1882,6 +1882,7 @@ export function NumioAppShell({
         t.name.toLowerCase().includes(q) ||
         t.subtitle.toLowerCase().includes(q) ||
         (t.peerNumioNumber ?? '').includes(q) ||
+        (t.groupInviteCode ?? '').toLowerCase().includes(q) ||
         lastMsg.toLowerCase().includes(q)
       );
     });
@@ -3425,17 +3426,27 @@ export function NumioAppShell({
                         {tx('قراءة الكل', 'Mark all read')}
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setGroupsHubOpen(true)}
-                      aria-label={tx('المجموعات', 'Groups')}
-                      title={tx('المجموعات', 'Groups')}
-                      className="my-1 inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE6FA] bg-[#EFF4FF] px-2 text-[11px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#DCE9FF]"
-                    >
-                      <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{tx('مجموعة', 'Group')}</span>
-                    </button>
                   </div>
+                </div>
+
+                {/* Group Actions Row: Join Group + Create Group */}
+                <div className="grid grid-cols-2 gap-1.5 border-t border-[#ECEFF4] py-2">
+                  <button
+                    type="button"
+                    onClick={() => setJoinGroupOpen(true)}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE6FA] bg-[#EFF4FF] px-2.5 text-[11.5px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#DCE9FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED]"
+                  >
+                    <QrCode className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{tx('انضمام إلى مجموعة', 'Join group')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCreateGroupOpen(true)}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE2EA] bg-white px-2.5 text-[11.5px] font-semibold text-[#0D1117] transition-colors hover:bg-[#F5F7FA] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D63ED]"
+                  >
+                    <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{tx('إنشاء مجموعة', 'Create group')}</span>
+                  </button>
                 </div>
               </div>
 
@@ -5268,21 +5279,28 @@ export function NumioAppShell({
         }}
       />
 
-      <GroupsHubModal
-        isOpen={groupsHubOpen}
-        token={token}
-        groups={threads.filter((t) => Boolean(t.isGroup))}
-        onClose={() => setGroupsHubOpen(false)}
-        onSelectGroup={(group) => {
-          setGroupsHubOpen(false);
-          handleSelectThread(group);
+      <JoinGroupModal
+        isOpen={joinGroupOpen}
+        onClose={() => setJoinGroupOpen(false)}
+        onSubmitCode={(code) => {
+          setJoinGroupOpen(false);
+          setGroupPreviewOpen(true);
+          setGroupPreviewLoading(true);
+          setGroupPreviewError('');
+          setGroupPreviewData(null);
+          void fetchGroupInvitePreview(token, code)
+            .then((preview) => setGroupPreviewData(preview))
+            .catch((err) =>
+              setGroupPreviewError(
+                err instanceof ApiError
+                  ? err.message
+                  : tx('تعذر قراءة تفاصيل المجموعة.', 'Could not load group details.')
+              )
+            )
+            .finally(() => setGroupPreviewLoading(false));
         }}
-        onCreateGroup={() => {
-          setGroupsHubOpen(false);
-          setCreateGroupOpen(true);
-        }}
-        onScanGroupQr={() => {
-          setGroupsHubOpen(false);
+        onScanQr={() => {
+          setJoinGroupOpen(false);
           setQrScannerMode('group');
           setQrScannerOpen(true);
         }}

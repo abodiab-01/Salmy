@@ -1300,7 +1300,7 @@ export async function clearAdminTrash(
 
 export async function createGroup(
   token: string,
-  payload: { name: string; description?: string; memberNumbers?: string[] }
+  payload: { name: string; description?: string; inviteCode?: string; memberNumbers?: string[] }
 ): Promise<{ group: ApiGroupDetails; groupId: string; skippedNumbers: string[] }> {
   return requestJson<{ group: ApiGroupDetails; groupId: string; skippedNumbers: string[] }>(
     '/api/groups',
@@ -1448,13 +1448,15 @@ export async function leaveGroup(
 
 export async function regenerateGroupInvite(
   token: string,
-  groupId: string
+  groupId: string,
+  inviteCode?: string
 ): Promise<string> {
   const data = await requestJson<{ ok: boolean; inviteCode: string }>(
     `/api/groups/${encodeURIComponent(groupId)}/regenerate-invite`,
     {
       method: 'POST',
       headers: buildAuthHeaders(token),
+      body: JSON.stringify(inviteCode ? { inviteCode } : {}),
     }
   );
   return data.inviteCode;

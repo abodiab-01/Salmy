@@ -21,7 +21,21 @@ import {
 export type GroupRole = 'owner' | 'admin' | 'member';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const INVITE_CODE_REGEX = /^[A-Za-z0-9_-]{8,64}$/;
+const INVITE_CODE_REGEX = /^[A-Za-z0-9_-]{6,64}$/;
+const CUSTOM_GROUP_CODE_REGEX = /^[A-Z0-9](?:[A-Z0-9-]{4,30})[A-Z0-9]$/;
+const GROUP_CODE_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+function normalizeGroupInviteInput(raw: string): { raw: string; upper: string } {
+  const cleaned = raw
+    .trim()
+    .replace(/^(?:(?:salmy|numio):\/\/group\/|(?:salmy|numio)-group:|(?:salmy|numio):group:)/i, '')
+    .trim();
+  return { raw: cleaned, upper: cleaned.toUpperCase() };
+}
+
+function normalizeCustomGroupCode(raw: string): string {
+  return normalizeGroupInviteInput(raw).upper.replace(/\s+/g, '');
+}
 
 const createGroupSchema = z.object({
   name: z
@@ -30,7 +44,12 @@ const createGroupSchema = z.object({
     .min(2, 'اسم المجموعة يجب أن يتكون من حرفين على الأقل.')
     .max(60, 'اسم المجموعة طويل جداً.'),
   description: z.string().trim().max(240, 'الوصف طويل جداً.').optional(),
+  inviteCode: z.string().trim().max(80).optional(),
   memberNumbers: z.array(z.string().trim().max(24)).max(100).optional(),
+});
+
+const regenerateInviteSchema = z.object({
+  inviteCode: z.string().trim().max(80).optional(),
 });
 
 const updateGroupSchema = z
@@ -64,7 +83,47 @@ const transferOwnershipSchema = z.object({
 });
 
 export function generateGroupInviteCode(): string {
-  return crypto.randomBytes(16).toString('base64url');
+  let digits = '';
+  for (let i = 0; i < 7; i += 1) {
+    digits += String(crypto.randomInt(0, 10));
+  }
+  let letters = '';
+  for (let i = 0; i < 3; i += 1) {
+    letters += GROUP_CODE_LETTERS[crypto.randomInt(0, GROUP_CODE_LETTERS.length)];
+  }
+  return `S-GR${digits}${letters}`;
+}
+
+async function isGroupInviteCodeTaken(code: string, excludeGroupId?: string): Promise<boolean> {
+  const upper = code.toUpperCase();
+  const { results } = await getStorageManager().queryAll(
+    'site_data',
+    (sql) => sql`
+      SELECT id FROM threads
+      WHERE COALESCE(is_group, FALSE) = TRUE
+        AND UPPER(group_invite_code) = ${upper}
+      LIMIT 1
+    `,
+    { strict: true }
+  );
+  for (const r of results) {
+    for (const row of r.value) {
+      if (!excludeGroupId || String(row.id) !== excludeGroupId) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+async function generateUniqueGroupInviteCode(): Promise<string> {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const candidate = generateGroupInviteCode();
+    if (!(await isGroupInviteCodeTaken(candidate))) {
+      return candidate;
+    }
+  }
+  throw new Error('تعذر توليد كود مجموعة فريد، يرجى المحاولة مرة أخرى.');
 }
 
 export function getGroupInitials(name: string): string {
@@ -445,7 +504,23 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
       const description = (parsed.data.description ?? '').trim();
       const initials = getGroupInitials(name);
       const groupId = `grp-${crypto.randomUUID()}`;
-      const inviteCode = generateGroupInviteCode();
+      const requestedCodeRaw = parsed.data.inviteCode ? normalizeCustomGroupCode(parsed.data.inviteCode) : '';
+      let inviteCode: string;
+      if (requestedCodeRaw) {
+        if (!CUSTOM_GROUP_CODE_REGEX.test(requestedCodeRaw)) {
+          res.status(400).json({
+            error: 'كود المجموعة يجب أن يكون من 6 إلى 32 خانة (أحرف إنجليزية وأرقام وشرطة - فقط، مثال: S-GR0001777HHJ).',
+          });
+          return;
+        }
+        if (await isGroupInviteCodeTaken(requestedCodeRaw)) {
+          res.status(409).json({ error: 'هذا الكود مستخدم بالفعل لمجموعة أخرى، اختر كوداً مختلفاً.' });
+          return;
+        }
+        inviteCode = requestedCodeRaw;
+      } else {
+        inviteCode = await generateUniqueGroupInviteCode();
+      }
 
       const rawNumbers = parsed.data.memberNumbers ?? [];
       const cleanNumbers = Array.from(
@@ -537,11 +612,11 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
     }
   });
 
-  // 2. Preview group metadata by QR invite code (STRICTLY NO MESSAGES)
+  // 2. Preview group metadata by invite code or QR (STRICTLY NO MESSAGES)
   app.get('/api/groups/invite/:code', requireAuth, async (req: Request, res: Response) => {
-    const code = String(req.params.code ?? '').trim();
-    if (!INVITE_CODE_REGEX.test(code)) {
-      res.status(400).json({ error: 'رمز دعوة المجموعة غير صالح.' });
+    const { raw: codeRaw, upper: codeUpper } = normalizeGroupInviteInput(String(req.params.code ?? ''));
+    if (!INVITE_CODE_REGEX.test(codeRaw)) {
+      res.status(400).json({ error: 'كود دعوة المجموعة غير صالح.' });
       return;
     }
 
@@ -557,7 +632,7 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
                  (SELECT gm2.role FROM group_members gm2 WHERE gm2.group_id = threads.id AND gm2.user_id = ${req.user!.id} LIMIT 1) AS my_role
           FROM threads
           WHERE COALESCE(is_group, FALSE) = TRUE
-            AND group_invite_code = ${code}
+            AND (group_invite_code = ${codeRaw} OR UPPER(group_invite_code) = ${codeUpper})
           LIMIT 1
         `,
         { strict: true }
@@ -607,7 +682,7 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
           name: String(r.name),
           initials: String(r.initials || getGroupInitials(String(r.name))),
           description: String(r.description ?? ''),
-          inviteCode: String(r.group_invite_code ?? code),
+          inviteCode: String(r.group_invite_code ?? codeRaw),
           memberCount: Number(r.member_count ?? 0),
           ownerLabel,
           ownerNumioNumber: ownerNum || null,
@@ -621,11 +696,11 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
     }
   });
 
-  // 3. Join group via QR invite code
+  // 3. Join group via invite code or QR
   app.post('/api/groups/invite/:code/join', requireAuth, async (req: Request, res: Response) => {
-    const code = String(req.params.code ?? '').trim();
-    if (!INVITE_CODE_REGEX.test(code)) {
-      res.status(400).json({ error: 'رمز دعوة المجموعة غير صالح.' });
+    const { raw: codeRaw, upper: codeUpper } = normalizeGroupInviteInput(String(req.params.code ?? ''));
+    if (!INVITE_CODE_REGEX.test(codeRaw)) {
+      res.status(400).json({ error: 'كود دعوة المجموعة غير صالح.' });
       return;
     }
 
@@ -638,7 +713,7 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
         (sql) => sql`
           SELECT id, name FROM threads
           WHERE COALESCE(is_group, FALSE) = TRUE
-            AND group_invite_code = ${code}
+            AND (group_invite_code = ${codeRaw} OR UPPER(group_invite_code) = ${codeUpper})
           LIMIT 1
         `,
         { strict: true }
@@ -677,7 +752,7 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
         groupId,
         actorUserId: userId,
         actorNumioNumber: req.user!.numioNumber,
-        text: `انضم ${joinerLabel} إلى المجموعة عبر رمز QR`,
+        text: `انضم ${joinerLabel} إلى المجموعة عبر كود الدعوة`,
         realtime,
         memberIds,
       });
@@ -1156,12 +1231,22 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
     }
   });
 
-  // 11. Regenerate QR invite code (owner only)
+  // 11. Regenerate or customize group invite code / QR (owner only)
   app.post(
     '/api/groups/:groupId/regenerate-invite',
     requireAuth,
     async (req: Request, res: Response) => {
       const groupId = String(req.params.groupId ?? '').trim();
+      if (!groupId || groupId.length > 120) {
+        res.status(400).json({ error: 'معرّف المجموعة غير صالح.' });
+        return;
+      }
+      const parsed = regenerateInviteSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: 'كود المجموعة غير صالح.' });
+        return;
+      }
+
       try {
         const membership = await getGroupMembership(groupId, req.user!.id);
         if (!membership) {
@@ -1169,7 +1254,7 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
           return;
         }
         if (membership.role !== 'owner') {
-          res.status(403).json({ error: 'تحديث رمز الدعوة متاح للمشرف الأساسي فقط.' });
+          res.status(403).json({ error: 'تحديث كود الدعوة متاح للمشرف الأساسي فقط.' });
           return;
         }
 
@@ -1178,7 +1263,27 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
           res.status(404).json({ error: 'المجموعة غير موجودة.' });
           return;
         }
-        const inviteCode = generateGroupInviteCode();
+
+        const requestedCodeRaw = parsed.data.inviteCode
+          ? normalizeCustomGroupCode(parsed.data.inviteCode)
+          : '';
+        let inviteCode: string;
+        if (requestedCodeRaw) {
+          if (!CUSTOM_GROUP_CODE_REGEX.test(requestedCodeRaw)) {
+            res.status(400).json({
+              error: 'كود المجموعة يجب أن يكون من 6 إلى 32 خانة (أحرف إنجليزية وأرقام وشرطة - فقط، مثال: S-GR0001777HHJ).',
+            });
+            return;
+          }
+          if (await isGroupInviteCodeTaken(requestedCodeRaw, groupId)) {
+            res.status(409).json({ error: 'هذا الكود مستخدم بالفعل لمجموعة أخرى، اختر كوداً مختلفاً.' });
+            return;
+          }
+          inviteCode = requestedCodeRaw;
+        } else {
+          inviteCode = await generateUniqueGroupInviteCode();
+        }
+
         await getStorageManager().executeOnNode('site_data', nodeId, 'write', (sql) => sql`
           UPDATE threads
           SET group_invite_code = ${inviteCode}
@@ -1188,7 +1293,7 @@ export function registerGroupRoutes(app: Express, realtime: RealtimeHub): void {
         broadcastGroupUpdated(realtime, memberIds, groupId);
         res.json({ ok: true, inviteCode });
       } catch (err) {
-        handleDbError(res, err, 'تعذر تجديد رمز الدعوة.');
+        handleDbError(res, err, 'تعذر تحديث كود الدعوة.');
       }
     }
   );

@@ -26,12 +26,19 @@ function extractNumioNumber(raw: string): string | null {
   return null;
 }
 
-function extractGroupInviteCode(raw: string): string | null {
+function extractGroupInviteCode(raw: string, mode: 'auto' | 'contact' | 'group'): string | null {
   const trimmed = raw.trim();
   const match = trimmed.match(
-    /^(?:(?:salmy|numio):\/\/group\/|(?:salmy|numio)-group:|(?:salmy|numio):group:)([A-Za-z0-9_-]{8,64})$/i
+    /^(?:(?:salmy|numio):\/\/group\/|(?:salmy|numio)-group:|(?:salmy|numio):group:)([A-Za-z0-9_-]{6,64})$/i
   );
-  return match ? match[1] : null;
+  if (match) return match[1];
+  if (/^S-GR[A-Za-z0-9-]{3,28}$/i.test(trimmed)) {
+    return trimmed.toUpperCase();
+  }
+  if (mode === 'group' && /^[A-Za-z0-9_-]{6,64}$/.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
 }
 
 export function QrScannerModal({
@@ -70,7 +77,7 @@ export function QrScannerModal({
     (payload: string) => {
       if (handledRef.current) return;
 
-      const groupCode = extractGroupInviteCode(payload);
+      const groupCode = extractGroupInviteCode(payload, mode);
       if (groupCode && onScanGroupInvite && mode !== 'contact') {
         handledRef.current = true;
         stopCamera();

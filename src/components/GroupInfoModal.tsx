@@ -78,6 +78,8 @@ export function GroupInfoModal({
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
+  const [customCodeInput, setCustomCodeInput] = useState('');
+  const [savingCustomCode, setSavingCustomCode] = useState(false);
 
   const loadDetails = useCallback(async () => {
     if (!groupId) return;
@@ -88,6 +90,7 @@ export function GroupInfoModal({
       setGroup(data);
       setEditName(data.name);
       setEditDesc(data.description);
+      setCustomCodeInput(data.inviteCode);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : txGlobal('تعذر تحميل تفاصيل المجموعة.', 'Could not load group details.'));
     } finally {
@@ -266,12 +269,12 @@ export function GroupInfoModal({
   const handleCopyInvite = async () => {
     if (!group?.inviteCode) return;
     try {
-      await navigator.clipboard.writeText(`salmy://group/${group.inviteCode}`);
+      await navigator.clipboard.writeText(group.inviteCode);
       setCopiedInvite(true);
-      onNotify(tx('تم نسخ رمز دعوة المجموعة', 'Group invite code copied'));
+      onNotify(tx('تم نسخ كود المجموعة', 'Group code copied'));
       window.setTimeout(() => setCopiedInvite(false), 1800);
     } catch {
-      onNotify(tx('تعذر نسخ رمز الدعوة', 'Could not copy invite code'));
+      onNotify(tx('تعذر نسخ كود المجموعة', 'Could not copy group code'));
     }
   };
 
@@ -285,6 +288,34 @@ export function GroupInfoModal({
     document.body.removeChild(link);
   };
 
+  const handleSaveCustomCode = async () => {
+    if (!group || !isOwner) return;
+    const cleaned = customCodeInput.trim().toUpperCase().replace(/\s+/g, '');
+    if (!/^[A-Z0-9](?:[A-Z0-9-]{4,30})[A-Z0-9]$/.test(cleaned)) {
+      setError(
+        tx(
+          'كود المجموعة يجب أن يكون من 6 إلى 32 خانة (أحرف إنجليزية وأرقام وشرطة - فقط، مثال: S-GR0001777HHJ).',
+          'Group code must be 6–32 characters (letters, numbers, and - only, e.g. S-GR0001777HHJ).'
+        )
+      );
+      return;
+    }
+    if (cleaned === group.inviteCode.toUpperCase()) return;
+    setSavingCustomCode(true);
+    setError('');
+    try {
+      const nextCode = await regenerateGroupInvite(token, group.id, cleaned);
+      setGroup({ ...group, inviteCode: nextCode });
+      setCustomCodeInput(nextCode);
+      onGroupUpdated();
+      onNotify(tx('تم تحديث كود المجموعة بنجاح', 'Group code updated'));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : tx('تعذر تحديث الكود.', 'Could not update code.'));
+    } finally {
+      setSavingCustomCode(false);
+    }
+  };
+
   const handleRegenerateInvite = async () => {
     if (!group || !isOwner) return;
     setRegenerating(true);
@@ -292,10 +323,11 @@ export function GroupInfoModal({
     try {
       const nextCode = await regenerateGroupInvite(token, group.id);
       setGroup({ ...group, inviteCode: nextCode });
+      setCustomCodeInput(nextCode);
       onGroupUpdated();
-      onNotify(tx('تم تجديد رمز QR للمجموعة', 'Group QR code regenerated'));
+      onNotify(tx('تم توليد كود ورمز QR جديدين للمجموعة', 'Generated a new group code and QR'));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : tx('تعذر تجديد الرمز.', 'Could not regenerate code.'));
+      setError(err instanceof ApiError ? err.message : tx('تعذر تجديد الكود.', 'Could not regenerate code.'));
     } finally {
       setRegenerating(false);
     }
@@ -396,15 +428,15 @@ export function GroupInfoModal({
                   </div>
                   <p className="mt-3 text-[11.5px] text-white/65">
                     {tx(
-                      'يمكن لأي مستخدم مسح هذا الرمز من تبويب «حسابي» لعرض التفاصيل والانضمام.',
-                      'Anyone can scan this code from their Account tab to preview and join.'
+                      'يمكن لأي مستخدم مسح الرمز أو إدخال الكود من زر «انضمام إلى مجموعة» في صفحة الدردشات.',
+                      'Anyone can scan this QR or enter the code from "Join group" in Chats.'
                     )}
                   </p>
                   <p
                     dir="ltr"
-                    className="font-id mt-2 truncate rounded-lg bg-white/[0.08] px-3 py-1.5 text-[11px] text-[#93C5FD]"
+                    className="font-id mt-2 truncate rounded-lg bg-white/[0.08] px-3 py-2 text-[14px] font-bold tracking-[0.08em] text-[#93C5FD]"
                   >
-                    salmy://group/{group.inviteCode}
+                    {group.inviteCode}
                   </p>
                 </div>
 
@@ -422,7 +454,7 @@ export function GroupInfoModal({
                     ) : (
                       <>
                         <Copy className="h-4 w-4" aria-hidden="true" />
-                        <span>{tx('نسخ الرمز', 'Copy code')}</span>
+                        <span>{tx('نسخ الكود', 'Copy code')}</span>
                       </>
                     )}
                   </button>
@@ -438,15 +470,57 @@ export function GroupInfoModal({
                 </div>
 
                 {isOwner && (
-                  <button
-                    type="button"
-                    disabled={regenerating}
-                    onClick={() => void handleRegenerateInvite()}
-                    className="inline-flex h-9.5 w-full items-center justify-center gap-1.5 rounded-xl border border-[#E5E9F0] bg-[#FAFBFD] text-[12px] font-medium text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-50"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${regenerating ? 'animate-spin' : ''}`} aria-hidden="true" />
-                    <span>{tx('تجديد رمز QR (إلغاء الرمز السابق)', 'Regenerate QR (revoke previous)')}</span>
-                  </button>
+                  <div className="space-y-2.5 border-t border-[#E5E9F0] pt-3.5">
+                    <label
+                      htmlFor="group-info-custom-code"
+                      className="block text-[12px] font-semibold text-[#0D1117]"
+                    >
+                      {tx('تخصيص كود المجموعة', 'Customize group code')}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="group-info-custom-code"
+                        type="text"
+                        dir="ltr"
+                        maxLength={32}
+                        autoCapitalize="characters"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        value={customCodeInput}
+                        onChange={(e) =>
+                          setCustomCodeInput(
+                            e.target.value
+                              .toUpperCase()
+                              .replace(/[^A-Z0-9-]/g, '')
+                              .slice(0, 32)
+                          )
+                        }
+                        placeholder="S-GR0001777HHJ"
+                        className="font-id h-9.5 flex-1 rounded-xl border border-[#DCE2EA] bg-[#F8FAFC] px-3 text-left text-[13px] font-semibold tracking-[0.06em] text-[#0D1117] focus:border-[#1D63ED] focus:bg-white focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={
+                          savingCustomCode ||
+                          customCodeInput.trim().length < 6 ||
+                          customCodeInput.trim().toUpperCase() === group.inviteCode.toUpperCase()
+                        }
+                        onClick={() => void handleSaveCustomCode()}
+                        className="inline-flex h-9.5 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-[#0D1117] px-3.5 text-[12px] font-semibold text-white transition-colors hover:bg-[#1E293B] disabled:opacity-45"
+                      >
+                        {savingCustomCode ? tx('جاري الحفظ...', 'Saving...') : tx('حفظ الكود', 'Save code')}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={regenerating}
+                      onClick={() => void handleRegenerateInvite()}
+                      className="inline-flex h-9.5 w-full items-center justify-center gap-1.5 rounded-xl border border-[#E5E9F0] bg-[#FAFBFD] text-[12px] font-medium text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${regenerating ? 'animate-spin' : ''}`} aria-hidden="true" />
+                      <span>{tx('توليد كود ورمز QR تلقائي جديد', 'Generate new code & QR')}</span>
+                    </button>
+                  </div>
                 )}
               </div>
             ) : (

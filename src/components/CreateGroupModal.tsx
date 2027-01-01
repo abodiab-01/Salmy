@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   Plus,
+  RefreshCw,
   Search,
   UserPlus,
   Users,
@@ -35,6 +36,21 @@ function getPreviewInitials(name: string): string {
   return clean.slice(0, 2);
 }
 
+function generatePreviewGroupCode(): string {
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  let digits = '';
+  for (let i = 0; i < 7; i += 1) {
+    digits += String(Math.floor(Math.random() * 10));
+  }
+  let suffix = '';
+  for (let i = 0; i < 3; i += 1) {
+    suffix += letters[Math.floor(Math.random() * letters.length)];
+  }
+  return `S-GR${digits}${suffix}`;
+}
+
+const CUSTOM_GROUP_CODE_REGEX = /^[A-Z0-9](?:[A-Z0-9-]{4,30})[A-Z0-9]$/;
+
 export function CreateGroupModal({
   isOpen,
   token,
@@ -46,6 +62,7 @@ export function CreateGroupModal({
   const { isEn, tx } = useLanguage();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [customInviteCode, setCustomInviteCode] = useState('');
   const [contactSearch, setContactSearch] = useState('');
   const [selectedNumbers, setSelectedNumbers] = useState<string[]>([]);
   const [manualNumber, setManualNumber] = useState('');
@@ -62,6 +79,7 @@ export function CreateGroupModal({
     if (!isOpen) return;
     setName('');
     setDescription('');
+    setCustomInviteCode('');
     setContactSearch('');
     setSelectedNumbers([]);
     setManualNumber('');
@@ -173,6 +191,16 @@ export function CreateGroupModal({
       setError(tx('اسم المجموعة يجب أن يتكون من حرفين على الأقل.', 'Group name must be at least 2 characters.'));
       return;
     }
+    const cleanCode = customInviteCode.trim().toUpperCase().replace(/\s+/g, '');
+    if (cleanCode && !CUSTOM_GROUP_CODE_REGEX.test(cleanCode)) {
+      setError(
+        tx(
+          'كود المجموعة يجب أن يكون من 6 إلى 32 خانة (أحرف إنجليزية وأرقام وشرطة - فقط، مثال: S-GR0001777HHJ).',
+          'Group code must be 6–32 characters (letters, numbers, and - only, e.g. S-GR0001777HHJ).'
+        )
+      );
+      return;
+    }
     setSubmitting(true);
     setError('');
     try {
@@ -185,6 +213,7 @@ export function CreateGroupModal({
       const result = await createGroup(token, {
         name: cleanName,
         description: description.trim() || undefined,
+        inviteCode: cleanCode || undefined,
         memberNumbers: allNumbers,
       });
       setCreatedGroup(result.group);
@@ -200,7 +229,7 @@ export function CreateGroupModal({
   const handleCopyInvite = async () => {
     if (!createdGroup?.inviteCode) return;
     try {
-      await navigator.clipboard.writeText(`salmy://group/${createdGroup.inviteCode}`);
+      await navigator.clipboard.writeText(createdGroup.inviteCode);
       setCopiedCode(true);
       window.setTimeout(() => setCopiedCode(false), 1800);
     } catch {
@@ -337,7 +366,7 @@ export function CreateGroupModal({
                       ) : (
                         <>
                           <Copy className="h-4 w-4" aria-hidden="true" />
-                          <span>{tx('نسخ رمز الدعوة', 'Copy invite')}</span>
+                          <span>{tx('نسخ الكود', 'Copy code')}</span>
                         </>
                       )}
                     </button>
@@ -376,14 +405,14 @@ export function CreateGroupModal({
                 </div>
                 <p
                   dir="ltr"
-                  className="font-id mt-4 truncate rounded-lg bg-white/[0.08] px-3 py-2 text-[11.5px] text-[#93C5FD]"
+                  className="font-id mt-4 truncate rounded-lg bg-white/[0.08] px-3 py-2 text-[14px] font-bold tracking-[0.08em] text-[#93C5FD]"
                 >
-                  salmy://group/{createdGroup.inviteCode}
+                  {createdGroup.inviteCode}
                 </p>
                 <p className="mt-3 text-[12px] leading-relaxed text-white/55">
                   {tx(
-                    'يمكن لأي مستخدم مسحه من تبويب «حسابي» لمعاينة المجموعة والانضمام.',
-                    'Anyone can scan this from their Account tab to preview and join the group.'
+                    'يمكن لأي مستخدم مسح رمز QR أو إدخال الكود أعلاه من زر «انضمام إلى مجموعة» في صفحة الدردشات.',
+                    'Anyone can scan this QR code or enter the code above from "Join group" in Chats.'
                   )}
                 </p>
               </div>
@@ -462,6 +491,60 @@ export function CreateGroupModal({
                       placeholder={tx('وصف مختصر يظهر للمستخدمين عند مسح رمز QR قبل الانضمام', 'Short description shown when users scan the QR code before joining')}
                       className="mt-2 w-full resize-none rounded-xl border border-[#DCE2EA] bg-white px-4 py-3 text-[13.5px] leading-relaxed text-[#0D1117] placeholder:text-[#94A3B8] transition-colors focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15 dark:border-white/15 dark:bg-[#0F1626] dark:text-white"
                     />
+                  </div>
+
+                  {/* Optional Custom Group Code */}
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="grp-page-code"
+                        className="text-[13px] font-semibold text-[#0D1117] dark:text-white"
+                      >
+                        {tx('كود المجموعة', 'Group code')}{' '}
+                        <span className="font-normal text-[#64748B] dark:text-[#94A3B8]">
+                          {tx('(اختياري)', '(optional)')}
+                        </span>
+                      </label>
+                      <span className="font-id text-[11.5px] text-[#94A3B8]">
+                        {customInviteCode.length}/32
+                      </span>
+                    </div>
+                    <div className="mt-2 flex items-center gap-2">
+                      <input
+                        id="grp-page-code"
+                        type="text"
+                        dir="ltr"
+                        maxLength={32}
+                        autoCapitalize="characters"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        value={customInviteCode}
+                        onChange={(e) =>
+                          setCustomInviteCode(
+                            e.target.value
+                              .toUpperCase()
+                              .replace(/[^A-Z0-9-]/g, '')
+                              .slice(0, 32)
+                          )
+                        }
+                        placeholder="S-GR0001777HHJ"
+                        className="font-id h-11 flex-1 rounded-xl border border-[#DCE2EA] bg-white px-4 text-left text-[13.5px] font-semibold tracking-[0.06em] text-[#0D1117] placeholder:font-normal placeholder:tracking-normal placeholder:text-[#94A3B8] transition-colors focus:border-[#1D63ED] focus:outline-none focus:ring-2 focus:ring-[#1D63ED]/15 dark:border-white/15 dark:bg-[#0F1626] dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setCustomInviteCode(generatePreviewGroupCode())}
+                        className="inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE6FA] bg-[#EFF4FF] px-3.5 text-[12.5px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#DCE9FF] dark:border-[#1D63ED]/35 dark:bg-[#1D63ED]/15 dark:text-[#93C5FD]"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{tx('توليد', 'Generate')}</span>
+                      </button>
+                    </div>
+                    <p className="mt-1.5 text-[11.5px] text-[#64748B] dark:text-[#94A3B8]">
+                      {tx(
+                        'يمكنك تخصيص كود أرقام وأحرف، أو تركه فارغاً ليتم التوليد تلقائياً.',
+                        'Customize an alphanumeric code, or leave blank to generate one automatically.'
+                      )}
+                    </p>
                   </div>
 
                   {/* Add Arbitrary Salmy Number Not in Contacts */}
