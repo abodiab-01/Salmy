@@ -1,5 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
-import { Clock, Image as ImageIcon, Loader2, Save, Send, Trash2, Type, Video, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Clock,
+  Image as ImageIcon,
+  Loader2,
+  Minus,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Type,
+  Upload,
+  X,
+} from 'lucide-react';
 import {
   ApiError,
   ApiFeedPost,
@@ -26,12 +38,12 @@ const MAX_VIDEO_BYTES = 6 * 1024 * 1024;
 const MAX_TEXT_LEN = 2000;
 
 const DURATION_PRESETS = [
-  { minutes: 15, ar: '15 د', en: '15m' },
-  { minutes: 60, ar: '60 د', en: '1h' },
-  { minutes: 360, ar: '6 س', en: '6h' },
-  { minutes: 1440, ar: '24 س', en: '1d' },
-  { minutes: 10080, ar: '7 أيام', en: '7d' },
-  { minutes: 20160, ar: '14 يوم', en: '14d' },
+  { minutes: 15, ar: '15 دقيقة', en: '15 min' },
+  { minutes: 60, ar: 'ساعة', en: '1 hour' },
+  { minutes: 360, ar: '6 ساعات', en: '6 hours' },
+  { minutes: 1440, ar: 'يوم', en: '1 day' },
+  { minutes: 10080, ar: '7 أيام', en: '7 days' },
+  { minutes: 20160, ar: '14 يوم', en: '14 days' },
 ];
 
 export function formatDurationLabel(minutes: number, isEn: boolean): string {
@@ -81,6 +93,19 @@ export function formatDurationLabel(minutes: number, isEn: boolean): string {
   return parts.join(' ');
 }
 
+function formatExpiryTime(minutes: number, isEn: boolean): string {
+  const target = new Date(Date.now() + minutes * 60_000);
+  try {
+    return new Intl.DateTimeFormat(isEn ? 'en-US' : 'ar', {
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(minutes >= 1440 ? { day: 'numeric', month: 'short' } : {}),
+    }).format(target);
+  } catch {
+    return '';
+  }
+}
+
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -94,6 +119,27 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
+function stepDuration(current: number, direction: 1 | -1): number {
+  const base = Number.isFinite(current) && current >= 1 ? Math.round(current) : 60;
+  let step = 1;
+  if (direction === 1) {
+    if (base >= 1440) step = 1440;
+    else if (base >= 120) step = 60;
+    else if (base >= 60) step = 30;
+    else if (base >= 15) step = 15;
+    else if (base >= 5) step = 5;
+    else step = 1;
+  } else {
+    if (base > 1440) step = 1440;
+    else if (base > 120) step = 60;
+    else if (base > 60) step = 30;
+    else if (base > 15) step = 15;
+    else if (base > 5) step = 5;
+    else step = 1;
+  }
+  return Math.max(MIN_FEED_DURATION_MINUTES, Math.min(MAX_FEED_DURATION_MINUTES, base + direction * step));
+}
+
 export function CreateFeedPostModal({
   isOpen,
   token,
@@ -104,6 +150,8 @@ export function CreateFeedPostModal({
 }: CreateFeedPostModalProps) {
   const { isEn, tx } = useLanguage();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const dragDepthRef = useRef(0);
   const isEditing = Boolean(editingPost);
 
   const [mode, setMode] = useState<'text' | 'media'>('text');
@@ -118,9 +166,11 @@ export function CreateFeedPostModal({
   const [loadingExistingMedia, setLoadingExistingMedia] = useState(false);
   const [removedExistingMedia, setRemovedExistingMedia] = useState(false);
 
+  const [isDragging, setIsDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  // Reset form state whenever composer opens or editing target changes
   useEffect(() => {
     if (!isOpen) return;
     setError('');
@@ -128,6 +178,8 @@ export function CreateFeedPostModal({
     setDurationTouched(false);
     setMediaFile(null);
     setRemovedExistingMedia(false);
+    setIsDragging(false);
+    dragDepthRef.current = 0;
 
     if (editingPost) {
       setText(editingPost.text || '');
@@ -169,6 +221,25 @@ export function CreateFeedPostModal({
     }
   }, [isOpen, editingPost]);
 
+  // Lock background scroll while full-screen composer is open
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen]);
+
+  // Smooth auto-focus on desktop viewports
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined' || window.innerWidth < 768) return;
+    const timer = window.setTimeout(() => {
+      textareaRef.current?.focus();
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, editingPost]);
+
   // Fetch authenticated preview of existing media when editing a media post
   useEffect(() => {
     if (!isOpen || !editingPost?.media || !keepingExistingMedia || mediaFile) {
@@ -196,16 +267,14 @@ export function CreateFeedPostModal({
     };
   }, [isOpen, editingPost, keepingExistingMedia, mediaFile, token]);
 
+  // Auto-grow textarea smoothly with content
   useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose, submitting]);
-
-  if (!isOpen) return null;
+    if (!isOpen || !textareaRef.current) return;
+    const el = textareaRef.current;
+    el.style.height = 'auto';
+    const minHeight = mode === 'media' ? 96 : 168;
+    el.style.height = `${Math.max(minHeight, el.scrollHeight)}px`;
+  }, [text, mode, isOpen]);
 
   const hasAnyMedia = Boolean(mediaFile || keepingExistingMedia);
   const parsedDuration = Number(toEnglishDigits(durationInput).replace(/[^\d]/g, ''));
@@ -213,8 +282,12 @@ export function CreateFeedPostModal({
     Number.isFinite(parsedDuration) &&
     parsedDuration >= MIN_FEED_DURATION_MINUTES &&
     parsedDuration <= MAX_FEED_DURATION_MINUTES;
+  const canSubmit =
+    !submitting &&
+    Boolean(text.trim() || hasAnyMedia) &&
+    (isEditing && !durationTouched ? true : durationValid);
 
-  const handleRemoveMedia = () => {
+  const handleRemoveMedia = useCallback(() => {
     if (mediaPreviewUrl && mediaFile) URL.revokeObjectURL(mediaPreviewUrl);
     setMediaFile(null);
     setMediaKind(null);
@@ -224,47 +297,49 @@ export function CreateFeedPostModal({
       setRemovedExistingMedia(true);
     }
     if (fileInputRef.current) fileInputRef.current.value = '';
-  };
+  }, [editingPost?.media, mediaFile, mediaPreviewUrl]);
 
-  const handleSelectFile = (file: File | undefined) => {
-    if (!file) return;
-    setError('');
-    const mime = (file.type || '').toLowerCase();
-    const isImage = mime.startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(file.name);
-    const isVideo = mime.startsWith('video/') || /\.(mp4|m4v|webm|mov)$/i.test(file.name);
+  const handleSelectFile = useCallback(
+    (file: File | undefined) => {
+      if (!file) return;
+      setError('');
+      const mime = (file.type || '').toLowerCase();
+      const isImage = mime.startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(file.name);
+      const isVideo = mime.startsWith('video/') || /\.(mp4|m4v|webm|mov)$/i.test(file.name);
 
-    if (!isImage && !isVideo) {
-      setError(
-        tx(
-          'يرجى اختيار صورة (JPG/PNG/WebP/GIF) أو فيديو (MP4/WebM/MOV).',
-          'Please pick an image (JPG/PNG/WebP/GIF) or video (MP4/WebM/MOV).'
-        )
-      );
-      return;
-    }
+      if (!isImage && !isVideo) {
+        setError(
+          tx(
+            'يرجى اختيار صورة (JPG/PNG/WebP/GIF) أو فيديو (MP4/WebM/MOV).',
+            'Please pick an image (JPG/PNG/WebP/GIF) or video (MP4/WebM/MOV).'
+          )
+        );
+        return;
+      }
 
-    const kind: 'image' | 'video' = isVideo ? 'video' : 'image';
-    const maxBytes = kind === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
-    if (file.size > maxBytes) {
-      setError(
-        kind === 'video'
-          ? tx('الحد الأقصى لحجم الفيديو هو 6 MB.', 'Max video size is 6 MB.')
-          : tx('الحد الأقصى لحجم الصورة هو 4 MB.', 'Max image size is 4 MB.')
-      );
-      return;
-    }
+      const kind: 'image' | 'video' = isVideo ? 'video' : 'image';
+      const maxBytes = kind === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+      if (file.size > maxBytes) {
+        setError(
+          kind === 'video'
+            ? tx('الحد الأقصى لحجم الفيديو هو 6 MB.', 'Max video size is 6 MB.')
+            : tx('الحد الأقصى لحجم الصورة هو 4 MB.', 'Max image size is 4 MB.')
+        );
+        return;
+      }
 
-    if (mediaPreviewUrl && mediaFile) URL.revokeObjectURL(mediaPreviewUrl);
-    setMediaFile(file);
-    setMediaKind(kind);
-    setKeepingExistingMedia(false);
-    setRemovedExistingMedia(false);
-    setMediaPreviewUrl(URL.createObjectURL(file));
-    setMode('media');
-  };
+      if (mediaPreviewUrl && mediaFile) URL.revokeObjectURL(mediaPreviewUrl);
+      setMediaFile(file);
+      setMediaKind(kind);
+      setKeepingExistingMedia(false);
+      setRemovedExistingMedia(false);
+      setMediaPreviewUrl(URL.createObjectURL(file));
+      setMode('media');
+    },
+    [mediaFile, mediaPreviewUrl, tx]
+  );
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitPost = useCallback(async () => {
     if (submitting) return;
     setError('');
 
@@ -332,215 +407,333 @@ export function CreateFeedPostModal({
     } finally {
       setSubmitting(false);
     }
+  }, [
+    durationTouched,
+    durationValid,
+    editingPost,
+    hasAnyMedia,
+    isEditing,
+    mediaFile,
+    mediaKind,
+    onClose,
+    onPostCreated,
+    onPostUpdated,
+    parsedDuration,
+    removedExistingMedia,
+    submitting,
+    text,
+    token,
+    tx,
+  ]);
+
+  // Escape to close, Ctrl/Cmd + Enter to publish
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submitting) {
+        onClose();
+      } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && canSubmit) {
+        e.preventDefault();
+        void submitPost();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose, submitting, canSubmit, submitPost]);
+
+  const handleDragEnter = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragging(true);
   };
 
-  return (
+  const handleDragOver = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setIsDragging(false);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragging(false);
+    handleSelectFile(e.dataTransfer.files?.[0]);
+  };
+
+  if (!isOpen || typeof document === 'undefined') return null;
+
+  const charPercent = Math.min(100, (text.length / MAX_TEXT_LEN) * 100);
+  const nearLimit = text.length >= MAX_TEXT_LEN - 150;
+  const expiryPreview = durationValid ? formatExpiryTime(Math.round(parsedDuration), isEn) : '';
+
+  const content = (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#080B12]/65 px-4 py-6 backdrop-blur-[3px]"
+      className="animate-composer-enter fixed inset-0 z-[70] flex h-[100dvh] w-full flex-col bg-white text-[#0D1117] dark:bg-[#0B0F19] dark:text-[#F1F5F9]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="create-feed-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !submitting) onClose();
-      }}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
     >
-      <div className="animate-modal-enter relative flex max-h-[90vh] w-full max-w-[490px] flex-col overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white shadow-[0_28px_70px_-24px_rgba(13,17,23,0.5)] dark:border-white/10 dark:bg-[#0F141F]">
-        <div className="flex items-center justify-between border-b border-[#E5E9F0] px-5 py-3.5 dark:border-white/10">
-          <h2 id="create-feed-title" className="text-[15.5px] font-bold text-[#0D1117] dark:text-white">
-            {isEditing ? tx('تعديل المستجد', 'Edit update') : tx('نشر مستجد جديد', 'New update')}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={submitting}
-            aria-label={tx('إغلاق', 'Close')}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0D1117] disabled:opacity-50 dark:text-[#94A3B8] dark:hover:bg-white/[0.08] dark:hover:text-white"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
+      {/* Hidden shared file input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
+        className="hidden"
+        onChange={(e) => {
+          handleSelectFile(e.target.files?.[0]);
+          e.target.value = '';
+        }}
+      />
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-1 flex-col overflow-y-auto">
-          <div className="space-y-4 p-5">
-            {/* Post type selector */}
-            <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#F4F6FA] p-1 dark:bg-white/[0.05]">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('text');
-                  handleRemoveMedia();
-                }}
-                className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition-all ${
-                  mode === 'text'
-                    ? 'bg-white text-[#1D63ED] shadow-xs dark:bg-[#182032] dark:text-[#60A5FA]'
-                    : 'text-[#64748B] hover:text-[#0D1117] dark:text-[#94A3B8] dark:hover:text-white'
-                }`}
+      {/* Full-screen drag overlay */}
+      {isDragging && (
+        <div className="pointer-events-none fixed inset-0 z-[80] flex items-center justify-center bg-white/85 backdrop-blur-sm dark:bg-[#0B0F19]/85">
+          <div className="flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-[#1D63ED] px-10 py-8 text-center dark:border-[#60A5FA]">
+            <Upload className="h-8 w-8 text-[#1D63ED] dark:text-[#60A5FA]" aria-hidden="true" />
+            <p className="text-[16px] font-semibold text-[#0D1117] dark:text-white">
+              {tx('أفلت الصورة أو الفيديو هنا', 'Drop your photo or video here')}
+            </p>
+            <p className="text-[13px] text-[#64748B] dark:text-[#94A3B8]">
+              {tx('صورة حتى 4 MB · فيديو حتى 6 MB', 'Image up to 4 MB · Video up to 6 MB')}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Minimal sticky top bar (56px + safe-area top) */}
+      <header className="flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center justify-between gap-4 border-b border-[#E5E9F0] bg-white/95 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md sm:px-6 dark:border-white/10 dark:bg-[#0B0F19]/95">
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={submitting}
+          aria-label={tx('إغلاق', 'Close')}
+          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#475569] transition-all duration-150 hover:bg-[#F1F5F9] hover:text-[#0D1117] focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-95 disabled:opacity-50 dark:text-[#94A3B8] dark:hover:bg-white/[0.08] dark:hover:text-white"
+        >
+          <X className="h-5 w-5" aria-hidden="true" />
+        </button>
+
+        <h2
+          id="create-feed-title"
+          className="truncate text-[15.5px] font-semibold tracking-tight text-[#0D1117] dark:text-white"
+        >
+          {isEditing ? tx('تعديل المستجد', 'Edit update') : tx('مستجد جديد', 'New update')}
+        </h2>
+
+        <button
+          type="button"
+          onClick={() => void submitPost()}
+          disabled={!canSubmit}
+          className="inline-flex h-9 min-w-[78px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#1D63ED] px-4 text-[13.5px] font-semibold text-white transition-all duration-150 hover:bg-[#1652C9] focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-[0.97] disabled:bg-[#CBD5E1] disabled:text-white/90 dark:disabled:bg-white/10 dark:disabled:text-white/40"
+        >
+          {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+          <span className="whitespace-nowrap">
+            {submitting
+              ? isEditing
+                ? tx('حفظ...', 'Saving...')
+                : tx('نشر...', 'Posting...')
+              : isEditing
+                ? tx('حفظ', 'Save')
+                : tx('نشر', 'Publish')}
+          </span>
+        </button>
+      </header>
+
+      {/* Expansive scrollable body */}
+      <main className="flex-1 overflow-y-auto">
+        <div className="mx-auto flex min-h-full w-full max-w-[1040px] flex-col lg:flex-row">
+          {/* Primary writing & media canvas */}
+          <section className="flex flex-1 flex-col px-5 py-6 sm:px-8 sm:py-8 lg:py-10">
+            {/* Segmented mode selector */}
+            <div className="mb-6 flex items-center justify-between gap-4">
+              <div
+                className="inline-flex items-center gap-1 rounded-xl bg-[#F4F6FA] p-1 dark:bg-white/[0.06]"
+                role="tablist"
+                aria-label={tx('نوع المستجد', 'Update type')}
               >
-                <Type className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{tx('كتابي فقط', 'Text only')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('media');
-                  if (!hasAnyMedia) fileInputRef.current?.click();
-                }}
-                className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition-all ${
-                  mode === 'media'
-                    ? 'bg-white text-[#1D63ED] shadow-xs dark:bg-[#182032] dark:text-[#60A5FA]'
-                    : 'text-[#64748B] hover:text-[#0D1117] dark:text-[#94A3B8] dark:hover:text-white'
-                }`}
-              >
-                <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{tx('صورة أو فيديو', 'Photo or video')}</span>
-              </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'text'}
+                  onClick={() => {
+                    setMode('text');
+                    if (hasAnyMedia) handleRemoveMedia();
+                  }}
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium whitespace-nowrap transition-all duration-150 ${
+                    mode === 'text'
+                      ? 'bg-white text-[#0D1117] shadow-xs dark:bg-[#1A2234] dark:text-white'
+                      : 'text-[#64748B] hover:text-[#0D1117] dark:text-[#94A3B8] dark:hover:text-white'
+                  }`}
+                >
+                  <Type className="h-4 w-4" aria-hidden="true" />
+                  <span>{tx('كتابي', 'Text')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'media'}
+                  onClick={() => {
+                    setMode('media');
+                  }}
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium whitespace-nowrap transition-all duration-150 ${
+                    mode === 'media'
+                      ? 'bg-white text-[#0D1117] shadow-xs dark:bg-[#1A2234] dark:text-white'
+                      : 'text-[#64748B] hover:text-[#0D1117] dark:text-[#94A3B8] dark:hover:text-white'
+                  }`}
+                >
+                  <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                  <span>{tx('صورة أو فيديو', 'Photo or video')}</span>
+                </button>
+              </div>
             </div>
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
-              className="hidden"
-              onChange={(e) => handleSelectFile(e.target.files?.[0])}
-            />
+            {/* Inline error banner */}
+            {error && (
+              <div
+                className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-[#F3D3CF] bg-[#FFF6F5] px-4 py-3 text-[13px] font-medium text-[#DC2626] dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+                role="alert"
+              >
+                <span>{error}</span>
+                <button
+                  type="button"
+                  onClick={() => setError('')}
+                  aria-label={tx('إخفاء التنبيه', 'Dismiss error')}
+                  className="shrink-0 opacity-70 transition-opacity hover:opacity-100"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
 
-            {/* Media picker / preview */}
+            {/* Media stage when in media mode */}
             {mode === 'media' && (
-              <div>
+              <div className="mb-6">
                 {loadingExistingMedia ? (
-                  <div className="flex h-40 w-full items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] dark:border-white/10 dark:bg-white/[0.03]">
-                    <Loader2 className="h-5 w-5 animate-spin text-[#1D63ED] dark:text-[#60A5FA]" />
+                  <div className="flex h-64 w-full items-center justify-center rounded-2xl bg-[#F4F6FA] dark:bg-white/[0.04]">
+                    <Loader2 className="h-6 w-6 animate-spin text-[#1D63ED] dark:text-[#60A5FA]" />
                   </div>
                 ) : mediaPreviewUrl && mediaKind ? (
-                  <div className="relative overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#0B0F17] dark:border-white/10">
+                  <div className="relative overflow-hidden rounded-2xl bg-[#0A0E17]">
                     {mediaKind === 'image' ? (
                       <img
                         src={mediaPreviewUrl}
                         alt={tx('معاينة الصورة', 'Image preview')}
-                        className="max-h-[260px] w-full object-contain"
+                        className="max-h-[440px] w-full object-contain"
                       />
                     ) : (
                       <video
                         src={mediaPreviewUrl}
                         controls
-                        className="max-h-[260px] w-full object-contain"
+                        className="max-h-[440px] w-full object-contain"
                       />
                     )}
+                    <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/55 to-transparent pointer-events-none" />
                     <button
                       type="button"
                       onClick={handleRemoveMedia}
                       aria-label={tx('إزالة الوسائط', 'Remove media')}
-                      className="absolute top-2.5 end-2.5 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/65 text-white transition-colors hover:bg-black/85"
+                      className="absolute top-3 end-3 inline-flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-all duration-150 hover:bg-black/80 active:scale-95"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="absolute bottom-2.5 start-2.5 rounded-lg bg-black/65 px-2.5 py-1 text-[11.5px] font-medium text-white backdrop-blur-xs transition-colors hover:bg-black/85"
+                      className="absolute bottom-3 start-3 inline-flex h-9 items-center gap-1.5 rounded-full bg-black/60 px-3.5 text-[12.5px] font-medium text-white backdrop-blur-sm transition-all duration-150 hover:bg-black/80 active:scale-95"
                     >
-                      {tx('تغيير', 'Replace')}
+                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tx('تغيير', 'Replace')}</span>
                     </button>
                   </div>
                 ) : (
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-4 py-7 text-center transition-colors hover:border-[#1D63ED] hover:bg-[#EFF4FF]/60 dark:border-white/15 dark:bg-white/[0.03] dark:hover:border-[#60A5FA]"
+                    className="group flex min-h-[220px] w-full flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-6 py-10 text-center transition-all duration-150 hover:border-[#1D63ED] hover:bg-[#EFF4FF]/50 focus-visible:outline-2 focus-visible:outline-offset-2 sm:min-h-[260px] dark:border-white/15 dark:bg-white/[0.03] dark:hover:border-[#60A5FA] dark:hover:bg-[#1D63ED]/10"
                   >
-                    <div className="flex items-center gap-2 text-[#1D63ED] dark:text-[#60A5FA]">
-                      <ImageIcon className="h-5 w-5" aria-hidden="true" />
-                      <Video className="h-5 w-5" aria-hidden="true" />
+                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-[#1D63ED] shadow-xs transition-transform duration-150 group-hover:scale-105 dark:bg-white/[0.08] dark:text-[#60A5FA]">
+                      <Upload className="h-6 w-6" aria-hidden="true" />
                     </div>
-                    <p className="text-[13px] font-semibold text-[#0D1117] dark:text-white">
-                      {tx('اضغط لاختيار صورة أو فيديو', 'Click to choose a photo or video')}
-                    </p>
-                    <p className="text-[11.5px] text-[#64748B] dark:text-[#94A3B8]">
-                      {tx(
-                        'صورة حتى 4 MB · فيديو حتى 6 MB (مع أو بدون نص)',
-                        'Image up to 4 MB · Video up to 6 MB (caption optional)'
-                      )}
-                    </p>
+                    <div className="space-y-1">
+                      <p className="text-[15px] font-semibold text-[#0D1117] dark:text-white">
+                        {tx('اختر صورة أو فيديو', 'Choose a photo or video')}
+                      </p>
+                      <p className="text-[13px] text-[#64748B] dark:text-[#94A3B8]">
+                        {tx(
+                          'اضغط للاختيار أو اسحب الملف إلى هنا',
+                          'Click to browse or drag and drop here'
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 text-[12px] text-[#7A8699] dark:text-[#64748B]">
+                      <span>{tx('صورة حتى 4 MB', 'Photo up to 4 MB')}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{tx('فيديو حتى 6 MB', 'Video up to 6 MB')}</span>
+                    </div>
                   </button>
                 )}
               </div>
             )}
 
-            {/* Caption / text input */}
-            <div>
+            {/* Distraction-free borderless editorial textarea */}
+            <div className="flex-1">
               <textarea
+                ref={textareaRef}
                 value={text}
                 onChange={(e) => setText(e.target.value.slice(0, MAX_TEXT_LEN))}
-                rows={mode === 'media' ? 3 : 5}
                 placeholder={
                   mode === 'media'
-                    ? tx('أضف تعليقاً أو وصفاً اختيارياً...', 'Add an optional caption...')
-                    : tx('شارك مستجداً أو فكرة مع الجميع...', 'Share an update or thought...')
+                    ? tx('أضف تعليقاً اختيارياً...', 'Write an optional caption...')
+                    : tx('ما الجديد الذي تود مشاركته؟', 'What would you like to share?')
                 }
-                className="w-full resize-none rounded-xl border border-[#DCE3EC] bg-[#F9FBFD] px-3.5 py-2.5 text-[13.5px] leading-relaxed text-[#0D1117] placeholder:text-[#94A3B8] focus:border-[#1D63ED] focus:bg-white focus:outline-none dark:border-white/10 dark:bg-white/[0.04] dark:text-white dark:focus:border-[#60A5FA] dark:focus:bg-[#131926]"
+                aria-label={tx('نص المستجد', 'Update text')}
+                className={`w-full resize-none bg-transparent text-[#0D1117] placeholder:text-[#94A3B8] focus:outline-none dark:text-[#F8FAFC] dark:placeholder:text-[#556074] ${
+                  mode === 'media'
+                    ? 'min-h-[96px] text-[16px] leading-relaxed sm:text-[17px]'
+                    : 'min-h-[168px] text-[19px] leading-[1.65] sm:text-[23px] sm:leading-[1.6]'
+                }`}
               />
-              <div className="mt-1 flex items-center justify-between text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                <span>
-                  {mode === 'media'
-                    ? tx('الكتابة اختيارية مع الصورة أو الفيديو', 'Text is optional with media')
-                    : tx('منشور كتابي فقط', 'Text-only post')}
-                </span>
-                <span className="tabular-nums">
-                  {text.length} / {MAX_TEXT_LEN}
-                </span>
-              </div>
             </div>
+          </section>
 
-            {/* Expiration duration in minutes (1 min to 14 days) */}
-            <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3.5 dark:border-white/10 dark:bg-white/[0.03]">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="feed-duration-input"
-                  className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#0D1117] dark:text-white"
-                >
-                  <Clock className="h-3.5 w-3.5 text-[#1D63ED] dark:text-[#60A5FA]" aria-hidden="true" />
-                  <span>
+          {/* Calm visibility duration side panel (desktop) / stacked section (mobile) */}
+          <aside className="shrink-0 border-t border-[#E5E9F0] px-5 py-6 sm:px-8 lg:w-[320px] lg:border-t-0 lg:border-s lg:px-7 lg:py-10 dark:border-white/10">
+            <div className="space-y-5">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-[#0D1117] dark:text-white">
+                  <Clock className="h-4 w-4 text-[#1D63ED] dark:text-[#60A5FA]" aria-hidden="true" />
+                  <h3 className="text-[14px] font-semibold">
                     {isEditing
-                      ? tx('تحديث مدة الظهور (بالدقائق)', 'Update visibility duration (min)')
-                      : tx('مدة الظهور (بالدقائق)', 'Visibility duration (minutes)')}
-                  </span>
-                </label>
-                {durationValid && (
-                  <span className="rounded-md bg-[#EFF4FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]">
-                    {isEditing && !durationTouched
-                      ? tx(
-                          `متبقي ~${formatDurationLabel(parsedDuration, false)}`,
-                          `~${formatDurationLabel(parsedDuration, true)} left`
-                        )
-                      : tx(
-                          `يحذف بعد ${formatDurationLabel(parsedDuration, false)}`,
-                          `Deletes after ${formatDurationLabel(parsedDuration, true)}`
-                        )}
-                  </span>
-                )}
+                      ? tx('تحديث مدة الظهور', 'Update duration')
+                      : tx('مدة الظهور', 'Visibility duration')}
+                  </h3>
+                </div>
+                <p className="text-[12.5px] leading-relaxed text-[#64748B] dark:text-[#94A3B8]">
+                  {isEditing
+                    ? tx(
+                        'اتركها كما هي للإبقاء على الموعد الحالي، أو عدّلها لإعادة الضبط من الآن.',
+                        'Leave unchanged to keep the current expiry, or adjust to reset from now.'
+                      )
+                    : tx(
+                        'يُحذف المستجد تلقائياً وبشكل نهائي بعد انتهاء المدة.',
+                        'The update is permanently deleted when the timer ends.'
+                      )}
+                </p>
               </div>
 
-              <div className="mt-2.5 flex items-center gap-2">
-                <input
-                  id="feed-duration-input"
-                  type="text"
-                  inputMode="numeric"
-                  dir="ltr"
-                  value={durationInput}
-                  onChange={(e) => {
-                    const digits = toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 5);
-                    setDurationInput(digits);
-                    setDurationTouched(true);
-                  }}
-                  placeholder="60"
-                  className="h-9 w-28 rounded-lg border border-[#DCE3EC] bg-white px-3 text-center text-[13.5px] font-semibold text-[#0D1117] tabular-nums focus:border-[#1D63ED] focus:outline-none dark:border-white/10 dark:bg-[#111722] dark:text-white dark:focus:border-[#60A5FA]"
-                />
-                <span className="text-[12px] text-[#64748B] dark:text-[#94A3B8]">
-                  {tx('دقيقة (1 – 20,160)', 'minutes (1 – 20,160)')}
-                </span>
-              </div>
-
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {/* Clean 3x2 tactile presets */}
+              <div className="grid grid-cols-3 gap-2">
                 {DURATION_PRESETS.map((preset) => {
                   const active = parsedDuration === preset.minutes;
                   return (
@@ -551,10 +744,10 @@ export function CreateFeedPostModal({
                         setDurationInput(String(preset.minutes));
                         setDurationTouched(true);
                       }}
-                      className={`rounded-lg border px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
+                      className={`inline-flex min-h-[42px] items-center justify-center rounded-xl border px-2 text-[12.5px] font-medium whitespace-nowrap transition-all duration-150 active:scale-[0.97] ${
                         active
-                          ? 'border-[#1D63ED] bg-[#1D63ED] text-white'
-                          : 'border-[#E2E8F0] bg-white text-[#475569] hover:border-[#BFD3FA] hover:text-[#1D63ED] dark:border-white/10 dark:bg-white/[0.04] dark:text-[#CBD5E1] dark:hover:border-[#60A5FA]/50'
+                          ? 'border-[#1D63ED] bg-[#1D63ED] text-white shadow-[0_6px_16px_-8px_rgba(29,99,237,0.65)]'
+                          : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155] hover:border-[#BFD3FA] hover:text-[#1D63ED] dark:border-white/10 dark:bg-white/[0.04] dark:text-[#CBD5E1] dark:hover:border-[#60A5FA]/50 dark:hover:text-[#60A5FA]'
                       }`}
                     >
                       {isEn ? preset.en : preset.ar}
@@ -563,67 +756,164 @@ export function CreateFeedPostModal({
                 })}
               </div>
 
-              <p className="mt-2 text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                {isEditing
-                  ? tx(
-                      'اترك المدة كما هي للحفاظ على موعد الحذف الحالي، أو غيّرها لإعادة احتساب الوقت من الآن.',
-                      'Leave the duration unchanged to keep the current expiry time, or edit it to reset from now.'
-                    )
-                  : tx(
-                      'أقل مدة دقيقة واحدة وأقصى مدة 14 يوماً. يُحذف المنشور تلقائياً وبشكل نهائي فور انتهاء الوقت.',
-                      'Min 1 minute, max 14 days. The post is permanently deleted automatically when time expires.'
-                    )}
-              </p>
-            </div>
+              {/* Smooth custom minute stepper */}
+              <div className="space-y-2">
+                <label
+                  htmlFor="feed-duration-input"
+                  className="block text-[12.5px] font-medium text-[#525D6A] dark:text-[#94A3B8]"
+                >
+                  {tx('تخصيص بالدقائق', 'Custom minutes')}
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label={tx('إنقاص المدة', 'Decrease duration')}
+                    onClick={() => {
+                      setDurationInput(String(stepDuration(parsedDuration, -1)));
+                      setDurationTouched(true);
+                    }}
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-[#334155] transition-all duration-150 hover:border-[#BFD3FA] hover:text-[#1D63ED] active:scale-95 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#CBD5E1] dark:hover:border-[#60A5FA]/50"
+                  >
+                    <Minus className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <input
+                    id="feed-duration-input"
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    value={durationInput}
+                    onChange={(e) => {
+                      const digits = toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 5);
+                      setDurationInput(digits);
+                      setDurationTouched(true);
+                    }}
+                    placeholder="60"
+                    className={`h-11 flex-1 rounded-xl border bg-white px-3 text-center text-[15px] font-semibold tabular-nums transition-colors focus:outline-none dark:bg-[#131926] ${
+                      durationValid || (isEditing && !durationTouched)
+                        ? 'border-[#DCE3EC] text-[#0D1117] focus:border-[#1D63ED] dark:border-white/12 dark:text-white dark:focus:border-[#60A5FA]'
+                        : 'border-[#DC2626] text-[#DC2626] dark:border-red-400 dark:text-red-300'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    aria-label={tx('زيادة المدة', 'Increase duration')}
+                    onClick={() => {
+                      setDurationInput(String(stepDuration(parsedDuration, 1)));
+                      setDurationTouched(true);
+                    }}
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-[#334155] transition-all duration-150 hover:border-[#BFD3FA] hover:text-[#1D63ED] active:scale-95 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#CBD5E1] dark:hover:border-[#60A5FA]/50"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+                <p className="text-[12px] text-[#7A8699] tabular-nums dark:text-[#64748B]">
+                  {tx('من 1 دقيقة إلى 20,160 دقيقة (14 يوماً)', '1 to 20,160 minutes (14 days)')}
+                </p>
+              </div>
 
-            {error && (
-              <p
-                className="rounded-xl border border-[#F3D3CF] bg-[#FFF6F5] px-3.5 py-2 text-[12px] font-medium text-[#DC2626] dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
-                role="alert"
-              >
-                {error}
-              </p>
-            )}
-          </div>
-
-          <div className="flex items-center justify-end gap-2 border-t border-[#E5E9F0] bg-[#FAFBFD] px-5 py-3.5 dark:border-white/10 dark:bg-white/[0.02]">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={submitting}
-              className="inline-flex h-10 items-center justify-center rounded-xl border border-[#E2E8F0] bg-white px-4 text-[13px] font-medium text-[#475569] transition-colors hover:bg-[#F1F5F9] disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.05] dark:text-[#CBD5E1] dark:hover:bg-white/[0.1]"
-            >
-              {tx('إلغاء', 'Cancel')}
-            </button>
-            <button
-              type="submit"
-              disabled={
-                submitting ||
-                (!text.trim() && !hasAnyMedia) ||
-                ((!isEditing || durationTouched) && !durationValid)
-              }
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#1D63ED] px-5 text-[13px] font-semibold text-white shadow-[0_8px_20px_-10px_rgba(29,99,237,0.65)] transition-colors hover:bg-[#1755CF] disabled:opacity-55"
-            >
-              {submitting ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : isEditing ? (
-                <Save className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Send className="h-4 w-4" aria-hidden="true" />
+              {/* Clean unboxed summary line */}
+              {durationValid && (
+                <div className="border-t border-[#EEF1F5] pt-4 text-[13px] dark:border-white/10">
+                  <p className="font-medium text-[#0D1117] dark:text-white">
+                    {isEditing && !durationTouched
+                      ? tx(
+                          `متبقي نحو ${formatDurationLabel(parsedDuration, false)}`,
+                          `About ${formatDurationLabel(parsedDuration, true)} left`
+                        )
+                      : tx(
+                          `يختفي بعد ${formatDurationLabel(parsedDuration, false)}`,
+                          `Disappears in ${formatDurationLabel(parsedDuration, true)}`
+                        )}
+                  </p>
+                  {expiryPreview && (
+                    <p className="mt-0.5 text-[12px] text-[#64748B] tabular-nums dark:text-[#94A3B8]">
+                      {tx(`موعد الحذف التلقائي: ${expiryPreview}`, `Auto-deletes around ${expiryPreview}`)}
+                    </p>
+                  )}
+                </div>
               )}
-              <span>
-                {submitting
-                  ? isEditing
-                    ? tx('جاري الحفظ...', 'Saving...')
-                    : tx('جاري النشر...', 'Publishing...')
-                  : isEditing
-                    ? tx('حفظ التعديلات', 'Save changes')
-                    : tx('نشر الآن', 'Publish')}
-              </span>
-            </button>
+            </div>
+          </aside>
+        </div>
+      </main>
+
+      {/* Slim, fluid bottom utility dock (<= 52px) */}
+      <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-[#E5E9F0] bg-white/95 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md sm:px-6 dark:border-white/10 dark:bg-[#0B0F19]/95">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('media');
+              fileInputRef.current?.click();
+            }}
+            aria-label={tx('إضافة صورة أو فيديو', 'Add photo or video')}
+            className="inline-flex h-10 items-center gap-2 rounded-xl px-3 text-[13px] font-medium text-[#475569] transition-colors duration-150 hover:bg-[#F1F5F9] hover:text-[#1D63ED] dark:text-[#94A3B8] dark:hover:bg-white/[0.06] dark:hover:text-[#60A5FA]"
+          >
+            <ImageIcon className="h-4 w-4" aria-hidden="true" />
+            <span className="whitespace-nowrap">
+              {hasAnyMedia ? tx('تغيير الوسائط', 'Replace media') : tx('إضافة وسائط', 'Add media')}
+            </span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-3 text-[12px] text-[#64748B] dark:text-[#94A3B8]">
+          {durationValid && (
+            <span className="hidden sm:inline whitespace-nowrap tabular-nums">
+              {isEditing && !durationTouched
+                ? tx(`متبقي ~${formatDurationLabel(parsedDuration, false)}`, `~${formatDurationLabel(parsedDuration, true)} left`)
+                : tx(`يختفي بعد ${formatDurationLabel(parsedDuration, false)}`, `In ${formatDurationLabel(parsedDuration, true)}`)}
+            </span>
+          )}
+          <span className="hidden sm:inline text-[#CBD5E1] dark:text-white/20" aria-hidden="true">
+            ·
+          </span>
+          <div className="flex items-center gap-2">
+            {/* Subtle radial progress ring for character limit */}
+            <svg className="h-5 w-5 -rotate-90" viewBox="0 0 24 24" aria-hidden="true">
+              <circle
+                cx="12"
+                cy="12"
+                r="9"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                className="text-[#E2E8F0] dark:text-white/15"
+              />
+              <circle
+                cx="12"
+                cy="12"
+                r="9"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeDasharray={56.55}
+                strokeDashoffset={56.55 - (56.55 * charPercent) / 100}
+                className={`transition-all duration-150 ${
+                  text.length >= MAX_TEXT_LEN
+                    ? 'text-[#DC2626] dark:text-red-400'
+                    : nearLimit
+                      ? 'text-[#D97706] dark:text-amber-400'
+                      : 'text-[#1D63ED] dark:text-[#60A5FA]'
+                }`}
+              />
+            </svg>
+            <span
+              className={`tabular-nums whitespace-nowrap ${
+                text.length >= MAX_TEXT_LEN
+                  ? 'font-semibold text-[#DC2626] dark:text-red-400'
+                  : nearLimit
+                    ? 'font-medium text-[#D97706] dark:text-amber-400'
+                    : ''
+              }`}
+            >
+              {text.length} / {MAX_TEXT_LEN}
+            </span>
           </div>
-        </form>
-      </div>
+        </div>
+      </footer>
     </div>
   );
+
+  return createPortal(content, document.body);
 }
