@@ -231,9 +231,8 @@ export default function App() {
   // Wait briefly for server HttpOnly session restore to avoid flashing the landing page
   if (restoringSession) {
     return (
-      <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center gap-3 bg-[#080B12] text-white">
+      <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[#080B12] text-white">
         <NumioLogo variant="light" />
-        <p className="text-[12.5px] text-white/60">{tx('جاري استعادة جلستك...', 'Restoring your session...')}</p>
       </div>
     );
   }

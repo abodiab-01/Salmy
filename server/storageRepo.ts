@@ -311,6 +311,405 @@ export async function isBlockedBetween(
   return { aBlockedB, bBlockedA };
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Looks up an archived/deleted attachment stored in `panel_data.panel_attachments`.
+ */
+export async function findPanelAttachmentById(
+  attachmentId: string
+): Promise<{ nodeId: string; row: DbRow } | null> {
+  if (!isPanelDatabaseConfigured() || !UUID_PATTERN.test(attachmentId)) {
+    return null;
+  }
+  await ensurePanelSchema();
+  const storage = getStorageManager();
+  const resolved = await storage.resolveNodeForRecord('panel_data', 'panel_attachment', attachmentId);
+  const rows = await storage.executeOnNode('panel_data', resolved.nodeId, 'read', (sql) => sql`
+    SELECT * FROM panel_attachments WHERE id = ${attachmentId} LIMIT 1
+  `);
+  if (rows.length > 0) {
+    return { nodeId: resolved.nodeId, row: rows[0] as DbRow };
+  }
+  if (!resolved.registered) {
+    const { results } = await storage.queryAll(
+      'panel_data',
+      (sql) => sql`SELECT * FROM panel_attachments WHERE id = ${attachmentId} LIMIT 1`,
+      { strict: false }
+    );
+    const hit = results.find((r) => r.value.length > 0);
+    if (hit) return { nodeId: hit.nodeId, row: hit.value[0] as DbRow };
+  }
+  return null;
+}
+
+/**
+ * If a `site_media` object is about to lose its last `site_data.message_attachments` reference
+ * while still referenced by `panel_data.panel_attachments`, moves the binary ONCE into
+ * `panel_media`, updates all referencing `panel_attachments` rows, and removes the copy from
+ * `site_media` so it never exists in both pools at the same time.
+ */
+export async function migrateSiteMediaToPanelIfNeeded(mediaObjectId: string): Promise<boolean> {
+  if (!mediaObjectId || !isPanelDatabaseConfigured()) return false;
+  await ensurePanelSchema();
+  const storage = getStorageManager();
+  if (!storage.isPoolConfigured('site_media') || !storage.isPoolConfigured('panel_media')) {
+    return false;
+  }
+
+  const panelRefRes = await storage.queryAll(
+    'panel_data',
+    (sql) => sql`
+      SELECT id, original_name, mime_type
+      FROM panel_attachments
+      WHERE media_pool_group = 'site_media' AND media_object_id = ${mediaObjectId}
+      LIMIT 1
+    `,
+    { strict: false }
+  );
+  const refRow = panelRefRes.results.flatMap((r) => r.value)[0] as DbRow | undefined;
+  if (!refRow) return false;
+
+  const media = await storage.readMedia({
+    poolGroup: 'site_media',
+    objectId: mediaObjectId,
+  });
+  if (!media) return false;
+
+  const storedPanel = await storage.storeMedia({
+    poolGroup: 'panel_media',
+    buffer: media.buffer,
+    fileName: String(refRow.original_name || 'attachment'),
+    mimeType: String(refRow.mime_type || media.mimeType || 'application/octet-stream'),
+  });
+
+  await storage.queryAll(
+    'panel_data',
+    (sql) => sql`
+      UPDATE panel_attachments
+      SET media_pool_group = 'panel_media',
+          media_object_id = ${storedPanel.objectId},
+          media_shard_id = ${storedPanel.shardId}
+      WHERE media_pool_group = 'site_media' AND media_object_id = ${mediaObjectId}
+    `,
+    { strict: true, kind: 'write' }
+  );
+
+  await storage
+    .deleteMedia({ poolGroup: 'site_media', objectId: mediaObjectId, force: true })
+    .catch(() => {});
+  return true;
+}
+
+/**
+ * Moves deleted attachments from general storage (`site_data`/`site_media`) into the Admin Panel
+ * storage (`panel_data`/`panel_media`) ONLY when no active message still references them.
+ *
+ * Strictly enforces single-copy storage (NEVER duplicates a binary across both pools):
+ * - If no other `site_data.message_attachments` row shares the same `media_object_id`, moves the
+ *   binary to `panel_media`, saves metadata in `panel_attachments`, and deletes the copy from
+ *   `site_media` and `site_data.message_attachments`.
+ * - If another active `site_data.message_attachments` row still shares the same `media_object_id`,
+ *   stores only metadata in `panel_attachments` pointing to `site_media` (zero binary duplication)
+ *   and removes the deleted metadata row from `site_data.message_attachments`. When the last
+ *   active reference is later deleted, `migrateSiteMediaToPanelIfNeeded` moves the binary once.
+ */
+export async function moveAttachmentsToPanelIfUnreferenced(
+  attachmentIds: string[]
+): Promise<void> {
+  const uniqueIds = Array.from(new Set(attachmentIds.filter((id) => UUID_PATTERN.test(id))));
+  if (uniqueIds.length === 0 || !isPanelDatabaseConfigured()) return;
+
+  await ensureSchema();
+  await ensurePanelSchema();
+  const storage = getStorageManager();
+  const hasSiteMedia = storage.isPoolConfigured('site_media');
+  const hasPanelMedia = storage.isPoolConfigured('panel_media');
+
+  for (const attachmentId of uniqueIds) {
+    try {
+      // Skip if any active message in general chat still references this attachment
+      const activeMsgRes = await storage.queryAll(
+        'site_data',
+        (sql) => sql`SELECT 1 FROM messages WHERE attachment_id = ${attachmentId} LIMIT 1`,
+        { strict: false }
+      );
+      if (activeMsgRes.results.some((r) => r.value.length > 0)) {
+        continue;
+      }
+
+      // Locate attachment row in site_data
+      const resolved = await storage.resolveNodeForRecord('site_data', 'attachment', attachmentId);
+      let attNodeId = resolved.nodeId;
+      let attRows = (await storage.executeOnNode(
+        'site_data',
+        resolved.nodeId,
+        'read',
+        (sql) => sql`SELECT * FROM message_attachments WHERE id = ${attachmentId} LIMIT 1`
+      )) as DbRow[];
+      if (attRows.length === 0 && !resolved.registered) {
+        const searchRes = await storage.queryAll(
+          'site_data',
+          (sql) => sql`SELECT * FROM message_attachments WHERE id = ${attachmentId} LIMIT 1`,
+          { strict: false }
+        );
+        const hit = searchRes.results.find((r) => r.value.length > 0);
+        if (hit) {
+          attNodeId = hit.nodeId;
+          attRows = hit.value as DbRow[];
+        }
+      }
+      if (attRows.length === 0) continue;
+
+      const row = attRows[0];
+      const oldMediaObjectId = row.media_object_id ? String(row.media_object_id) : null;
+      const oldMediaShardId = row.media_shard_id ? String(row.media_shard_id) : null;
+      const legacyBase64 = row.content_base64 ? String(row.content_base64) : null;
+
+      let nextMediaPoolGroup: 'panel_media' | 'site_media' = 'panel_media';
+      let nextMediaObjectId: string | null = null;
+      let nextMediaShardId: string | null = null;
+      let nextContentBase64: string | null = null;
+      let shouldDeleteOldSiteMedia = false;
+
+      if (oldMediaObjectId) {
+        // Check if another active site_data attachment still shares this deduplicated object
+        const otherRefRes = await storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT 1 FROM message_attachments
+            WHERE media_object_id = ${oldMediaObjectId} AND id <> ${attachmentId}::uuid
+            LIMIT 1
+          `,
+          { strict: false }
+        );
+        const isSharedWithActiveSite = otherRefRes.results.some((r) => r.value.length > 0);
+
+        if (isSharedWithActiveSite) {
+          // Do NOT duplicate the binary — point panel metadata to the existing active object
+          nextMediaPoolGroup = 'site_media';
+          nextMediaObjectId = oldMediaObjectId;
+          nextMediaShardId = oldMediaShardId;
+        } else if (hasSiteMedia && hasPanelMedia) {
+          // Exclusive object — move binary ONCE from site_media -> panel_media
+          const media = await storage.readMedia({
+            poolGroup: 'site_media',
+            objectId: oldMediaObjectId,
+          });
+          if (media) {
+            const storedPanel = await storage.storeMedia({
+              poolGroup: 'panel_media',
+              buffer: media.buffer,
+              fileName: String(row.original_name || 'attachment'),
+              mimeType: String(row.mime_type || media.mimeType || 'application/octet-stream'),
+            });
+            nextMediaPoolGroup = 'panel_media';
+            nextMediaObjectId = storedPanel.objectId;
+            nextMediaShardId = storedPanel.shardId;
+            shouldDeleteOldSiteMedia = true;
+          }
+        }
+      } else if (legacyBase64) {
+        if (hasPanelMedia) {
+          const buffer = Buffer.from(legacyBase64, 'base64');
+          const storedPanel = await storage.storeMedia({
+            poolGroup: 'panel_media',
+            buffer,
+            fileName: String(row.original_name || 'attachment'),
+            mimeType: String(row.mime_type || 'application/octet-stream'),
+          });
+          nextMediaPoolGroup = 'panel_media';
+          nextMediaObjectId = storedPanel.objectId;
+          nextMediaShardId = storedPanel.shardId;
+        } else {
+          nextContentBase64 = legacyBase64;
+        }
+      }
+
+      const rawKind = String(row.kind ?? 'file');
+      const kind =
+        rawKind === 'image' || rawKind === 'audio' || rawKind === 'video' ? rawKind : 'file';
+      const isViewOnce = Boolean(row.is_view_once);
+      const viewOnceOpenedAt = row.view_once_opened_at
+        ? new Date(String(row.view_once_opened_at)).toISOString()
+        : null;
+      const viewOnceDeletedAt = isViewOnce
+        ? row.view_once_deleted_at
+          ? new Date(String(row.view_once_deleted_at)).toISOString()
+          : new Date().toISOString()
+        : null;
+      const createdAt = row.created_at
+        ? new Date(String(row.created_at)).toISOString()
+        : new Date().toISOString();
+
+      await storage.write({
+        poolGroup: 'panel_data',
+        entityType: 'panel_attachment',
+        recordId: attachmentId,
+        idempotencyKey: `panel-att:${attachmentId}`,
+        payloadSizeBytes: Number(row.size_bytes ?? 0) || 256,
+        writeFn: async ({ client }) => {
+          if (!client) throw new DatabaseConfigError(MISSING_PANEL_STORAGE_MESSAGE);
+          await client`
+            INSERT INTO panel_attachments (
+              id, owner_user_id, peer_user_id, kind, original_name, mime_type, size_bytes,
+              duration_sec, media_pool_group, media_object_id, media_shard_id, content_base64,
+              is_view_once, view_once_opened_at, view_once_opened_by, view_once_deleted_at,
+              archived_at, created_at
+            )
+            VALUES (
+              ${attachmentId},
+              ${row.owner_user_id ?? null},
+              ${row.peer_user_id ?? null},
+              ${kind},
+              ${String(row.original_name ?? 'attachment').slice(0, 240)},
+              ${String(row.mime_type ?? 'application/octet-stream').slice(0, 120)},
+              ${Number(row.size_bytes ?? 0)},
+              ${row.duration_sec !== null && row.duration_sec !== undefined ? Number(row.duration_sec) : null},
+              ${nextMediaPoolGroup},
+              ${nextMediaObjectId},
+              ${nextMediaShardId},
+              ${nextContentBase64},
+              ${isViewOnce},
+              ${viewOnceOpenedAt}::timestamptz,
+              ${row.view_once_opened_by ?? null},
+              ${viewOnceDeletedAt}::timestamptz,
+              NOW(),
+              ${createdAt}::timestamptz
+            )
+            ON CONFLICT (id) DO UPDATE
+            SET media_pool_group = EXCLUDED.media_pool_group,
+                media_object_id = COALESCE(EXCLUDED.media_object_id, panel_attachments.media_object_id),
+                media_shard_id = COALESCE(EXCLUDED.media_shard_id, panel_attachments.media_shard_id),
+                content_base64 = COALESCE(EXCLUDED.content_base64, panel_attachments.content_base64),
+                view_once_opened_at = COALESCE(panel_attachments.view_once_opened_at, EXCLUDED.view_once_opened_at),
+                view_once_opened_by = COALESCE(panel_attachments.view_once_opened_by, EXCLUDED.view_once_opened_by),
+                view_once_deleted_at = COALESCE(panel_attachments.view_once_deleted_at, EXCLUDED.view_once_deleted_at)
+          `;
+          return attachmentId;
+        },
+      });
+
+      // Only after panel_attachments write succeeded, remove the duplicate metadata row from site_data
+      await storage.executeOnNode('site_data', attNodeId, 'write', (sql) => sql`
+        DELETE FROM message_attachments WHERE id = ${attachmentId}
+      `);
+      await storage.getRegistry().markDeleted('site_data', 'attachment', attachmentId).catch(() => {});
+
+      if (shouldDeleteOldSiteMedia && oldMediaObjectId && nextMediaObjectId) {
+        // Point any earlier metadata-only panel_attachments rows that shared this object to panel_media too
+        await storage
+          .queryAll(
+            'panel_data',
+            (sql) => sql`
+              UPDATE panel_attachments
+              SET media_pool_group = 'panel_media',
+                  media_object_id = ${nextMediaObjectId},
+                  media_shard_id = ${nextMediaShardId}
+              WHERE media_pool_group = 'site_media' AND media_object_id = ${oldMediaObjectId}
+            `,
+            { strict: false, kind: 'write' }
+          )
+          .catch(() => {});
+
+        await storage
+          .deleteMedia({ poolGroup: 'site_media', objectId: oldMediaObjectId, force: true })
+          .catch(() => {});
+      }
+    } catch (err) {
+      console.error(
+        'Failed moving attachment to panel storage:',
+        attachmentId,
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+}
+
+/**
+ * Cleans up non-view-once `panel_attachments` rows (and their `panel_media` blobs) when their
+ * owning `admin_trash` records are permanently deleted from Security Notes.
+ */
+export async function cleanupPanelAttachmentsByTrashPayloads(
+  payloads: Array<Record<string, unknown> | null | undefined>
+): Promise<void> {
+  if (payloads.length === 0 || !isPanelDatabaseConfigured()) return;
+
+  const candidateIds = new Set<string>();
+  for (const payload of payloads) {
+    if (!payload || typeof payload !== 'object') continue;
+    const directAtt = payload.attachment as Record<string, unknown> | null | undefined;
+    if (directAtt?.id && UUID_PATTERN.test(String(directAtt.id))) {
+      candidateIds.add(String(directAtt.id));
+    }
+    const msgs = Array.isArray(payload.messages) ? payload.messages : [];
+    for (const m of msgs) {
+      const mObj = m as Record<string, unknown> | null | undefined;
+      const mAtt = mObj?.attachment as Record<string, unknown> | null | undefined;
+      if (mAtt?.id && UUID_PATTERN.test(String(mAtt.id))) {
+        candidateIds.add(String(mAtt.id));
+      }
+    }
+  }
+  if (candidateIds.size === 0) return;
+
+  await ensurePanelSchema();
+  const storage = getStorageManager();
+
+  for (const attId of candidateIds) {
+    try {
+      const found = await findPanelAttachmentById(attId);
+      if (!found) continue;
+      // Preserve view-once audit records for the dedicated View-Once tab in Security Notes
+      if (Boolean(found.row.is_view_once)) continue;
+
+      const matchJson = JSON.stringify([{ attachment: { id: attId } }]);
+      const stillReferenced = await storage.queryAll(
+        'panel_data',
+        (sql) => sql`
+          SELECT 1 FROM admin_trash
+          WHERE payload->'attachment'->>'id' = ${attId}
+             OR (payload->'messages') @> ${matchJson}::jsonb
+          LIMIT 1
+        `,
+        { strict: false }
+      );
+      if (stillReferenced.results.some((r) => r.value.length > 0)) continue;
+
+      const mediaPoolGroup = String(found.row.media_pool_group ?? 'panel_media');
+      const mediaObjectId = found.row.media_object_id ? String(found.row.media_object_id) : null;
+
+      await storage.executeOnNode('panel_data', found.nodeId, 'write', (sql) => sql`
+        DELETE FROM panel_attachments WHERE id = ${attId}
+      `);
+      await storage.getRegistry().markDeleted('panel_data', 'panel_attachment', attId).catch(() => {});
+
+      if (
+        mediaObjectId &&
+        mediaPoolGroup === 'panel_media' &&
+        storage.isPoolConfigured('panel_media')
+      ) {
+        const refCheck = await storage.queryAll(
+          'panel_data',
+          (sql) => sql`
+            SELECT 1 FROM panel_attachments
+            WHERE media_pool_group = 'panel_media' AND media_object_id = ${mediaObjectId}
+            LIMIT 1
+          `,
+          { strict: false }
+        );
+        if (!refCheck.results.some((r) => r.value.length > 0)) {
+          await storage
+            .deleteMedia({ poolGroup: 'panel_media', objectId: mediaObjectId })
+            .catch(() => {});
+        }
+      }
+    } catch {
+      // Non-fatal orphan cleanup
+    }
+  }
+}
+
 /**
  * Returns the error message appropriate for an unconfigured dynamic storage pool.
  */

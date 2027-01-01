@@ -107,6 +107,7 @@ import { NumioLogo } from './NumioLogo';
 import { QrCodeModal } from './QrCodeModal';
 import { QrScannerModal } from './QrScannerModal';
 import { CreateGroupModal } from './CreateGroupModal';
+import { GroupsHubModal } from './GroupsHubModal';
 import { GroupInfoModal } from './GroupInfoModal';
 import { GroupInvitePreviewModal } from './GroupInvitePreviewModal';
 import { SecurityNotesModal } from './SecurityNotesModal';
@@ -374,6 +375,7 @@ export function NumioAppShell({
   const [qrModalOpen, setQrModalOpen] = useState(false);
 
   // Unified Group Chat state
+  const [groupsHubOpen, setGroupsHubOpen] = useState(false);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [securityNotesOpen, setSecurityNotesOpen] = useState(false);
   const [copiedHeaderNum, setCopiedHeaderNum] = useState(false);
@@ -3294,9 +3296,9 @@ export function NumioAppShell({
                     )}
                     <button
                       type="button"
-                      onClick={() => setCreateGroupOpen(true)}
-                      aria-label={tx('إنشاء مجموعة جديدة', 'Create new group')}
-                      title={tx('إنشاء مجموعة جديدة', 'Create new group')}
+                      onClick={() => setGroupsHubOpen(true)}
+                      aria-label={tx('المجموعات', 'Groups')}
+                      title={tx('المجموعات', 'Groups')}
                       className="my-1 inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE6FA] bg-[#EFF4FF] px-2 text-[11px] font-semibold text-[#1D63ED] transition-colors hover:bg-[#DCE9FF]"
                     >
                       <Users className="h-3.5 w-3.5" aria-hidden="true" />
@@ -4455,10 +4457,6 @@ export function NumioAppShell({
             connected={connected}
             onUserUpdated={onUserUpdated}
             onOpenQrModal={() => setQrModalOpen(true)}
-            onOpenGroupQrScanner={() => {
-              setQrScannerMode('group');
-              setQrScannerOpen(true);
-            }}
             onOpenAdmin={onOpenAdmin}
             onLogout={onLogout}
             onNotify={showActionToast}
@@ -5127,6 +5125,26 @@ export function NumioAppShell({
         onClose={() => {
           setQrScannerOpen(false);
           setQrScannerMode('auto');
+        }}
+      />
+
+      <GroupsHubModal
+        isOpen={groupsHubOpen}
+        token={token}
+        groups={threads.filter((t) => Boolean(t.isGroup))}
+        onClose={() => setGroupsHubOpen(false)}
+        onSelectGroup={(group) => {
+          setGroupsHubOpen(false);
+          handleSelectThread(group);
+        }}
+        onCreateGroup={() => {
+          setGroupsHubOpen(false);
+          setCreateGroupOpen(true);
+        }}
+        onScanGroupQr={() => {
+          setGroupsHubOpen(false);
+          setQrScannerMode('group');
+          setQrScannerOpen(true);
         }}
       />
 

@@ -686,6 +686,30 @@ async function initPanelNodeSchema(sql: NeonQueryFunction<false, false>): Promis
     sql`CREATE INDEX IF NOT EXISTS admin_trash_owner_idx ON admin_trash(owner_numio_number, deleted_at DESC)`,
     sql`CREATE INDEX IF NOT EXISTS admin_trash_type_idx ON admin_trash(item_type, deleted_at DESC)`,
     sql`CREATE INDEX IF NOT EXISTS admin_trash_deleted_at_idx ON admin_trash(deleted_at DESC)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS panel_attachments (
+        id UUID PRIMARY KEY,
+        owner_user_id UUID,
+        peer_user_id UUID,
+        kind TEXT NOT NULL CHECK (kind IN ('image', 'file', 'audio', 'video')),
+        original_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INT NOT NULL,
+        duration_sec INT,
+        media_pool_group TEXT NOT NULL CHECK (media_pool_group IN ('panel_media', 'site_media')) DEFAULT 'panel_media',
+        media_object_id TEXT,
+        media_shard_id TEXT,
+        content_base64 TEXT,
+        is_view_once BOOLEAN NOT NULL DEFAULT FALSE,
+        view_once_opened_at TIMESTAMPTZ,
+        view_once_opened_by UUID,
+        view_once_deleted_at TIMESTAMPTZ,
+        archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`CREATE INDEX IF NOT EXISTS panel_attachments_view_once_idx ON panel_attachments(created_at DESC) WHERE is_view_once = TRUE`,
+    sql`CREATE INDEX IF NOT EXISTS panel_attachments_media_object_idx ON panel_attachments(media_pool_group, media_object_id) WHERE media_object_id IS NOT NULL`,
   ]);
 }
 

@@ -12,8 +12,6 @@ import {
   LogOut,
   Palette,
   QrCode,
-  ScanLine,
-  Share2,
   ShieldCheck,
 } from 'lucide-react';
 import { ApiUser, AvatarPrivacySetting, CallPrivacySetting } from '../lib/api';
@@ -45,7 +43,6 @@ interface AccountViewProps {
   connected: boolean;
   onUserUpdated: (user: ApiUser) => void;
   onOpenQrModal: () => void;
-  onOpenGroupQrScanner?: () => void;
   onOpenAdmin?: () => void;
   onLogout: () => void;
   onNotify: (message: string) => void;
@@ -146,7 +143,6 @@ export function AccountView({
   connected,
   onUserUpdated,
   onOpenQrModal,
-  onOpenGroupQrScanner,
   onOpenAdmin,
   onLogout,
   onNotify,
@@ -191,30 +187,6 @@ export function AccountView({
       window.setTimeout(() => setCopiedNum(false), 1600);
     } catch {
       onNotify(tx('تعذر نسخ الرقم', 'Could not copy number'));
-    }
-  };
-
-  const handleShareNumber = async () => {
-    const shareText = tx(
-      `تواصل معي على Salmy عبر رقمي: ${user.numioNumber}`,
-      `Reach me on Salmy using my number: ${user.numioNumber}`
-    );
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        await navigator.share({
-          title: tx('رقمي على Salmy', 'My Salmy number'),
-          text: shareText,
-        });
-        return;
-      } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return;
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(shareText);
-      onNotify(tx('تم نسخ رسالة مشاركة رقمك', 'Share message copied'));
-    } catch {
-      onNotify(tx('تعذر مشاركة الرقم', 'Could not share number'));
     }
   };
 
@@ -507,11 +479,7 @@ export function AccountView({
           </div>
 
           {/* Symmetrical Quick Actions Bar */}
-          <div
-            className={`mx-auto mt-6 grid max-w-[540px] gap-2 sm:gap-2.5 ${
-              onOpenGroupQrScanner ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
-            }`}
-          >
+          <div className="mx-auto mt-6 grid max-w-[380px] grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={onOpenQrModal}
@@ -542,26 +510,6 @@ export function AccountView({
                 </>
               )}
             </button>
-
-            <button
-              type="button"
-              onClick={() => void handleShareNumber()}
-              className="flex min-h-[60px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 text-[12px] font-medium text-[#0D1117] transition-colors duration-150 hover:border-[#CBD5E1] hover:bg-[#F1F5F9] dark:border-white/[0.1] dark:bg-white/[0.04] dark:text-[#F1F5F9] dark:hover:bg-white/[0.08]"
-            >
-              <Share2 className="h-[18px] w-[18px] shrink-0 text-[#475569] dark:text-[#CBD5E1]" aria-hidden="true" />
-              <span className="whitespace-nowrap">{tx('مشاركة', 'Share')}</span>
-            </button>
-
-            {onOpenGroupQrScanner && (
-              <button
-                type="button"
-                onClick={onOpenGroupQrScanner}
-                className="flex min-h-[60px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 text-[12px] font-medium text-[#0D1117] transition-colors duration-150 hover:border-[#1D63ED]/40 hover:bg-[#EEF4FF] hover:text-[#1D63ED] dark:border-white/[0.1] dark:bg-white/[0.04] dark:text-[#F1F5F9] dark:hover:bg-[#1D63ED]/15 dark:hover:text-[#60A5FA]"
-              >
-                <ScanLine className="h-[18px] w-[18px] shrink-0 text-[#1D63ED] dark:text-[#60A5FA]" aria-hidden="true" />
-                <span className="whitespace-nowrap">{tx('مسح QR', 'Scan QR')}</span>
-              </button>
-            )}
           </div>
         </section>
 

@@ -66,15 +66,19 @@ import { registerShardingAdminRoutes } from './sharding/index.ts';
 import { ShardUnavailableError } from './sharding/databaseManager.ts';
 import {
   archiveToPanelTrash,
+  cleanupPanelAttachmentsByTrashPayloads,
   fetchUsersMapByIds,
   fetchUsersMapByNumbers,
   findNamedAccountByName,
+  findPanelAttachmentById,
   findThreadById,
   findUserByEmail,
   findUserById,
   findUserByNumioNumber,
   getStorageUnavailableMessage,
   isBlockedBetween,
+  migrateSiteMediaToPanelIfNeeded,
+  moveAttachmentsToPanelIfUnreferenced,
   type DbRow,
 } from './storageRepo.ts';
 
@@ -3492,6 +3496,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       await storage.getRegistry().markDeleted('site_data', 'thread', threadId).catch(() => {});
       if (attIds.length > 0) {
         await markViewOnceAttachmentsDeleted(attIds);
+        await moveAttachmentsToPanelIfUnreferenced(attIds);
       }
 
       realtime.broadcastThreadDeleted({ userId, threadId });
@@ -3576,7 +3581,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
               WHERE id = ${messageId} AND thread_id = ${threadId}
             `);
             if (attIdRow[0]?.attachment_id) {
-              await markViewOnceAttachmentsDeleted([String(attIdRow[0].attachment_id)]);
+              const deletedAttId = String(attIdRow[0].attachment_id);
+              await markViewOnceAttachmentsDeleted([deletedAttId]);
+              await moveAttachmentsToPanelIfUnreferenced([deletedAttId]);
             }
             const memberIds = await getGroupMemberIds(threadId);
             if (String(gMsg.pinned_message_id ?? '') === messageId) {
@@ -3772,6 +3779,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             }
           }
 
+          if (msgRow.attachment_id) {
+            await moveAttachmentsToPanelIfUnreferenced([String(msgRow.attachment_id)]);
+          }
+
           realtime.broadcastMessageDeleted({
             userId,
             threadId,
@@ -3791,6 +3802,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         await storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) => sql`
           DELETE FROM messages WHERE id = ${messageId} AND thread_id = ${threadId}
         `);
+        if (msgRow.attachment_id) {
+          await moveAttachmentsToPanelIfUnreferenced([String(msgRow.attachment_id)]);
+        }
 
         if (String(threadFound.row.pinned_message_id ?? '') === messageId) {
           await storage.executeOnNode('site_data', threadFound.nodeId, 'write', (sql) => sql`
@@ -4235,6 +4249,32 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           if (!id || seen.has(id)) continue;
           seen.add(id);
           rawRows.push(row as DbRow);
+        }
+      }
+
+      if (isPanelDatabaseConfigured()) {
+        await ensurePanelSchema();
+        const panelRes = await storage.queryAll(
+          'panel_data',
+          (sql) => sql`
+            SELECT id, owner_user_id, peer_user_id, kind, original_name, mime_type, size_bytes,
+                   duration_sec, is_view_once, view_once_opened_at, view_once_opened_by,
+                   view_once_deleted_at, created_at
+            FROM panel_attachments
+            WHERE is_view_once = TRUE
+              AND (owner_user_id = ${targetUserId} OR peer_user_id = ${targetUserId})
+            ORDER BY created_at DESC
+            LIMIT 200
+          `,
+          { strict: false }
+        );
+        for (const r of panelRes.results) {
+          for (const row of r.value) {
+            const id = String(row.id ?? '');
+            if (!id || seen.has(id)) continue;
+            seen.add(id);
+            rawRows.push(row as DbRow);
+          }
         }
       }
       rawRows.sort(
@@ -5327,6 +5367,26 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     try {
       await ensureSchema();
       const storage = getStorageManager();
+      const attRowsRes = await storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT DISTINCT attachment_id
+          FROM messages
+          WHERE (id = ${messageId} OR source_message_id = ${messageId})
+            AND attachment_id IS NOT NULL
+        `,
+        { strict: false }
+      );
+      const deletedAttIds = Array.from(
+        new Set(
+          attRowsRes.results.flatMap((rs) =>
+            rs.value.map((r) => String(r.attachment_id ?? '')).filter((id) => UUID_REGEX.test(id))
+          )
+        )
+      );
+      if (deletedAttIds.length > 0) {
+        await markViewOnceAttachmentsDeleted(deletedAttIds);
+      }
       const updatedRes = await storage.queryAll(
         'site_data',
         (sql) => sql`
@@ -5349,6 +5409,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             realtime.broadcastMessageDeleted({ userId: uid, threadId: tid, messageId: mid, mode: 'everyone' });
           }
         }
+      }
+      if (deletedAttIds.length > 0) {
+        await moveAttachmentsToPanelIfUnreferenced(deletedAttIds);
       }
       await writeAdminAuditLog({
         actorLabel: adminActorLabel(req),
@@ -5440,6 +5503,19 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const storage = getStorageManager();
       const found = await findThreadById(threadId);
       if (found) {
+        const attRows = (await storage.executeOnNode(
+          'site_data',
+          found.nodeId,
+          'read',
+          (sql) => sql`
+            SELECT DISTINCT attachment_id
+            FROM messages
+            WHERE thread_id = ${threadId} AND attachment_id IS NOT NULL
+          `
+        )) as DbRow[];
+        const deletedAttIds = Array.from(
+          new Set(attRows.map((r) => String(r.attachment_id ?? '')).filter((id) => UUID_REGEX.test(id)))
+        );
         const deleted = await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
           DELETE FROM threads WHERE id = ${threadId} RETURNING id, owner_user_id
         `);
@@ -5447,6 +5523,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           realtime.broadcastThreadDeleted({ userId: String(deleted[0].owner_user_id), threadId });
         }
         await storage.getRegistry().markDeleted('site_data', Boolean(found.row.is_group) ? 'group' : 'thread', threadId).catch(() => {});
+        if (deletedAttIds.length > 0) {
+          await markViewOnceAttachmentsDeleted(deletedAttIds);
+          await moveAttachmentsToPanelIfUnreferenced(deletedAttIds);
+        }
       }
       await writeAdminAuditLog({
         actorLabel: adminActorLabel(req),
@@ -5519,7 +5599,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
 
     try {
-      const found = await findAttachmentById(attId);
+      const found = (await findAttachmentById(attId)) ?? (await findPanelAttachmentById(attId));
       if (!found) {
         res.status(404).json({ error: 'المرفق غير موجود أو تم حذفه من التخزين.' });
         return;
@@ -5531,8 +5611,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const mimeType = String(row.mime_type);
       let bytes: Buffer;
       if (row.media_object_id) {
+        const mediaPoolGroup = row.media_pool_group === 'panel_media' ? 'panel_media' : 'site_media';
         const media = await getStorageManager().readMedia({
-          poolGroup: 'site_media',
+          poolGroup: mediaPoolGroup,
           objectId: String(row.media_object_id),
         });
         if (!media) {
@@ -5585,7 +5666,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           { strict: false }
         );
         if (!refCheck.results.some((r) => r.value.length > 0)) {
-          await storage.deleteMedia({ poolGroup: 'site_media', objectId: mediaObjectId }).catch(() => {});
+          const movedToPanel = await migrateSiteMediaToPanelIfNeeded(mediaObjectId).catch(() => false);
+          if (!movedToPanel) {
+            await storage.deleteMedia({ poolGroup: 'site_media', objectId: mediaObjectId }).catch(() => {});
+          }
         }
       }
       await writeAdminAuditLog({
@@ -6107,7 +6191,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         (sql) => sql`
           DELETE FROM admin_trash
           WHERE id = ${id}
-          RETURNING owner_numio_number, item_type
+          RETURNING owner_numio_number, item_type, payload
         `,
         { strict: true, kind: 'write' }
       );
@@ -6118,6 +6202,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
       const deletedRow = hit.value[0] as DbRow;
       await storage.getRegistry().markDeleted('panel_data', 'admin_trash', id).catch(() => {});
+      await cleanupPanelAttachmentsByTrashPayloads([
+        deletedRow.payload as Record<string, unknown> | null | undefined,
+      ]).catch(() => {});
 
       await writeAdminAuditLog({
         actorLabel: adminActorLabel(req),
@@ -6160,21 +6247,25 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
                   DELETE FROM admin_trash
                   WHERE owner_numio_number = ${ownerNum}
                     AND item_type = ${typeFilter}
-                  RETURNING id
+                  RETURNING id, payload
                 `
               : sql`
                   DELETE FROM admin_trash
                   WHERE owner_numio_number = ${ownerNum}
-                  RETURNING id
+                  RETURNING id, payload
                 `,
           { strict: true, kind: 'write' }
         );
         const deletedIds = delRes.results.flatMap((r) => r.value.map((row) => String(row.id)));
+        const deletedPayloads = delRes.results.flatMap((r) =>
+          r.value.map((row) => row.payload as Record<string, unknown> | null | undefined)
+        );
         await Promise.all(
           deletedIds.map((id) =>
             storage.getRegistry().markDeleted('panel_data', 'admin_trash', id).catch(() => {})
           )
         );
+        await cleanupPanelAttachmentsByTrashPayloads(deletedPayloads).catch(() => {});
         await writeAdminAuditLog({
           actorLabel: adminActorLabel(req),
           action:
@@ -6195,11 +6286,15 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           'panel_data',
           (sql) =>
             typeFilter
-              ? sql`DELETE FROM admin_trash WHERE item_type = ${typeFilter} RETURNING id`
-              : sql`DELETE FROM admin_trash RETURNING id`,
+              ? sql`DELETE FROM admin_trash WHERE item_type = ${typeFilter} RETURNING id, payload`
+              : sql`DELETE FROM admin_trash RETURNING id, payload`,
           { strict: true, kind: 'write' }
         );
+        const deletedPayloads = delRes.results.flatMap((r) =>
+          r.value.map((row) => row.payload as Record<string, unknown> | null | undefined)
+        );
         const deletedCount = delRes.results.reduce((acc, r) => acc + r.value.length, 0);
+        await cleanupPanelAttachmentsByTrashPayloads(deletedPayloads).catch(() => {});
         await writeAdminAuditLog({
           actorLabel: adminActorLabel(req),
           action:
