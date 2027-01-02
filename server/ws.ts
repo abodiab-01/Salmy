@@ -486,28 +486,27 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         const peerOnline = peerSnap?.whoCanSeeOnline ?? 'everyone';
         const peerLastSeen = peerSnap?.whoCanSeeLastSeen ?? 'everyone';
 
-        if (
-          isUserOnline(peerId) &&
-          canSeeByReciprocalRule({
-            viewerSetting: viewerOnline,
-            targetSetting: peerOnline,
-            viewerSavedTarget,
-            targetSavedViewer,
-            viewerIsVip,
-          })
-        ) {
+        const canSeeOnline = canSeeByReciprocalRule({
+          viewerSetting: viewerOnline,
+          targetSetting: peerOnline,
+          viewerSavedTarget,
+          targetSavedViewer,
+          viewerIsVip,
+        });
+        if (isUserOnline(peerId) && canSeeOnline) {
           onlinePeerIds.push(peerId);
         }
 
-        if (
+        const canSeeLastSeen =
+          canSeeOnline &&
           canSeeByReciprocalRule({
             viewerSetting: viewerLastSeen,
             targetSetting: peerLastSeen,
             viewerSavedTarget,
             targetSavedViewer,
             viewerIsVip,
-          })
-        ) {
+          });
+        if (canSeeLastSeen) {
           const cachedIso = lastSeenCache.get(peerId);
           const dbIso = peerSnap?.lastSeenAt ?? null;
           if (dbIso && cachedIso) {
@@ -644,13 +643,15 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
           targetSavedViewer: subjectSavedPeer,
           viewerIsVip: Boolean(peerSnap?.isVip),
         });
-        const canLastSeen = canSeeByReciprocalRule({
-          viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
-          targetSetting: subjectLastSeen,
-          viewerSavedTarget: peerSavedSubject,
-          targetSavedViewer: subjectSavedPeer,
-          viewerIsVip: Boolean(peerSnap?.isVip),
-        });
+        const canLastSeen =
+          canOnline &&
+          canSeeByReciprocalRule({
+            viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
+            targetSetting: subjectLastSeen,
+            viewerSavedTarget: peerSavedSubject,
+            targetSavedViewer: subjectSavedPeer,
+            viewerIsVip: Boolean(peerSnap?.isVip),
+          });
         if (!canOnline && !canLastSeen) continue;
         sendToUser(peerId, {
           type: 'presence:update',
@@ -1237,6 +1238,7 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
                 ctx = null;
               }
             }
+            const subjectOnline = ctx?.viewer?.whoCanSeeOnline ?? 'everyone';
             const subjectLastSeen = ctx?.viewer?.whoCanSeeLastSeen ?? 'everyone';
             for (const peerId of peerIds) {
               sendToUser(peerId, {
@@ -1245,16 +1247,28 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
                 typing: false,
               });
               const peerSnap = ctx?.peers.get(peerId);
-              const canLastSeen =
+              const peerIsVip = Boolean(peerSnap?.isVip);
+              const canOnline =
                 !isDatabaseConfigured() ||
                 (ctx !== null &&
                   canSeeByReciprocalRule({
-                    viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
-                    targetSetting: subjectLastSeen,
+                    viewerSetting: peerSnap?.whoCanSeeOnline ?? 'everyone',
+                    targetSetting: subjectOnline,
                     viewerSavedTarget: ctx.peerSavedViewerIds.has(peerId),
                     targetSavedViewer: ctx.viewerSavedPeerIds.has(peerId),
-                    viewerIsVip: Boolean(peerSnap?.isVip),
+                    viewerIsVip: peerIsVip,
                   }));
+              const canLastSeen =
+                canOnline &&
+                (!isDatabaseConfigured() ||
+                  (ctx !== null &&
+                    canSeeByReciprocalRule({
+                      viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
+                      targetSetting: subjectLastSeen,
+                      viewerSavedTarget: ctx.peerSavedViewerIds.has(peerId),
+                      targetSavedViewer: ctx.viewerSavedPeerIds.has(peerId),
+                      viewerIsVip: peerIsVip,
+                    })));
               sendToUser(peerId, {
                 type: 'presence:update',
                 userId,

@@ -612,28 +612,27 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
         const peerOnline = peerSnap?.whoCanSeeOnline ?? 'everyone';
         const peerLastSeen = peerSnap?.whoCanSeeLastSeen ?? 'everyone';
 
-        if (
-          this.isUserOnline(peerId) &&
-          canSeeByReciprocalRule({
-            viewerSetting: viewerOnline,
-            targetSetting: peerOnline,
-            viewerSavedTarget,
-            targetSavedViewer,
-            viewerIsVip,
-          })
-        ) {
+        const canSeeOnline = canSeeByReciprocalRule({
+          viewerSetting: viewerOnline,
+          targetSetting: peerOnline,
+          viewerSavedTarget,
+          targetSavedViewer,
+          viewerIsVip,
+        });
+        if (this.isUserOnline(peerId) && canSeeOnline) {
           onlinePeerIds.push(peerId);
         }
 
-        if (
+        const canSeeLastSeen =
+          canSeeOnline &&
           canSeeByReciprocalRule({
             viewerSetting: viewerLastSeen,
             targetSetting: peerLastSeen,
             viewerSavedTarget,
             targetSavedViewer,
             viewerIsVip,
-          })
-        ) {
+          });
+        if (canSeeLastSeen) {
           const cachedIso = this.lastSeenCache.get(peerId);
           const dbIso = peerSnap?.lastSeenAt ?? null;
           if (dbIso && cachedIso) {
@@ -743,13 +742,15 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
           targetSavedViewer: subjectSavedPeer,
           viewerIsVip: Boolean(peerSnap?.isVip),
         });
-        const canLastSeen = canSeeByReciprocalRule({
-          viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
-          targetSetting: subjectLastSeen,
-          viewerSavedTarget: peerSavedSubject,
-          targetSavedViewer: subjectSavedPeer,
-          viewerIsVip: Boolean(peerSnap?.isVip),
-        });
+        const canLastSeen =
+          canOnline &&
+          canSeeByReciprocalRule({
+            viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
+            targetSetting: subjectLastSeen,
+            viewerSavedTarget: peerSavedSubject,
+            targetSavedViewer: subjectSavedPeer,
+            viewerIsVip: Boolean(peerSnap?.isVip),
+          });
         if (!canOnline && !canLastSeen) continue;
         this.sendToUser(peerId, {
           type: 'presence:update',
@@ -1125,6 +1126,7 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
           ctx = null;
         }
       }
+      const subjectOnline = ctx?.viewer?.whoCanSeeOnline ?? 'everyone';
       const subjectLastSeen = ctx?.viewer?.whoCanSeeLastSeen ?? 'everyone';
       for (const peerId of peerIds) {
         this.sendToUser(peerId, {
@@ -1133,16 +1135,28 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
           typing: false,
         });
         const peerSnap = ctx?.peers.get(peerId);
-        const canLastSeen =
+        const peerIsVip = Boolean(peerSnap?.isVip);
+        const canOnline =
           !isDatabaseConfigured() ||
           (ctx !== null &&
             canSeeByReciprocalRule({
-              viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
-              targetSetting: subjectLastSeen,
+              viewerSetting: peerSnap?.whoCanSeeOnline ?? 'everyone',
+              targetSetting: subjectOnline,
               viewerSavedTarget: ctx.peerSavedViewerIds.has(peerId),
               targetSavedViewer: ctx.viewerSavedPeerIds.has(peerId),
-              viewerIsVip: Boolean(peerSnap?.isVip),
+              viewerIsVip: peerIsVip,
             }));
+        const canLastSeen =
+          canOnline &&
+          (!isDatabaseConfigured() ||
+            (ctx !== null &&
+              canSeeByReciprocalRule({
+                viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
+                targetSetting: subjectLastSeen,
+                viewerSavedTarget: ctx.peerSavedViewerIds.has(peerId),
+                targetSavedViewer: ctx.viewerSavedPeerIds.has(peerId),
+                viewerIsVip: peerIsVip,
+              })));
         this.sendToUser(peerId, {
           type: 'presence:update',
           userId,

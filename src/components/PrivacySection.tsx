@@ -76,13 +76,13 @@ const PRIVACY_CONFIGS: ReadonlyArray<PrivacyConfig> = [
     subtitleAr: 'التحكم في ظهور مؤشر «متصل الآن» داخل الدردشات وجهات الاتصال',
     subtitleEn: 'Control who sees your online indicator in chats and contacts',
     reciprocalNoteAr:
-      'ينطبق مبدأ المعاملة بالمثل: إذا أخفيت حالة «متصل الآن» عن الآخرين (لا أحد)، فلن يتمكنوا من رؤية اتصالك ولن تتمكن أنت أيضاً من رؤية حالة اتصال أي مستخدم. وإذا اخترت «جهات اتصالي»، فستظهر الحالة بين جهات الاتصال المتبادلة فقط.',
+      'ينطبق مبدأ المعاملة بالمثل: إذا أخفيت حالة «متصل الآن» عن الآخرين (لا أحد)، فلن تظهر لهم حالة نشاطك ولا آخر ظهورك، ولن تظهر لك أنت أيضاً حالة نشاط الآخرين ولا حتى آخر ظهورهم. وإذا اخترت «جهات اتصالي»، فستظهر الحالة بين جهات الاتصال المتبادلة فقط.',
     reciprocalNoteEn:
-      'Reciprocal rule: if you set this to Nobody, others cannot see when you are online and you cannot see when anyone else is online. Contacts only applies mutually.',
+      'Reciprocal rule: if you set Online status to Nobody, neither online status nor last seen will be visible both ways. Contacts only applies mutually.',
     nobodyWarningAr:
-      'حالة «متصل الآن» مخفية حالياً للطرفين — لا يراها الآخرون لديك ولا تراها أنت لديهم.',
+      'حالة النشاط وآخر ظهور مخفيان حالياً للطرفين — لا تظهر لك حالة نشاط الآخرين ولا آخر ظهورهم.',
     nobodyWarningEn:
-      'Online status is currently hidden both ways — others cannot see yours and you cannot see theirs.',
+      'Online status and last seen are currently hidden both ways — you cannot see others’ online status or last seen.',
     savedAr: 'تم حفظ خصوصية حالة الاتصال.',
     savedEn: 'Online status privacy saved.',
     notifyAr: 'تم تحديث خصوصية حالة الاتصال',
@@ -124,13 +124,13 @@ const PRIVACY_CONFIGS: ReadonlyArray<PrivacyConfig> = [
     subtitleAr: 'تحديد من يمكنه معرفة وقت آخر نشاط لك في التطبيق',
     subtitleEn: 'Choose who can see when you were last active',
     reciprocalNoteAr:
-      'مبدأ المعاملة بالمثل: إذا أخفيت آخر ظهور وجعلته «لا أحد»، فلن يظهر وقت آخر ظهورك لأي مستخدم ولن يظهر لك وقت آخر ظهور أي مستخدم أيضاً.',
+      'مبدأ المعاملة بالمثل: إذا أخفيت آخر ظهور وجعلته «لا أحد»، فلن يظهر وقت آخر ظهورك لأي مستخدم ولن يظهر لك وقت آخر ظهور أي مستخدم أيضاً، ويظهر فقط عندما يكون المستخدمون «متصل الآن».',
     reciprocalNoteEn:
-      'Reciprocal rule: if you set Last seen to Nobody, your last seen is hidden from everyone and you will not see anyone else’s last seen either.',
+      'Reciprocal rule: if you set Last seen to Nobody, you will not see others’ last seen either — only when they are currently online.',
     nobodyWarningAr:
-      'آخر ظهور مخفي حالياً للطرفين — لن يظهر وقتك للآخرين ولن يظهر لك وقت أي مستخدم.',
+      'آخر ظهور مخفي حالياً للطرفين — لن يظهر لك إلا عندما يكون الآخرون «متصل الآن» (إذا كانت حالة الاتصال ظاهرة).',
     nobodyWarningEn:
-      'Last seen is currently hidden both ways — neither you nor others can view it.',
+      'Last seen is hidden both ways — you will only see when others are currently online (if online status is enabled).',
     savedAr: 'تم حفظ خصوصية آخر ظهور.',
     savedEn: 'Last seen privacy saved.',
     notifyAr: 'تم تحديث خصوصية آخر ظهور',

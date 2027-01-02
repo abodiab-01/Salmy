@@ -1791,8 +1791,11 @@ export function NumioAppShell({
     [user.whoCanSeeTyping, user.isVip, typingUserIds]
   );
   const effectiveLastSeenMap = useMemo(
-    () => (user.whoCanSeeLastSeen === 'nobody' && !user.isVip ? ({} as Record<string, string>) : lastSeenMap),
-    [user.whoCanSeeLastSeen, user.isVip, lastSeenMap]
+    () =>
+      (user.whoCanSeeOnline === 'nobody' || user.whoCanSeeLastSeen === 'nobody') && !user.isVip
+        ? ({} as Record<string, string>)
+        : lastSeenMap,
+    [user.whoCanSeeOnline, user.whoCanSeeLastSeen, user.isVip, lastSeenMap]
   );
 
   useEffect(() => {
