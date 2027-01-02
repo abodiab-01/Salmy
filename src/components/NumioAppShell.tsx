@@ -1454,6 +1454,9 @@ export function NumioAppShell({
     onlineUserIds,
     lastSeenMap,
     typingUserIds,
+    onlineBypassMap,
+    lastSeenBypassMap,
+    typingBypassMap,
     sendEvent,
     requestPresenceSync,
   } = useRealtime({
@@ -3406,6 +3409,37 @@ export function NumioAppShell({
     !activePeerOnline && activeThread?.peerUserId
       ? formatLastSeen(effectiveLastSeenMap[activeThread.peerUserId], presenceNowMs, lang)
       : null;
+  const activePeerTypingBypass: 'vip1' | 'vip2' | null =
+    activeThread?.peerUserId && activePeerTyping
+      ? (typingBypassMap[activeThread.peerUserId] ?? null)
+      : null;
+  const activePeerStatusBypass: 'vip1' | 'vip2' | null = activeThread?.peerUserId
+    ? activePeerTyping
+      ? activePeerTypingBypass
+      : activePeerOnline
+        ? (onlineBypassMap[activeThread.peerUserId] ?? null)
+        : activePeerLastSeenText
+          ? (lastSeenBypassMap[activeThread.peerUserId] ?? null)
+          : null
+    : null;
+  const renderVipBypassTag = (source: 'vip1' | 'vip2' | null) =>
+    source ? (
+      <span
+        dir="ltr"
+        title={
+          source === 'vip1'
+            ? tx('تم تعطيل المعاملة بالمثل بسبب vip1', 'Reciprocity disabled by vip1')
+            : tx('عرض الحالة الفعلية رغم الخصوصية بسبب vip2', 'Actual status shown via vip2')
+        }
+        className={`inline-flex shrink-0 items-center rounded px-1 py-px text-[9.5px] font-bold leading-none ring-1 ring-inset ${
+          source === 'vip2'
+            ? 'bg-[#FEF3C7] text-[#92400E] ring-[#D97706]/40 dark:bg-[#F59E0B]/15 dark:text-[#FCD34D] dark:ring-[#F59E0B]/35'
+            : 'bg-[#FFF7ED] text-[#C2410C] ring-[#FB923C]/40 dark:bg-[#F97316]/15 dark:text-[#FDBA74] dark:ring-[#F97316]/35'
+        }`}
+      >
+        {source}
+      </span>
+    ) : null;
   const blockedNumbersSet = useMemo(
     () => new Set(blockedUsers.map((b) => b.numioNumber)),
     [blockedUsers]
@@ -3862,7 +3896,14 @@ export function NumioAppShell({
                               }`}
                             >
                               {isTyping ? (
-                                <span className="truncate">{tx('يكتب الآن...', 'Typing...')}</span>
+                                <span className="inline-flex min-w-0 items-center gap-1">
+                                  <span className="truncate">{tx('يكتب الآن...', 'Typing...')}</span>
+                                  {renderVipBypassTag(
+                                    thread.peerUserId
+                                      ? (typingBypassMap[thread.peerUserId] ?? null)
+                                      : null
+                                  )}
+                                </span>
                               ) : (
                                 <>
                                   {lastMsg?.sender === 'me' &&
@@ -4006,10 +4047,11 @@ export function NumioAppShell({
                                     </span>
                                   </>
                                 ) : activePeerOnline ? (
-                                  tx('متصل الآن', 'Online')
+                                  <span>{tx('متصل الآن', 'Online')}</span>
                                 ) : (
-                                  activePeerLastSeenText
+                                  <span>{activePeerLastSeenText}</span>
                                 )}
+                                {renderVipBypassTag(activePeerStatusBypass)}
                               </p>
                             )
                           )}
@@ -4536,6 +4578,7 @@ export function NumioAppShell({
                           <span className="text-[11.5px] font-medium text-[#1D63ED]">
                             {tx('يكتب الآن...', 'Typing...')}
                           </span>
+                          {renderVipBypassTag(activePeerTypingBypass)}
                         </div>
                       )}
                       <div ref={messagesEndRef} />
@@ -4822,6 +4865,9 @@ export function NumioAppShell({
             onlineUserIds={effectiveOnlineUserIds}
             lastSeenMap={effectiveLastSeenMap}
             typingUserIds={effectiveTypingUserIds}
+            onlineBypassMap={onlineBypassMap}
+            lastSeenBypassMap={lastSeenBypassMap}
+            typingBypassMap={typingBypassMap}
             presenceNowMs={presenceNowMs}
             loadingContacts={loadingContacts}
             loadingBlocks={loadingBlocks}

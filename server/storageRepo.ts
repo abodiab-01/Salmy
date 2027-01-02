@@ -337,6 +337,48 @@ function normPrivacy(val: unknown): 'nobody' | 'contacts' | 'everyone' {
   return 'everyone';
 }
 
+export type PrivacyBypassSource = 'vip1' | 'vip2' | null;
+
+export function evaluateReciprocalVisibility(params: {
+  viewerSetting: 'nobody' | 'contacts' | 'everyone';
+  targetSetting: 'nobody' | 'contacts' | 'everyone';
+  viewerSavedTarget: boolean;
+  targetSavedViewer: boolean;
+  viewerVipTier?: VipTier;
+  viewerIsVip?: boolean;
+}): { allowed: boolean; bypass: PrivacyBypassSource } {
+  const tier: VipTier =
+    params.viewerVipTier ?? (params.viewerIsVip ? 'vip2' : 'none');
+  const { viewerSetting, targetSetting, viewerSavedTarget, targetSavedViewer } = params;
+
+  const targetBlocks =
+    targetSetting === 'nobody' || (targetSetting === 'contacts' && !targetSavedViewer);
+  const viewerBlocks =
+    viewerSetting === 'nobody' || (viewerSetting === 'contacts' && !viewerSavedTarget);
+
+  // vip2: disables reciprocity AND bypasses others' privacy settings
+  if (tier === 'vip2') {
+    return { allowed: true, bypass: targetBlocks || viewerBlocks ? 'vip2' : null };
+  }
+
+  // Others' privacy settings remain enforced for both standard and vip1 accounts
+  if (targetBlocks) {
+    return { allowed: false, bypass: null };
+  }
+
+  // vip1: disables reciprocity only (viewer's own privacy setting never hides others from viewer)
+  if (tier === 'vip1') {
+    return { allowed: true, bypass: viewerBlocks ? 'vip1' : null };
+  }
+
+  // Standard account: reciprocal rule applies
+  if (viewerBlocks) {
+    return { allowed: false, bypass: null };
+  }
+
+  return { allowed: true, bypass: null };
+}
+
 export function canSeeByReciprocalRule(params: {
   viewerSetting: 'nobody' | 'contacts' | 'everyone';
   targetSetting: 'nobody' | 'contacts' | 'everyone';
@@ -345,25 +387,7 @@ export function canSeeByReciprocalRule(params: {
   viewerVipTier?: VipTier;
   viewerIsVip?: boolean;
 }): boolean {
-  const tier: VipTier =
-    params.viewerVipTier ?? (params.viewerIsVip ? 'vip2' : 'none');
-
-  // vip2: disables reciprocity AND sees all others' states regardless of their privacy choices
-  if (tier === 'vip2') return true;
-
-  const { viewerSetting, targetSetting, viewerSavedTarget, targetSavedViewer } = params;
-
-  // Others' privacy settings remain enforced for both standard and vip1 accounts
-  if (targetSetting === 'nobody') return false;
-  if (targetSetting === 'contacts' && !targetSavedViewer) return false;
-
-  // vip1: disables reciprocity only (viewer's own privacy setting never hides others from viewer)
-  if (tier === 'vip1') return true;
-
-  // Standard account: reciprocal rule applies
-  if (viewerSetting === 'nobody') return false;
-  if (viewerSetting === 'contacts' && !viewerSavedTarget) return false;
-  return true;
+  return evaluateReciprocalVisibility(params).allowed;
 }
 
 /**

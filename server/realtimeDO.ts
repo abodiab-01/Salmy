@@ -7,7 +7,7 @@ import {
 } from './auth.ts';
 import { ensureSchema, formatDatabaseError, getSiteConfig, getStorageManager, isDatabaseConfigured } from './db.ts';
 import {
-  canSeeByReciprocalRule,
+  evaluateReciprocalVisibility,
   fetchReciprocalPrivacyContext,
   fetchUsersMapByIds,
   findThreadById,
@@ -15,6 +15,7 @@ import {
   findUserByNumioNumber,
   getRelatedPeerIdsForUser,
   isBlockedBetween,
+  type PrivacyBypassSource,
 } from './storageRepo.ts';
 import type { CallMeta, CallStatus, CallType, RealtimeMessagePayload } from './realtimeTypes.ts';
 import { syncWorkerEnv, type WorkerEnv } from './workerEnv.ts';
@@ -223,7 +224,10 @@ function buildCallMessageText(callType: CallType, status: CallStatus, durationSe
 
 export class RealtimeHubDO extends DurableObject<WorkerEnv> {
   private lastSeenCache = new Map<string, string>();
-  private typingCheckCache = new Map<string, { allowed: boolean; expiresAt: number }>();
+  private typingCheckCache = new Map<
+    string,
+    { allowed: boolean; bypass: PrivacyBypassSource; expiresAt: number }
+  >();
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
@@ -585,15 +589,25 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
   ): Promise<{
     onlinePeerIds: string[];
     lastSeenByPeerId: Record<string, string>;
+    onlineBypassByPeerId: Record<string, Exclude<PrivacyBypassSource, null>>;
+    lastSeenBypassByPeerId: Record<string, Exclude<PrivacyBypassSource, null>>;
     ctx: Awaited<ReturnType<typeof fetchReciprocalPrivacyContext>> | null;
   }> {
     if (peerIds.length === 0) {
-      return { onlinePeerIds: [], lastSeenByPeerId: {}, ctx: preloadedCtx ?? null };
+      return {
+        onlinePeerIds: [],
+        lastSeenByPeerId: {},
+        onlineBypassByPeerId: {},
+        lastSeenBypassByPeerId: {},
+        ctx: preloadedCtx ?? null,
+      };
     }
     if (!isDatabaseConfigured()) {
       return {
         onlinePeerIds: this.getOnlineUsers(peerIds),
         lastSeenByPeerId: await this.getPeerLastSeenMap(peerIds),
+        onlineBypassByPeerId: {},
+        lastSeenBypassByPeerId: {},
         ctx: null,
       };
     }
@@ -604,6 +618,8 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
       const viewerVipTier = ctx.viewer?.vipTier ?? 'none';
       const onlinePeerIds: string[] = [];
       const lastSeenByPeerId: Record<string, string> = {};
+      const onlineBypassByPeerId: Record<string, Exclude<PrivacyBypassSource, null>> = {};
+      const lastSeenBypassByPeerId: Record<string, Exclude<PrivacyBypassSource, null>> = {};
 
       for (const peerId of peerIds) {
         const peerSnap = ctx.peers.get(peerId);
@@ -612,26 +628,29 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
         const peerOnline = peerSnap?.whoCanSeeOnline ?? 'everyone';
         const peerLastSeen = peerSnap?.whoCanSeeLastSeen ?? 'everyone';
 
-        const canSeeOnline = canSeeByReciprocalRule({
+        const onlineEval = evaluateReciprocalVisibility({
           viewerSetting: viewerOnline,
           targetSetting: peerOnline,
           viewerSavedTarget,
           targetSavedViewer,
           viewerVipTier,
         });
-        if (this.isUserOnline(peerId) && canSeeOnline) {
+        if (this.isUserOnline(peerId) && onlineEval.allowed) {
           onlinePeerIds.push(peerId);
+          if (onlineEval.bypass) {
+            onlineBypassByPeerId[peerId] = onlineEval.bypass;
+          }
         }
 
+        const lastSeenEval = evaluateReciprocalVisibility({
+          viewerSetting: viewerLastSeen,
+          targetSetting: peerLastSeen,
+          viewerSavedTarget,
+          targetSavedViewer,
+          viewerVipTier,
+        });
         const canSeeLastSeen =
-          (viewerVipTier === 'vip2' || canSeeOnline) &&
-          canSeeByReciprocalRule({
-            viewerSetting: viewerLastSeen,
-            targetSetting: peerLastSeen,
-            viewerSavedTarget,
-            targetSavedViewer,
-            viewerVipTier,
-          });
+          (viewerVipTier === 'vip2' || onlineEval.allowed) && lastSeenEval.allowed;
         if (canSeeLastSeen) {
           const cachedIso = this.lastSeenCache.get(peerId);
           const dbIso = peerSnap?.lastSeenAt ?? null;
@@ -646,53 +665,82 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
           } else if (cachedIso) {
             lastSeenByPeerId[peerId] = cachedIso;
           }
+          const lsBypass = lastSeenEval.bypass ?? onlineEval.bypass;
+          if (lsBypass) {
+            lastSeenBypassByPeerId[peerId] = lsBypass;
+          }
         }
       }
 
-      return { onlinePeerIds, lastSeenByPeerId, ctx };
+      return {
+        onlinePeerIds,
+        lastSeenByPeerId,
+        onlineBypassByPeerId,
+        lastSeenBypassByPeerId,
+        ctx,
+      };
     } catch {
-      return { onlinePeerIds: [], lastSeenByPeerId: {}, ctx: null };
+      return {
+        onlinePeerIds: [],
+        lastSeenByPeerId: {},
+        onlineBypassByPeerId: {},
+        lastSeenBypassByPeerId: {},
+        ctx: null,
+      };
     }
   }
 
-  private async isTypingAllowed(
+  private async evaluateTypingVisibility(
     senderId: string,
     senderNumioNumber: string,
     peerUserId: string
-  ): Promise<boolean> {
+  ): Promise<{ allowed: boolean; bypass: PrivacyBypassSource }> {
     const cacheKey = `${senderId}:${peerUserId}`;
     const cached = this.typingCheckCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
-      return cached.allowed;
+      return { allowed: cached.allowed, bypass: cached.bypass };
     }
-    if (!isDatabaseConfigured()) return true;
+    if (!isDatabaseConfigured()) return { allowed: true, bypass: null };
     try {
       const [peer, privacyCtx] = await Promise.all([
         findUserById(peerUserId),
         fetchReciprocalPrivacyContext(senderId, [peerUserId]),
       ]);
       if (!peer) {
-        this.typingCheckCache.set(cacheKey, { allowed: false, expiresAt: Date.now() + 10_000 });
-        return false;
+        this.typingCheckCache.set(cacheKey, {
+          allowed: false,
+          bypass: null,
+          expiresAt: Date.now() + 10_000,
+        });
+        return { allowed: false, bypass: null };
       }
       const peerNumioNumber = String(peer.row.numio_number ?? '');
       const blocks = await isBlockedBetween(senderId, senderNumioNumber, peerUserId, peerNumioNumber);
       if (blocks.aBlockedB || blocks.bBlockedA) {
-        this.typingCheckCache.set(cacheKey, { allowed: false, expiresAt: Date.now() + 10_000 });
-        return false;
+        this.typingCheckCache.set(cacheKey, {
+          allowed: false,
+          bypass: null,
+          expiresAt: Date.now() + 10_000,
+        });
+        return { allowed: false, bypass: null };
       }
       const peerSnap = privacyCtx.peers.get(peerUserId);
-      const allowed = canSeeByReciprocalRule({
-        viewerSetting: privacyCtx.viewer?.whoCanSeeTyping ?? 'everyone',
-        targetSetting: peerSnap?.whoCanSeeTyping ?? 'everyone',
-        viewerSavedTarget: privacyCtx.viewerSavedPeerIds.has(peerUserId),
-        targetSavedViewer: privacyCtx.peerSavedViewerIds.has(peerUserId),
+      // Recipient (peerUserId) is the viewer; sender is the target whose typing state is shown.
+      const evalRes = evaluateReciprocalVisibility({
+        viewerSetting: peerSnap?.whoCanSeeTyping ?? 'everyone',
+        targetSetting: privacyCtx.viewer?.whoCanSeeTyping ?? 'everyone',
+        viewerSavedTarget: privacyCtx.peerSavedViewerIds.has(peerUserId),
+        targetSavedViewer: privacyCtx.viewerSavedPeerIds.has(peerUserId),
         viewerVipTier: peerSnap?.vipTier ?? 'none',
       });
-      this.typingCheckCache.set(cacheKey, { allowed, expiresAt: Date.now() + 5_000 });
-      return allowed;
+      this.typingCheckCache.set(cacheKey, {
+        allowed: evalRes.allowed,
+        bypass: evalRes.bypass,
+        expiresAt: Date.now() + 5_000,
+      });
+      return evalRes;
     } catch {
-      return false;
+      return { allowed: false, bypass: null };
     }
   }
 
@@ -720,12 +768,20 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
     this.ctx.waitUntil(this.writeLastSeen(user.id, nowIso));
 
     const peerIds = await this.getRelatedPeerIds(user.id);
-    const { onlinePeerIds, lastSeenByPeerId, ctx } = await this.buildPresenceForViewer(user.id, peerIds);
+    const {
+      onlinePeerIds,
+      lastSeenByPeerId,
+      onlineBypassByPeerId,
+      lastSeenBypassByPeerId,
+      ctx,
+    } = await this.buildPresenceForViewer(user.id, peerIds);
     safeSend(ws, {
       type: 'auth:ok',
       userId: user.id,
       onlinePeerIds,
       lastSeenByPeerId,
+      onlineBypassByPeerId,
+      lastSeenBypassByPeerId,
     });
 
     if (!wasOnline && peerIds.length > 0) {
@@ -736,28 +792,31 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
         const peerSavedSubject = ctx?.peerSavedViewerIds.has(peerId) ?? false;
         const subjectSavedPeer = ctx?.viewerSavedPeerIds.has(peerId) ?? false;
         const peerVipTier = peerSnap?.vipTier ?? 'none';
-        const canOnline = canSeeByReciprocalRule({
+        const onlineEval = evaluateReciprocalVisibility({
           viewerSetting: peerSnap?.whoCanSeeOnline ?? 'everyone',
           targetSetting: subjectOnline,
           viewerSavedTarget: peerSavedSubject,
           targetSavedViewer: subjectSavedPeer,
           viewerVipTier: peerVipTier,
         });
-        const canLastSeen =
-          (peerVipTier === 'vip2' || canOnline) &&
-          canSeeByReciprocalRule({
-            viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
-            targetSetting: subjectLastSeen,
-            viewerSavedTarget: peerSavedSubject,
-            targetSavedViewer: subjectSavedPeer,
-            viewerVipTier: peerVipTier,
-          });
+        const lastSeenEval = evaluateReciprocalVisibility({
+          viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
+          targetSetting: subjectLastSeen,
+          viewerSavedTarget: peerSavedSubject,
+          targetSavedViewer: subjectSavedPeer,
+          viewerVipTier: peerVipTier,
+        });
+        const canOnline = onlineEval.allowed;
+        const canLastSeen = (peerVipTier === 'vip2' || canOnline) && lastSeenEval.allowed;
         if (!canOnline && !canLastSeen) continue;
+        const lsBypass = lastSeenEval.bypass ?? onlineEval.bypass;
         this.sendToUser(peerId, {
           type: 'presence:update',
           userId: user.id,
           online: canOnline,
+          ...(canOnline && onlineEval.bypass ? { onlineBypass: onlineEval.bypass } : {}),
           ...(canLastSeen ? { lastSeenAt: nowIso } : {}),
+          ...(canLastSeen && lsBypass ? { lastSeenBypass: lsBypass } : {}),
         });
       }
     }
@@ -1137,32 +1196,39 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
         });
         const peerSnap = ctx?.peers.get(peerId);
         const peerVipTier = peerSnap?.vipTier ?? 'none';
-        const canOnline =
-          !isDatabaseConfigured() ||
-          (ctx !== null &&
-            canSeeByReciprocalRule({
-              viewerSetting: peerSnap?.whoCanSeeOnline ?? 'everyone',
-              targetSetting: subjectOnline,
-              viewerSavedTarget: ctx.peerSavedViewerIds.has(peerId),
-              targetSavedViewer: ctx.viewerSavedPeerIds.has(peerId),
-              viewerVipTier: peerVipTier,
-            }));
+        const onlineEval =
+          !isDatabaseConfigured()
+            ? { allowed: true, bypass: null as PrivacyBypassSource }
+            : ctx !== null
+              ? evaluateReciprocalVisibility({
+                  viewerSetting: peerSnap?.whoCanSeeOnline ?? 'everyone',
+                  targetSetting: subjectOnline,
+                  viewerSavedTarget: ctx.peerSavedViewerIds.has(peerId),
+                  targetSavedViewer: ctx.viewerSavedPeerIds.has(peerId),
+                  viewerVipTier: peerVipTier,
+                })
+              : { allowed: false, bypass: null as PrivacyBypassSource };
+        const lastSeenEval =
+          !isDatabaseConfigured()
+            ? { allowed: true, bypass: null as PrivacyBypassSource }
+            : ctx !== null
+              ? evaluateReciprocalVisibility({
+                  viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
+                  targetSetting: subjectLastSeen,
+                  viewerSavedTarget: ctx.peerSavedViewerIds.has(peerId),
+                  targetSavedViewer: ctx.viewerSavedPeerIds.has(peerId),
+                  viewerVipTier: peerVipTier,
+                })
+              : { allowed: false, bypass: null as PrivacyBypassSource };
         const canLastSeen =
-          (peerVipTier === 'vip2' || canOnline) &&
-          (!isDatabaseConfigured() ||
-            (ctx !== null &&
-              canSeeByReciprocalRule({
-                viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
-                targetSetting: subjectLastSeen,
-                viewerSavedTarget: ctx.peerSavedViewerIds.has(peerId),
-                targetSavedViewer: ctx.viewerSavedPeerIds.has(peerId),
-                viewerVipTier: peerVipTier,
-              })));
+          (peerVipTier === 'vip2' || onlineEval.allowed) && lastSeenEval.allowed;
+        const lsBypass = lastSeenEval.bypass ?? onlineEval.bypass;
         this.sendToUser(peerId, {
           type: 'presence:update',
           userId,
           online: false,
           ...(canLastSeen ? { lastSeenAt } : {}),
+          ...(canLastSeen && lsBypass ? { lastSeenBypass: lsBypass } : {}),
         });
       }
     }
@@ -1290,11 +1356,18 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
     if (type === 'presence:sync') {
       this.invalidateTypingCacheForUser(att.userId);
       const peerIds = await this.getRelatedPeerIds(att.userId);
-      const { onlinePeerIds, lastSeenByPeerId } = await this.buildPresenceForViewer(att.userId, peerIds);
+      const {
+        onlinePeerIds,
+        lastSeenByPeerId,
+        onlineBypassByPeerId,
+        lastSeenBypassByPeerId,
+      } = await this.buildPresenceForViewer(att.userId, peerIds);
       safeSend(ws, {
         type: 'presence:sync_ok',
         onlinePeerIds,
         lastSeenByPeerId,
+        onlineBypassByPeerId,
+        lastSeenBypassByPeerId,
       });
       return;
     }
@@ -1305,13 +1378,18 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
         return;
       }
       const isTyping = type === 'typing:start';
-      const allowed = await this.isTypingAllowed(att.userId, att.numioNumber, peerUserId);
+      const { allowed, bypass } = await this.evaluateTypingVisibility(
+        att.userId,
+        att.numioNumber,
+        peerUserId
+      );
       if (!allowed) return;
       this.sendToUser(peerUserId, {
         type: 'typing:update',
         fromUserId: att.userId,
         fromNumioNumber: att.numioNumber,
         typing: isTyping,
+        ...(isTyping && bypass ? { typingBypass: bypass } : {}),
       });
       return;
     }

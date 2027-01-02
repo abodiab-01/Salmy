@@ -36,6 +36,9 @@ interface ContactsViewProps {
   onlineUserIds: Set<string>;
   lastSeenMap?: Record<string, string>;
   typingUserIds?: Set<string>;
+  onlineBypassMap?: Record<string, 'vip1' | 'vip2'>;
+  lastSeenBypassMap?: Record<string, 'vip1' | 'vip2'>;
+  typingBypassMap?: Record<string, 'vip1' | 'vip2'>;
   presenceNowMs?: number;
   loadingContacts: boolean;
   loadingBlocks: boolean;
@@ -102,6 +105,9 @@ export function ContactsView({
   onlineUserIds,
   lastSeenMap,
   typingUserIds,
+  onlineBypassMap,
+  lastSeenBypassMap,
+  typingBypassMap,
   presenceNowMs,
   loadingContacts,
   loadingBlocks,
@@ -332,6 +338,15 @@ export function ContactsView({
       !isOnline && contact.peerUserId
         ? formatLastSeen(lastSeenMap?.[contact.peerUserId], presenceNowMs, lang)
         : null;
+    const statusBypass: 'vip1' | 'vip2' | null = contact.peerUserId
+      ? isTyping
+        ? (typingBypassMap?.[contact.peerUserId] ?? null)
+        : isOnline
+          ? (onlineBypassMap?.[contact.peerUserId] ?? null)
+          : lastSeenText
+            ? (lastSeenBypassMap?.[contact.peerUserId] ?? null)
+            : null
+      : null;
     const initials = getContactInitials(contact);
     const isNumberAsName = contact.nickname === contact.numioNumber;
     const isMenuOpen = openMenuId === contact.id;
@@ -416,6 +431,23 @@ export function ContactsView({
                         ? tx('مسجل', 'Registered')
                         : tx('غير مسجل', 'Not registered')}
               </span>
+              {statusBypass && (
+                <span
+                  dir="ltr"
+                  title={
+                    statusBypass === 'vip1'
+                      ? tx('تم تعطيل المعاملة بالمثل بسبب vip1', 'Reciprocity disabled by vip1')
+                      : tx('عرض الحالة الفعلية رغم الخصوصية بسبب vip2', 'Actual status shown via vip2')
+                  }
+                  className={`inline-flex shrink-0 items-center rounded px-1 py-px text-[9.5px] font-bold leading-none ring-1 ring-inset ${
+                    statusBypass === 'vip2'
+                      ? 'bg-[#FEF3C7] text-[#92400E] ring-[#D97706]/40 dark:bg-[#F59E0B]/15 dark:text-[#FCD34D] dark:ring-[#F59E0B]/35'
+                      : 'bg-[#FFF7ED] text-[#C2410C] ring-[#FB923C]/40 dark:bg-[#F97316]/15 dark:text-[#FDBA74] dark:ring-[#F97316]/35'
+                  }`}
+                >
+                  {statusBypass}
+                </span>
+              )}
             </div>
           </div>
         </button>

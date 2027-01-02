@@ -151,6 +151,9 @@ export function useRealtime({
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => new Set());
   const [lastSeenMap, setLastSeenMap] = useState<Record<string, string>>({});
   const [typingUserIds, setTypingUserIds] = useState<Set<string>>(() => new Set());
+  const [onlineBypassMap, setOnlineBypassMap] = useState<Record<string, 'vip1' | 'vip2'>>({});
+  const [lastSeenBypassMap, setLastSeenBypassMap] = useState<Record<string, 'vip1' | 'vip2'>>({});
+  const [typingBypassMap, setTypingBypassMap] = useState<Record<string, 'vip1' | 'vip2'>>({});
   const typingTimersRef = useRef<Map<string, number>>(new Map());
 
   const callbacksRef = useRef({
@@ -280,6 +283,17 @@ export function useRealtime({
             }
             setLastSeenMap(incoming);
           }
+          const parseBypassMap = (raw: unknown): Record<string, 'vip1' | 'vip2'> => {
+            const out: Record<string, 'vip1' | 'vip2'> = {};
+            if (raw && typeof raw === 'object') {
+              for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+                if (v === 'vip1' || v === 'vip2') out[k] = v;
+              }
+            }
+            return out;
+          };
+          setOnlineBypassMap(parseBypassMap(data.onlineBypassByPeerId));
+          setLastSeenBypassMap(parseBypassMap(data.lastSeenBypassByPeerId));
           return;
         }
 
@@ -320,6 +334,14 @@ export function useRealtime({
           const uid = typeof data.userId === 'string' ? data.userId : '';
           const online = Boolean(data.online);
           const lastSeenAt = typeof data.lastSeenAt === 'string' ? data.lastSeenAt : '';
+          const onlineBypass =
+            data.onlineBypass === 'vip1' || data.onlineBypass === 'vip2'
+              ? data.onlineBypass
+              : null;
+          const lastSeenBypass =
+            data.lastSeenBypass === 'vip1' || data.lastSeenBypass === 'vip2'
+              ? data.lastSeenBypass
+              : null;
           if (uid) {
             setOnlineUserIds((prev) => {
               const next = new Set(prev);
@@ -327,8 +349,28 @@ export function useRealtime({
               else next.delete(uid);
               return next;
             });
+            setOnlineBypassMap((prev) => {
+              if (online && onlineBypass) {
+                if (prev[uid] === onlineBypass) return prev;
+                return { ...prev, [uid]: onlineBypass };
+              }
+              if (!(uid in prev)) return prev;
+              const next = { ...prev };
+              delete next[uid];
+              return next;
+            });
             if (lastSeenAt) {
               setLastSeenMap((prev) => ({ ...prev, [uid]: lastSeenAt }));
+              setLastSeenBypassMap((prev) => {
+                if (lastSeenBypass) {
+                  if (prev[uid] === lastSeenBypass) return prev;
+                  return { ...prev, [uid]: lastSeenBypass };
+                }
+                if (!(uid in prev)) return prev;
+                const next = { ...prev };
+                delete next[uid];
+                return next;
+              });
             }
             if (!online) {
               const timer = typingTimersRef.current.get(uid);
@@ -342,6 +384,12 @@ export function useRealtime({
                 next.delete(uid);
                 return next;
               });
+              setTypingBypassMap((prev) => {
+                if (!(uid in prev)) return prev;
+                const next = { ...prev };
+                delete next[uid];
+                return next;
+              });
             }
           }
           return;
@@ -350,6 +398,10 @@ export function useRealtime({
         if (type === 'typing:update') {
           const uid = typeof data.fromUserId === 'string' ? data.fromUserId : '';
           const isTyping = Boolean(data.typing);
+          const typingBypass =
+            data.typingBypass === 'vip1' || data.typingBypass === 'vip2'
+              ? data.typingBypass
+              : null;
           if (uid) {
             const prevTimer = typingTimersRef.current.get(uid);
             if (prevTimer !== undefined) {
@@ -364,6 +416,16 @@ export function useRealtime({
               else next.delete(uid);
               return next;
             });
+            setTypingBypassMap((prev) => {
+              if (isTyping && typingBypass) {
+                if (prev[uid] === typingBypass) return prev;
+                return { ...prev, [uid]: typingBypass };
+              }
+              if (!(uid in prev)) return prev;
+              const next = { ...prev };
+              delete next[uid];
+              return next;
+            });
             if (isTyping) {
               const expireTimer = window.setTimeout(() => {
                 typingTimersRef.current.delete(uid);
@@ -371,6 +433,12 @@ export function useRealtime({
                   if (!prev.has(uid)) return prev;
                   const next = new Set(prev);
                   next.delete(uid);
+                  return next;
+                });
+                setTypingBypassMap((prev) => {
+                  if (!(uid in prev)) return prev;
+                  const next = { ...prev };
+                  delete next[uid];
                   return next;
                 });
               }, 6000);
@@ -392,6 +460,12 @@ export function useRealtime({
               if (!prev.has(senderUid)) return prev;
               const next = new Set(prev);
               next.delete(senderUid);
+              return next;
+            });
+            setTypingBypassMap((prev) => {
+              if (!(senderUid in prev)) return prev;
+              const next = { ...prev };
+              delete next[senderUid];
               return next;
             });
           }
@@ -586,6 +660,9 @@ export function useRealtime({
       }
       typingTimersRef.current.clear();
       setTypingUserIds(new Set());
+      setTypingBypassMap({});
+      setOnlineBypassMap({});
+      setLastSeenBypassMap({});
       setConnected(false);
     };
   }, [enabled, token]);
@@ -595,6 +672,9 @@ export function useRealtime({
     onlineUserIds,
     lastSeenMap,
     typingUserIds,
+    onlineBypassMap,
+    lastSeenBypassMap,
+    typingBypassMap,
     sendEvent,
     requestPresenceSync,
   };
