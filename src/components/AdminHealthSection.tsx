@@ -215,6 +215,7 @@ export function AdminHealthSection({
         isOnline: msg.user.isOnline,
         recording: msg.user.recording,
         isVerified: prev?.id === msg.user.id ? prev.isVerified : undefined,
+        vipTier: prev?.id === msg.user.id ? prev.vipTier : undefined,
         isVip: prev?.id === msg.user.id ? prev.isVip : undefined,
         isBanned: prev?.id === msg.user.id ? prev.isBanned : undefined,
         savedLogCount: prev?.id === msg.user.id ? prev.savedLogCount : 0,

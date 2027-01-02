@@ -95,7 +95,9 @@ import {
   isBlockedBetween,
   migrateSiteMediaToPanelIfNeeded,
   moveAttachmentsToPanelIfUnreferenced,
+  normalizeVipTier,
   type DbRow,
+  type VipTier,
 } from './storageRepo.ts';
 
 const numioNumberSchema = z
@@ -557,18 +559,43 @@ async function resolveVisibleAvatarUrlMap(
 
   if (contactsCheckIds.length > 0 && viewerNumioNumber) {
     const storage = getStorageManager();
-    const { results } = await storage.queryAll(
-      'site_data',
-      (sql) => sql`
-        SELECT DISTINCT owner_user_id
-        FROM contacts
-        WHERE owner_user_id = ANY(${contactsCheckIds}::uuid[])
-          AND contact_numio_number = ${viewerNumioNumber}
-      `,
-      { strict: false }
-    );
+    const [viewerRes, contactsRes] = await Promise.all([
+      storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT COALESCE(is_vip, FALSE) AS is_vip,
+                 COALESCE(vip_tier, CASE WHEN COALESCE(is_vip, FALSE) THEN 'vip2' ELSE 'none' END) AS vip_tier
+          FROM users
+          WHERE id = ${viewerUserId}
+          LIMIT 1
+        `,
+        { strict: false }
+      ),
+      storage.queryAll(
+        'site_data',
+        (sql) => sql`
+          SELECT DISTINCT owner_user_id
+          FROM contacts
+          WHERE owner_user_id = ANY(${contactsCheckIds}::uuid[])
+            AND contact_numio_number = ${viewerNumioNumber}
+        `,
+        { strict: false }
+      ),
+    ]);
+    const viewerHit = viewerRes.results.find((r) => r.value.length > 0)?.value[0];
+    const viewerVipTier = viewerHit
+      ? normalizeVipTier(viewerHit.vip_tier, viewerHit.is_vip)
+      : 'none';
+    if (viewerVipTier === 'vip2') {
+      for (const id of contactsCheckIds) {
+        const peerRow = candidateRows.get(id);
+        result.set(id, peerRow ? buildAvatarUrl(id, peerRow.avatar_version) : null);
+      }
+      return result;
+    }
+
     const allowedOwners = new Set<string>();
-    for (const r of results) {
+    for (const r of contactsRes.results) {
       for (const row of r.value) {
         if (row.owner_user_id) allowedOwners.add(String(row.owner_user_id));
       }
@@ -603,17 +630,34 @@ async function canViewerSeeUserAvatar(
   if (!viewerNumioNumber) return false;
 
   const storage = getStorageManager();
-  const check = await storage.queryAll(
-    'site_data',
-    (sql) => sql`
-      SELECT 1
-      FROM contacts
-      WHERE owner_user_id = ${targetId}
-        AND contact_numio_number = ${viewerNumioNumber}
-      LIMIT 1
-    `,
-    { strict: false }
-  );
+  const [viewerRes, check] = await Promise.all([
+    storage.queryAll(
+      'site_data',
+      (sql) => sql`
+        SELECT COALESCE(is_vip, FALSE) AS is_vip,
+               COALESCE(vip_tier, CASE WHEN COALESCE(is_vip, FALSE) THEN 'vip2' ELSE 'none' END) AS vip_tier
+        FROM users
+        WHERE id = ${viewerUserId}
+        LIMIT 1
+      `,
+      { strict: false }
+    ),
+    storage.queryAll(
+      'site_data',
+      (sql) => sql`
+        SELECT 1
+        FROM contacts
+        WHERE owner_user_id = ${targetId}
+          AND contact_numio_number = ${viewerNumioNumber}
+        LIMIT 1
+      `,
+      { strict: false }
+    ),
+  ]);
+  const viewerHit = viewerRes.results.find((r) => r.value.length > 0)?.value[0];
+  if (viewerHit && normalizeVipTier(viewerHit.vip_tier, viewerHit.is_vip) === 'vip2') {
+    return true;
+  }
   return check.results.some((r) => r.value.length > 0);
 }
 
@@ -1650,7 +1694,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         SELECT id, numio_number, display_name, email, password_hash, totp_enabled,
                who_can_call, who_can_see_avatar,
                who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
-               avatar_version, is_named_account, is_verified, is_vip
+               avatar_version, is_named_account, is_verified, is_vip,
+               COALESCE(vip_tier, CASE WHEN COALESCE(is_vip, FALSE) THEN 'vip2' ELSE 'none' END) AS vip_tier
         FROM users WHERE id = ${userId} LIMIT 1
       `);
       const row = updatedRows[0];
@@ -1662,8 +1707,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       );
       if (presencePrivacyChanged) {
         const typingChanged = Boolean(parsed.data.whoCanSeeTyping);
-        const viewerIsVip = Boolean(row.is_vip);
-        const clearViewerTyping = parsed.data.whoCanSeeTyping === 'nobody' && !viewerIsVip;
+        const viewerVipTier = normalizeVipTier(row.vip_tier, row.is_vip);
+        const clearViewerTyping = parsed.data.whoCanSeeTyping === 'nobody' && viewerVipTier === 'none';
         runInBackground(
           (async () => {
             const peerIds = await getRelatedPeerIdsForUser(userId);
@@ -4874,6 +4919,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
                 COALESCE(is_named_account, FALSE) AS is_named_account,
                 COALESCE(is_verified, FALSE) AS is_verified,
                 COALESCE(is_vip, FALSE) AS is_vip,
+                COALESCE(vip_tier, CASE WHEN COALESCE(is_vip, FALSE) THEN 'vip2' ELSE 'none' END) AS vip_tier,
                 created_at
               FROM users
               WHERE (${search} = '' OR numio_number ILIKE ${pattern} OR display_name ILIKE ${pattern} OR COALESCE(email, '') ILIKE ${pattern})
@@ -4885,7 +4931,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
                   OR (${status} = 'with_2fa' AND totp_enabled = TRUE)
                   OR (${status} = 'named' AND COALESCE(is_named_account, FALSE) = TRUE)
                   OR (${status} = 'verified' AND COALESCE(is_verified, FALSE) = TRUE)
-                  OR (${status} = 'vip' AND COALESCE(is_vip, FALSE) = TRUE)
+                  OR (${status} = 'vip' AND COALESCE(vip_tier, CASE WHEN COALESCE(is_vip, FALSE) THEN 'vip2' ELSE 'none' END) IN ('vip1', 'vip2'))
+                  OR (${status} = 'vip1' AND COALESCE(vip_tier, CASE WHEN COALESCE(is_vip, FALSE) THEN 'vip2' ELSE 'none' END) = 'vip1')
+                  OR (${status} = 'vip2' AND COALESCE(vip_tier, CASE WHEN COALESCE(is_vip, FALSE) THEN 'vip2' ELSE 'none' END) = 'vip2')
                 )
               ORDER BY created_at DESC
               LIMIT ${limit + offset}
@@ -4901,7 +4949,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
                   OR (${status} = 'with_2fa' AND totp_enabled = TRUE)
                   OR (${status} = 'named' AND COALESCE(is_named_account, FALSE) = TRUE)
                   OR (${status} = 'verified' AND COALESCE(is_verified, FALSE) = TRUE)
-                  OR (${status} = 'vip' AND COALESCE(is_vip, FALSE) = TRUE)
+                  OR (${status} = 'vip' AND COALESCE(vip_tier, CASE WHEN COALESCE(is_vip, FALSE) THEN 'vip2' ELSE 'none' END) IN ('vip1', 'vip2'))
+                  OR (${status} = 'vip1' AND COALESCE(vip_tier, CASE WHEN COALESCE(is_vip, FALSE) THEN 'vip2' ELSE 'none' END) = 'vip1')
+                  OR (${status} = 'vip2' AND COALESCE(vip_tier, CASE WHEN COALESCE(is_vip, FALSE) THEN 'vip2' ELSE 'none' END) = 'vip2')
                 )
             `,
             sql`
@@ -5001,7 +5051,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             totpEnabled: Boolean(r.totp_enabled),
             isNamedAccount: Boolean(r.is_named_account),
             isVerified: Boolean(r.is_verified),
-            isVip: Boolean(r.is_vip),
+            vipTier: normalizeVipTier(r.vip_tier, r.is_vip),
+            isVip: normalizeVipTier(r.vip_tier, r.is_vip) !== 'none',
             isBanned: Boolean(r.is_banned),
             banReason: r.ban_reason ? String(r.ban_reason) : null,
             bannedAt: r.banned_at ? String(r.banned_at) : null,
@@ -5041,7 +5092,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         displayName: z.string().trim().min(2, 'الاسم يجب أن يتكون من حرفين على الأقل.').max(50).optional(),
         isNamedAccount: z.boolean().default(false),
         isVerified: z.boolean().default(false),
-        isVip: z.boolean().default(false),
+        vipTier: z.enum(['none', 'vip1', 'vip2']).optional(),
+        isVip: z.boolean().optional(),
         password: z
           .string()
           .min(6, 'كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.')
@@ -5112,7 +5164,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const displayName = parsed.data.displayName?.trim() || finalNumber;
       const isNamedAccount = Boolean(parsed.data.isNamedAccount);
       const isVerified = Boolean(parsed.data.isVerified);
-      const isVip = Boolean(parsed.data.isVip);
+      const vipTier: VipTier = parsed.data.vipTier ?? (parsed.data.isVip ? 'vip2' : 'none');
+      const isVip = vipTier !== 'none';
+      const vipTag = vipTier === 'vip1' ? ' · VIP 1' : vipTier === 'vip2' ? ' · VIP 2' : '';
       const passwordHash = await hashPassword(parsed.data.password);
 
       await getStorageManager().write({
@@ -5124,8 +5178,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         writeFn: async ({ client }) => {
           if (!client) throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
           await client`
-            INSERT INTO users (id, numio_number, display_name, email, password_hash, is_named_account, is_verified, is_vip)
-            VALUES (${userId}, ${finalNumber}, ${displayName}, ${normalizedEmail}, ${passwordHash}, ${isNamedAccount}, ${isVerified}, ${isVip})
+            INSERT INTO users (id, numio_number, display_name, email, password_hash, is_named_account, is_verified, is_vip, vip_tier)
+            VALUES (${userId}, ${finalNumber}, ${displayName}, ${normalizedEmail}, ${passwordHash}, ${isNamedAccount}, ${isVerified}, ${isVip}, ${vipTier})
           `;
           return userId;
         },
@@ -5136,10 +5190,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         action: isNamedAccount ? 'إنشاء حساب بالاسم' : 'إنشاء حساب مستخدم',
         target: finalNumber,
         details: isNamedAccount
-          ? `اسم رسمي: ${displayName}${isVerified ? ' · موثّق' : ''}${isVip ? ' · VIP' : ''} · ${parsed.data.mode === 'random' ? 'رقم عشوائي' : 'رقم مخصص'}`
+          ? `اسم رسمي: ${displayName}${isVerified ? ' · موثّق' : ''}${vipTag} · ${parsed.data.mode === 'random' ? 'رقم عشوائي' : 'رقم مخصص'}`
           : parsed.data.mode === 'random'
-            ? `توليد عشوائي · ${displayName}${isVerified ? ' · موثّق' : ''}${isVip ? ' · VIP' : ''}`
-            : `رقم فوري · ${displayName}${isVerified ? ' · موثّق' : ''}${isVip ? ' · VIP' : ''}`,
+            ? `توليد عشوائي · ${displayName}${isVerified ? ' · موثّق' : ''}${vipTag}`
+            : `رقم فوري · ${displayName}${isVerified ? ' · موثّق' : ''}${vipTag}`,
       });
 
       res.status(201).json({
@@ -5152,6 +5206,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           totpEnabled: false,
           isNamedAccount,
           isVerified,
+          vipTier,
           isVip,
           isBanned: false,
           banReason: null,
@@ -5187,6 +5242,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         newNumioNumber: accountNumberSchema.optional(),
         isNamedAccount: z.boolean().optional(),
         isVerified: z.boolean().optional(),
+        vipTier: z.enum(['none', 'vip1', 'vip2']).optional(),
         isVip: z.boolean().optional(),
         isBanned: z.boolean().optional(),
         banReason: z.string().trim().max(200).nullable().optional(),
@@ -5213,11 +5269,13 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const oldDisplayName = String(found.row.display_name ?? '');
       const oldIsNamed = Boolean(found.row.is_named_account);
       const oldIsVerified = Boolean(found.row.is_verified);
-      const oldIsVip = Boolean(found.row.is_vip);
+      const oldVipTier: VipTier = normalizeVipTier(found.row.vip_tier, found.row.is_vip);
+      const oldIsVip = oldVipTier !== 'none';
       let effectiveNumber = oldNumber;
       let effectiveDisplayName = oldDisplayName;
       let effectiveIsNamed = oldIsNamed;
       let effectiveIsVerified = oldIsVerified;
+      let effectiveVipTier: VipTier = oldVipTier;
       let effectiveIsVip = oldIsVip;
       let numberChanged = false;
 
@@ -5343,16 +5401,21 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         }
       }
 
-      if (typeof parsed.data.isVip === 'boolean') {
-        effectiveIsVip = parsed.data.isVip;
-        if (effectiveIsVip !== oldIsVip) {
+      if (parsed.data.vipTier !== undefined || typeof parsed.data.isVip === 'boolean') {
+        effectiveVipTier =
+          parsed.data.vipTier ?? (parsed.data.isVip ? 'vip2' : 'none');
+        effectiveIsVip = effectiveVipTier !== 'none';
+        if (effectiveVipTier !== oldVipTier || effectiveIsVip !== oldIsVip) {
           await storage.executeOnNode('site_data', userNodeId, 'write', (sql) => sql`
-            UPDATE users SET is_vip = ${effectiveIsVip} WHERE id = ${userId}
+            UPDATE users
+            SET is_vip = ${effectiveIsVip},
+                vip_tier = ${effectiveVipTier}
+            WHERE id = ${userId}
           `);
           runInBackground(
             (async () => {
               realtime.sendToUser(userId, { type: 'presence:refresh_required' });
-              if (!effectiveIsVip) {
+              if (effectiveVipTier !== 'vip2') {
                 const peerIds = await getRelatedPeerIdsForUser(userId);
                 for (const peerId of peerIds) {
                   realtime.sendToUser(userId, {
@@ -5449,10 +5512,12 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         actorLabel: adminActorLabel(req),
         action: numberChanged
           ? 'تغيير رقم مستخدم'
-          : effectiveIsVip !== oldIsVip
-            ? effectiveIsVip
-              ? 'تفعيل مزايا VIP لحساب'
-              : 'إلغاء مزايا VIP عن حساب'
+          : effectiveVipTier !== oldVipTier
+            ? effectiveVipTier === 'vip1'
+              ? 'تعيين مستوى VIP 1 لحساب'
+              : effectiveVipTier === 'vip2'
+                ? 'تعيين مستوى VIP 2 لحساب'
+                : 'إلغاء مزايا VIP عن حساب'
             : effectiveIsVerified !== oldIsVerified
               ? effectiveIsVerified
                 ? 'توثيق حساب بالعلامة الزرقاء'
@@ -5469,7 +5534,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         target: effectiveNumber,
         details: numberChanged
           ? `${oldNumber} ← ${effectiveNumber}`
-          : (parsed.data.banReason ?? parsed.data.displayName ?? null),
+          : effectiveVipTier !== oldVipTier
+            ? `${oldVipTier} ← ${effectiveVipTier}`
+            : (parsed.data.banReason ?? parsed.data.displayName ?? null),
       });
 
       res.json({
@@ -5477,6 +5544,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         numioNumber: effectiveNumber,
         isNamedAccount: effectiveIsNamed,
         isVerified: effectiveIsVerified,
+        vipTier: effectiveVipTier,
         isVip: effectiveIsVip,
       });
     } catch (err) {
@@ -6668,7 +6736,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           displayName: String(found.row.display_name ?? ''),
           isOnline: realtime.isUserOnline(userId),
           isVerified: Boolean(found.row.is_verified),
-          isVip: Boolean(found.row.is_vip),
+          vipTier: normalizeVipTier(found.row.vip_tier, found.row.is_vip),
+          isVip: normalizeVipTier(found.row.vip_tier, found.row.is_vip) !== 'none',
           isBanned: Boolean(found.row.is_banned),
           recording: Boolean(watch) || isUserRecordingInBackground(userId),
           savedLogCount: watch?.logCount ?? 0,

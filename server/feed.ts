@@ -98,6 +98,7 @@ function resolveAuthorInfo(
   options?: {
     contactNicknames?: Map<string, string>;
     peerSavedViewerIds?: Set<string>;
+    viewerVipTier?: 'none' | 'vip1' | 'vip2';
   }
 ) {
   const u = usersMap.get(authorId);
@@ -122,6 +123,7 @@ function resolveAuthorInfo(
       : 'everyone';
   const canSeeAvatar =
     isMe ||
+    options?.viewerVipTier === 'vip2' ||
     avatarPrivacy === 'everyone' ||
     (avatarPrivacy === 'contacts' && Boolean(options?.peerSavedViewerIds?.has(authorId)));
   const avatarUrl =
@@ -343,6 +345,7 @@ async function canViewerAccessFeedAuthor(viewerId: string, authorId: string): Pr
     targetSetting: peerSnap?.whoCanSeeFeed ?? 'everyone',
     viewerSavedTarget: ctx.viewerSavedPeerIds.has(authorId),
     targetSavedViewer: ctx.peerSavedViewerIds.has(authorId),
+    viewerVipTier: ctx.viewer?.vipTier ?? 'none',
   });
 }
 
@@ -429,17 +432,18 @@ export function registerFeedRoutes(
         // Apply strict reciprocal feed privacy before fetching reactions/comments
         privacyCtx = await fetchReciprocalPrivacyContext(currentUserId, authorIds);
         const viewerFeedSetting = privacyCtx.viewer?.whoCanSeeFeed ?? 'everyone';
+        const viewerVipTier = privacyCtx.viewer?.vipTier ?? 'none';
         visiblePosts = rawPosts.filter((p) => {
           const authorId = String(p.author_user_id ?? '');
           if (!authorId) return false;
           if (authorId === currentUserId) return true;
-          if (viewerFeedSetting === 'nobody') return false;
           const peerSnap = privacyCtx!.peers.get(authorId);
           return canSeeByReciprocalRule({
             viewerSetting: viewerFeedSetting,
             targetSetting: peerSnap?.whoCanSeeFeed ?? 'everyone',
             viewerSavedTarget: privacyCtx!.viewerSavedPeerIds.has(authorId),
             targetSavedViewer: privacyCtx!.peerSavedViewerIds.has(authorId),
+            viewerVipTier,
           });
         });
       }
@@ -516,6 +520,7 @@ export function registerFeedRoutes(
         ? {
             contactNicknames: privacyCtx.viewerContactNicknames,
             peerSavedViewerIds: privacyCtx.peerSavedViewerIds,
+            viewerVipTier: privacyCtx.viewer?.vipTier ?? 'none',
           }
         : undefined;
 
@@ -1183,6 +1188,7 @@ export function registerFeedRoutes(
             author: resolveAuthorInfo(authorId, currentUserId, usersMap, {
               contactNicknames: commentsPrivacyCtx.viewerContactNicknames,
               peerSavedViewerIds: commentsPrivacyCtx.peerSavedViewerIds,
+              viewerVipTier: commentsPrivacyCtx.viewer?.vipTier ?? 'none',
             }),
           };
         }),

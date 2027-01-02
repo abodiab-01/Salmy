@@ -311,6 +311,14 @@ export async function isBlockedBetween(
   return { aBlockedB, bBlockedA };
 }
 
+export type VipTier = 'none' | 'vip1' | 'vip2';
+
+export function normalizeVipTier(value: unknown, legacyIsVip?: unknown): VipTier {
+  if (value === 'vip1' || value === 'vip2' || value === 'none') return value;
+  if (legacyIsVip) return 'vip2';
+  return 'none';
+}
+
 export interface UserPrivacySnapshot {
   userId: string;
   numioNumber: string;
@@ -320,6 +328,7 @@ export interface UserPrivacySnapshot {
   whoCanSeeLastSeen: 'nobody' | 'contacts' | 'everyone';
   whoCanSeeTyping: 'nobody' | 'contacts' | 'everyone';
   whoCanSeeFeed: 'nobody' | 'contacts' | 'everyone';
+  vipTier: VipTier;
   isVip: boolean;
 }
 
@@ -333,12 +342,26 @@ export function canSeeByReciprocalRule(params: {
   targetSetting: 'nobody' | 'contacts' | 'everyone';
   viewerSavedTarget: boolean;
   targetSavedViewer: boolean;
+  viewerVipTier?: VipTier;
   viewerIsVip?: boolean;
 }): boolean {
-  if (params.viewerIsVip) return true;
+  const tier: VipTier =
+    params.viewerVipTier ?? (params.viewerIsVip ? 'vip2' : 'none');
+
+  // vip2: disables reciprocity AND sees all others' states regardless of their privacy choices
+  if (tier === 'vip2') return true;
+
   const { viewerSetting, targetSetting, viewerSavedTarget, targetSavedViewer } = params;
-  if (viewerSetting === 'nobody' || targetSetting === 'nobody') return false;
+
+  // Others' privacy settings remain enforced for both standard and vip1 accounts
+  if (targetSetting === 'nobody') return false;
   if (targetSetting === 'contacts' && !targetSavedViewer) return false;
+
+  // vip1: disables reciprocity only (viewer's own privacy setting never hides others from viewer)
+  if (tier === 'vip1') return true;
+
+  // Standard account: reciprocal rule applies
+  if (viewerSetting === 'nobody') return false;
   if (viewerSetting === 'contacts' && !viewerSavedTarget) return false;
   return true;
 }
@@ -377,7 +400,8 @@ export async function fetchReciprocalPrivacyContext(
       (sql) => sql`
         SELECT id, numio_number, last_seen_at, who_can_see_avatar,
                who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
-               COALESCE(is_vip, FALSE) AS is_vip
+               COALESCE(is_vip, FALSE) AS is_vip,
+               COALESCE(vip_tier, CASE WHEN COALESCE(is_vip, FALSE) THEN 'vip2' ELSE 'none' END) AS vip_tier
         FROM users
         WHERE id = ANY(${allUserIds}::uuid[])
       `,
@@ -419,7 +443,8 @@ export async function fetchReciprocalPrivacyContext(
         whoCanSeeLastSeen: normPrivacy(row.who_can_see_last_seen),
         whoCanSeeTyping: normPrivacy(row.who_can_see_typing),
         whoCanSeeFeed: normPrivacy(row.who_can_see_feed),
-        isVip: Boolean(row.is_vip),
+        vipTier: normalizeVipTier(row.vip_tier, row.is_vip),
+        isVip: normalizeVipTier(row.vip_tier, row.is_vip) !== 'none',
       };
       if (numioNumber) userIdByNumber.set(numioNumber, uid);
       if (uid === viewerId) {

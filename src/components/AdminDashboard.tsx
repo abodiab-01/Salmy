@@ -54,6 +54,7 @@ import {
   ApiSupportCounts,
   ApiUser,
   SiteConfig,
+  VipTier,
   enterAdminPortal,
   createAdminUser,
   deleteAdminSession,
@@ -352,7 +353,7 @@ export function AdminDashboard({
   const [editNewPassword, setEditNewPassword] = useState('');
   const [editIsNamedAccount, setEditIsNamedAccount] = useState(false);
   const [editIsVerified, setEditIsVerified] = useState(false);
-  const [editIsVip, setEditIsVip] = useState(false);
+  const [editVipTier, setEditVipTier] = useState<VipTier>('none');
   const [userActionBusy, setUserActionBusy] = useState(false);
 
   // Create new account modal
@@ -360,7 +361,7 @@ export function AdminDashboard({
   const [createMode, setCreateMode] = useState<'custom' | 'random'>('custom');
   const [createIsNamed, setCreateIsNamed] = useState(false);
   const [createIsVerified, setCreateIsVerified] = useState(false);
-  const [createIsVip, setCreateIsVip] = useState(false);
+  const [createVipTier, setCreateVipTier] = useState<VipTier>('none');
   const [createNumber, setCreateNumber] = useState('');
   const [createDisplayName, setCreateDisplayName] = useState('');
   const [createEmail, setCreateEmail] = useState('');
@@ -520,7 +521,7 @@ export function AdminDashboard({
     setCreateMode('custom');
     setCreateIsNamed(false);
     setCreateIsVerified(false);
-    setCreateIsVip(false);
+    setCreateVipTier('none');
     setCreateNumber('');
     setCreateDisplayName('');
     setCreateEmail('');
@@ -563,7 +564,8 @@ export function AdminDashboard({
         mode: createMode,
         isNamedAccount: createIsNamed,
         isVerified: createIsVerified,
-        isVip: createIsVip,
+        vipTier: createVipTier,
+        isVip: createVipTier !== 'none',
         ...(cleanNum ? { numioNumber: cleanNum } : {}),
         ...(createDisplayName.trim() ? { displayName: createDisplayName.trim() } : {}),
         ...(createEmail.trim() ? { email: createEmail.trim() } : {}),
@@ -602,7 +604,7 @@ export function AdminDashboard({
     setEditNumioNumber(u.numioNumber);
     setEditIsNamedAccount(Boolean(u.isNamedAccount));
     setEditIsVerified(Boolean(u.isVerified));
-    setEditIsVip(Boolean(u.isVip));
+    setEditVipTier(u.vipTier ?? (u.isVip ? 'vip2' : 'none'));
     setEditBanReason(u.banReason ?? '');
     setEditNewPassword('');
   };
@@ -619,7 +621,8 @@ export function AdminDashboard({
         displayName: editDisplayName.trim(),
         isNamedAccount: editIsNamedAccount,
         isVerified: editIsVerified,
-        isVip: editIsVip,
+        vipTier: editVipTier,
+        isVip: editVipTier !== 'none',
       };
       const cleanNewNumber = toEnglishDigits(editNumioNumber).replace(/\D/g, '');
       const wantsNumberChange =
@@ -646,7 +649,9 @@ export function AdminDashboard({
       const updatedNumber = res.numioNumber ?? selectedUser.numioNumber;
       const updatedIsNamed = res.isNamedAccount ?? editIsNamedAccount;
       const updatedIsVerified = res.isVerified ?? editIsVerified;
-      const updatedIsVip = res.isVip ?? editIsVip;
+      const updatedVipTier: VipTier =
+        res.vipTier ?? (res.isVip === true ? 'vip2' : res.isVip === false ? 'none' : editVipTier);
+      const updatedIsVip = updatedVipTier !== 'none';
       const oldNum = selectedUser.numioNumber;
       showToast(
         wantsNumberChange
@@ -657,7 +662,7 @@ export function AdminDashboard({
       setEditNumioNumber(updatedNumber);
       setEditIsNamedAccount(updatedIsNamed);
       setEditIsVerified(updatedIsVerified);
-      setEditIsVip(updatedIsVip);
+      setEditVipTier(updatedVipTier);
       setSelectedUser((prev) =>
         prev
           ? {
@@ -665,6 +670,7 @@ export function AdminDashboard({
               numioNumber: updatedNumber,
               isNamedAccount: updatedIsNamed,
               isVerified: updatedIsVerified,
+              vipTier: updatedVipTier,
               isVip: updatedIsVip,
               displayName:
                 wantsNumberChange &&
@@ -1354,6 +1360,8 @@ export function AdminDashboard({
                       { id: 'all', label: tx('الكل', 'All') },
                       { id: 'active', label: tx('نشط', 'Active') },
                       { id: 'vip', label: 'VIP' },
+                      { id: 'vip1', label: 'VIP 1' },
+                      { id: 'vip2', label: 'VIP 2' },
                       { id: 'verified', label: tx('موثّق', 'Verified') },
                       { id: 'named', label: tx('بالاسم', 'Named') },
                       { id: 'banned', label: tx('محظور', 'Banned') },
@@ -1417,12 +1425,22 @@ export function AdminDashboard({
                                 <p className="flex flex-wrap items-center gap-1 font-semibold text-[#0D1117]">
                                   <span>{u.displayName}</span>
                                   {u.isVerified && <VerifiedBadge size="xs" />}
-                                  {u.isVip && (
-                                    <span className="inline-flex items-center gap-0.5 rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-bold text-[#B45309] ring-1 ring-inset ring-[#F59E0B]/30">
-                                      <Crown className="h-2.5 w-2.5" aria-hidden="true" />
-                                      VIP
-                                    </span>
-                                  )}
+                                  {(() => {
+                                    const tier: VipTier = u.vipTier ?? (u.isVip ? 'vip2' : 'none');
+                                    if (tier === 'none') return null;
+                                    return (
+                                      <span
+                                        className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold ring-1 ring-inset ${
+                                          tier === 'vip2'
+                                            ? 'bg-[#FEF3C7] text-[#92400E] ring-[#D97706]/40'
+                                            : 'bg-[#FFF7ED] text-[#C2410C] ring-[#FB923C]/40'
+                                        }`}
+                                      >
+                                        <Crown className="h-2.5 w-2.5" aria-hidden="true" />
+                                        {tier === 'vip2' ? 'VIP 2' : 'VIP 1'}
+                                      </span>
+                                    );
+                                  })()}
                                   {u.isNamedAccount && (
                                     <span className="ms-1.5 inline-flex items-center gap-0.5 rounded bg-[#F5F3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#6D28D9]">
                                       <AtSign className="h-2.5 w-2.5" aria-hidden="true" />
@@ -1969,12 +1987,23 @@ export function AdminDashboard({
                 <h2 className="flex flex-wrap items-center gap-1.5 text-[15px] font-bold text-[#0D1117]">
                   <span>{selectedUser.displayName}</span>
                   {selectedUser.isVerified && <VerifiedBadge size="sm" />}
-                  {selectedUser.isVip && (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-[#FEF3C7] px-1.5 py-0.5 text-[11px] font-bold text-[#B45309] ring-1 ring-inset ring-[#F59E0B]/30">
-                      <Crown className="h-3 w-3" aria-hidden="true" />
-                      VIP
-                    </span>
-                  )}
+                  {(() => {
+                    const tier: VipTier =
+                      selectedUser.vipTier ?? (selectedUser.isVip ? 'vip2' : 'none');
+                    if (tier === 'none') return null;
+                    return (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold ring-1 ring-inset ${
+                          tier === 'vip2'
+                            ? 'bg-[#FEF3C7] text-[#92400E] ring-[#D97706]/40'
+                            : 'bg-[#FFF7ED] text-[#C2410C] ring-[#FB923C]/40'
+                        }`}
+                      >
+                        <Crown className="h-3 w-3" aria-hidden="true" />
+                        {tier === 'vip2' ? 'VIP 2' : 'VIP 1'}
+                      </span>
+                    );
+                  })()}
                 </h2>
                 <p dir="ltr" className="text-start text-[12px] text-[#687382] tabular-nums">
                   {selectedUser.numioNumber}
@@ -2094,44 +2123,89 @@ export function AdminDashboard({
                   </div>
                 </label>
 
-                {/* Account Features (VIP) */}
-                <div className="space-y-2 rounded-xl border border-[#F3D9A4] bg-[#FFFBEB] p-3">
+                {/* Account Features (VIP Tiers) */}
+                <div className="space-y-2.5 rounded-xl border border-[#F3D9A4] bg-[#FFFBEB] p-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11.5px] font-bold text-[#92400E]">
-                      {tx('حالة مزايا الحساب', 'Account Features Status')}
+                      {tx('مستوى مزايا الحساب (VIP)', 'Account VIP Tier')}
                     </span>
                     <span
                       className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
-                        editIsVip
-                          ? 'bg-[#F59E0B] text-white'
-                          : 'bg-[#FDE68A]/70 text-[#92400E]'
+                        editVipTier === 'vip2'
+                          ? 'bg-[#D97706] text-white'
+                          : editVipTier === 'vip1'
+                            ? 'bg-[#EA580C] text-white'
+                            : 'bg-[#FDE68A]/70 text-[#92400E]'
                       }`}
                     >
                       <Crown className="h-3 w-3" aria-hidden="true" />
-                      {editIsVip ? tx('مفعّل · VIP', 'Active · VIP') : tx('حساب عادي', 'Standard')}
+                      {editVipTier === 'vip2'
+                        ? 'VIP 2'
+                        : editVipTier === 'vip1'
+                          ? 'VIP 1'
+                          : tx('حساب عادي', 'Standard')}
                     </span>
                   </div>
-                  <label className="flex cursor-pointer items-start gap-2.5">
-                    <input
-                      type="checkbox"
-                      checked={editIsVip}
-                      onChange={(e) => setEditIsVip(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 rounded border-[#D97706] accent-[#D97706]"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-[12.5px] font-semibold text-[#78350F]">
-                        {tx('تفعيل مزايا VIP لهذا الحساب', 'Enable VIP features for this account')}
-                      </p>
-                      <ul className="mt-1 space-y-0.5 text-[11px] leading-snug text-[#92400E]">
-                        <li>• {tx('رؤية حالة «متصل الآن» حتى عند تفعيل إخفاء الخصوصية', 'See online status even when hidden by privacy settings')}</li>
-                        <li>• {tx('رؤية «آخر ظهور» حتى عند إخفائه (لا أحد / جهات الاتصال)', 'See last seen even when set to Nobody or Contacts')}</li>
-                        <li>• {tx('رؤية حالة «يكتب الآن...» حتى عند إخفاء حالة الكتابة', 'See typing indicator even when typing privacy is restricted')}</li>
-                      </ul>
-                      <p className="mt-1 text-[10.5px] text-[#B45309]">
-                        {tx('تبقى خصوصية حساب VIP نفسه محمية أمام الحسابات العادية.', 'The VIP user’s own privacy remains protected from non-VIP accounts.')}
-                      </p>
-                    </div>
-                  </label>
+                  <div className="space-y-1.5" role="radiogroup" aria-label={tx('مستوى VIP', 'VIP tier')}>
+                    {(
+                      [
+                        {
+                          id: 'none' as VipTier,
+                          title: tx('حساب عادي', 'Standard'),
+                          desc: tx(
+                            'تطبق قواعد الخصوصية والمعاملة بالمثل المعتادة.',
+                            'Normal privacy and reciprocal rules apply.'
+                          ),
+                        },
+                        {
+                          id: 'vip1' as VipTier,
+                          title: 'VIP 1',
+                          desc: tx(
+                            'تعطيل المعاملة بالمثل لأي خيار خصوصية، مع عدم عرض حالات الآخرين في حال استخدام خيارات خصوصيتهم.',
+                            'Disables reciprocity for all privacy settings while still respecting others’ privacy choices.'
+                          ),
+                        },
+                        {
+                          id: 'vip2' as VipTier,
+                          title: 'VIP 2',
+                          desc: tx(
+                            'تعطيل المعاملة بالمثل وعرض حالات الآخرين كافة بأي حالة وأي خيار لهم.',
+                            'Disables reciprocity and displays all others’ states regardless of their privacy settings.'
+                          ),
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = editVipTier === opt.id;
+                      return (
+                        <label
+                          key={opt.id}
+                          className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-2.5 py-2 transition-colors ${
+                            active
+                              ? 'border-[#D97706] bg-white shadow-sm'
+                              : 'border-[#F3D9A4]/80 bg-white/50 hover:bg-white/80'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="edit-vip-tier"
+                            checked={active}
+                            onChange={() => setEditVipTier(opt.id)}
+                            className="mt-0.5 h-4 w-4 accent-[#D97706]"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-[12.5px] font-bold text-[#78350F]">{opt.title}</p>
+                            <p className="mt-0.5 text-[11px] leading-snug text-[#92400E]">{opt.desc}</p>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[10.5px] text-[#B45309]">
+                    {tx(
+                      'ملاحظة: حالة VIP ومستواها مخفية تماماً ولا تظهر لأي مستخدم حتى صاحب الحساب.',
+                      'Note: VIP status and tier are completely hidden from all users, including the account owner.'
+                    )}
+                  </p>
                 </div>
                 <div>
                   <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
@@ -2537,23 +2611,66 @@ export function AdminDashboard({
                 </div>
               </label>
 
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#F3D9A4] bg-[#FFFBEB] p-3">
-                <input
-                  type="checkbox"
-                  checked={createIsVip}
-                  onChange={(e) => setCreateIsVip(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-[#D97706] accent-[#D97706]"
-                />
-                <div className="min-w-0">
-                  <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#78350F]">
-                    <Crown className="h-3.5 w-3.5 text-[#D97706]" aria-hidden="true" />
-                    <span>{tx('تفعيل مزايا VIP', 'Enable VIP features')}</span>
-                  </p>
-                  <p className="mt-0.5 text-[11px] leading-snug text-[#92400E]">
-                    {tx('يتيح رؤية حالة الكتابة وآخر ظهور ومتصل الآن حتى في حال إخفاء الخصوصية (لا أحد / جهات الاتصال).', 'Allows viewing typing, last seen, and online status even when hidden by privacy settings.')}
-                  </p>
+              <div className="space-y-2 rounded-xl border border-[#F3D9A4] bg-[#FFFBEB] p-3">
+                <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#78350F]">
+                  <Crown className="h-3.5 w-3.5 text-[#D97706]" aria-hidden="true" />
+                  <span>{tx('مستوى مزايا VIP (مخفي عن المستخدم)', 'VIP Tier (hidden from user)')}</span>
+                </p>
+                <div className="space-y-1.5" role="radiogroup" aria-label={tx('مستوى VIP', 'VIP tier')}>
+                  {(
+                    [
+                      {
+                        id: 'none' as VipTier,
+                        title: tx('حساب عادي', 'Standard'),
+                        desc: tx(
+                          'تطبق قواعد الخصوصية والمعاملة بالمثل المعتادة.',
+                          'Normal privacy and reciprocal rules apply.'
+                        ),
+                      },
+                      {
+                        id: 'vip1' as VipTier,
+                        title: 'VIP 1',
+                        desc: tx(
+                          'تعطيل المعاملة بالمثل لأي خيار خصوصية، مع احترام خصوصية الآخرين.',
+                          'Disables reciprocity for all privacy settings while respecting others’ privacy.'
+                        ),
+                      },
+                      {
+                        id: 'vip2' as VipTier,
+                        title: 'VIP 2',
+                        desc: tx(
+                          'تعطيل المعاملة بالمثل وعرض حالات الآخرين كافة بأي حالة وأي خيار لهم.',
+                          'Disables reciprocity and shows all others’ states regardless of their privacy.'
+                        ),
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const active = createVipTier === opt.id;
+                    return (
+                      <label
+                        key={opt.id}
+                        className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-2.5 py-2 transition-colors ${
+                          active
+                            ? 'border-[#D97706] bg-white shadow-sm'
+                            : 'border-[#F3D9A4]/80 bg-white/50 hover:bg-white/80'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="create-vip-tier"
+                          checked={active}
+                          onChange={() => setCreateVipTier(opt.id)}
+                          className="mt-0.5 h-4 w-4 accent-[#D97706]"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-[12px] font-bold text-[#78350F]">{opt.title}</p>
+                          <p className="mt-0.5 text-[11px] leading-snug text-[#92400E]">{opt.desc}</p>
+                        </div>
+                      </label>
+                    );
+                  })}
                 </div>
-              </label>
+              </div>
 
               {createError && (
                 <div

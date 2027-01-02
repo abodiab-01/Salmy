@@ -427,6 +427,8 @@ async function initSiteNodeSchema(sql: NeonQueryFunction<false, false>): Promise
     sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_named_account BOOLEAN NOT NULL DEFAULT FALSE`,
     sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE`,
     sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_vip BOOLEAN NOT NULL DEFAULT FALSE`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS vip_tier TEXT NOT NULL DEFAULT 'none'`,
+    sql`UPDATE users SET vip_tier = 'vip2' WHERE is_vip = TRUE AND (vip_tier IS NULL OR vip_tier = 'none')`,
     sql`ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL`,
     sql`ALTER TABLE users ALTER COLUMN contact_method DROP NOT NULL`,
     sql`ALTER TABLE users ALTER COLUMN contact_value DROP NOT NULL`,

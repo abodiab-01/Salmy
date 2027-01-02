@@ -601,7 +601,7 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
       const ctx = preloadedCtx ?? (await fetchReciprocalPrivacyContext(viewerId, peerIds));
       const viewerOnline = ctx.viewer?.whoCanSeeOnline ?? 'everyone';
       const viewerLastSeen = ctx.viewer?.whoCanSeeLastSeen ?? 'everyone';
-      const viewerIsVip = Boolean(ctx.viewer?.isVip);
+      const viewerVipTier = ctx.viewer?.vipTier ?? 'none';
       const onlinePeerIds: string[] = [];
       const lastSeenByPeerId: Record<string, string> = {};
 
@@ -617,20 +617,20 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
           targetSetting: peerOnline,
           viewerSavedTarget,
           targetSavedViewer,
-          viewerIsVip,
+          viewerVipTier,
         });
         if (this.isUserOnline(peerId) && canSeeOnline) {
           onlinePeerIds.push(peerId);
         }
 
         const canSeeLastSeen =
-          canSeeOnline &&
+          (viewerVipTier === 'vip2' || canSeeOnline) &&
           canSeeByReciprocalRule({
             viewerSetting: viewerLastSeen,
             targetSetting: peerLastSeen,
             viewerSavedTarget,
             targetSavedViewer,
-            viewerIsVip,
+            viewerVipTier,
           });
         if (canSeeLastSeen) {
           const cachedIso = this.lastSeenCache.get(peerId);
@@ -687,7 +687,7 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
         targetSetting: peerSnap?.whoCanSeeTyping ?? 'everyone',
         viewerSavedTarget: privacyCtx.viewerSavedPeerIds.has(peerUserId),
         targetSavedViewer: privacyCtx.peerSavedViewerIds.has(peerUserId),
-        viewerIsVip: Boolean(peerSnap?.isVip),
+        viewerVipTier: peerSnap?.vipTier ?? 'none',
       });
       this.typingCheckCache.set(cacheKey, { allowed, expiresAt: Date.now() + 5_000 });
       return allowed;
@@ -735,21 +735,22 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
         const peerSnap = ctx?.peers.get(peerId);
         const peerSavedSubject = ctx?.peerSavedViewerIds.has(peerId) ?? false;
         const subjectSavedPeer = ctx?.viewerSavedPeerIds.has(peerId) ?? false;
+        const peerVipTier = peerSnap?.vipTier ?? 'none';
         const canOnline = canSeeByReciprocalRule({
           viewerSetting: peerSnap?.whoCanSeeOnline ?? 'everyone',
           targetSetting: subjectOnline,
           viewerSavedTarget: peerSavedSubject,
           targetSavedViewer: subjectSavedPeer,
-          viewerIsVip: Boolean(peerSnap?.isVip),
+          viewerVipTier: peerVipTier,
         });
         const canLastSeen =
-          canOnline &&
+          (peerVipTier === 'vip2' || canOnline) &&
           canSeeByReciprocalRule({
             viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
             targetSetting: subjectLastSeen,
             viewerSavedTarget: peerSavedSubject,
             targetSavedViewer: subjectSavedPeer,
-            viewerIsVip: Boolean(peerSnap?.isVip),
+            viewerVipTier: peerVipTier,
           });
         if (!canOnline && !canLastSeen) continue;
         this.sendToUser(peerId, {
@@ -1135,7 +1136,7 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
           typing: false,
         });
         const peerSnap = ctx?.peers.get(peerId);
-        const peerIsVip = Boolean(peerSnap?.isVip);
+        const peerVipTier = peerSnap?.vipTier ?? 'none';
         const canOnline =
           !isDatabaseConfigured() ||
           (ctx !== null &&
@@ -1144,10 +1145,10 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
               targetSetting: subjectOnline,
               viewerSavedTarget: ctx.peerSavedViewerIds.has(peerId),
               targetSavedViewer: ctx.viewerSavedPeerIds.has(peerId),
-              viewerIsVip: peerIsVip,
+              viewerVipTier: peerVipTier,
             }));
         const canLastSeen =
-          canOnline &&
+          (peerVipTier === 'vip2' || canOnline) &&
           (!isDatabaseConfigured() ||
             (ctx !== null &&
               canSeeByReciprocalRule({
@@ -1155,7 +1156,7 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
                 targetSetting: subjectLastSeen,
                 viewerSavedTarget: ctx.peerSavedViewerIds.has(peerId),
                 targetSavedViewer: ctx.viewerSavedPeerIds.has(peerId),
-                viewerIsVip: peerIsVip,
+                viewerVipTier: peerVipTier,
               })));
         this.sendToUser(peerId, {
           type: 'presence:update',

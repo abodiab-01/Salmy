@@ -196,6 +196,8 @@ export interface AdminAuditLog {
   createdAt: string;
 }
 
+export type VipTier = 'none' | 'vip1' | 'vip2';
+
 export interface AdminUserItem {
   id: string;
   numioNumber: string;
@@ -205,6 +207,7 @@ export interface AdminUserItem {
   totpEnabled: boolean;
   isNamedAccount?: boolean;
   isVerified?: boolean;
+  vipTier?: VipTier;
   isVip?: boolean;
   isBanned: boolean;
   banReason: string | null;
@@ -1109,6 +1112,7 @@ export async function createAdminUser(
     displayName?: string;
     isNamedAccount?: boolean;
     isVerified?: boolean;
+    vipTier?: VipTier;
     isVip?: boolean;
     password: string;
     email?: string;
@@ -1130,14 +1134,29 @@ export async function updateAdminUser(
     newNumioNumber?: string;
     isNamedAccount?: boolean;
     isVerified?: boolean;
+    vipTier?: VipTier;
     isVip?: boolean;
     isBanned?: boolean;
     banReason?: string | null;
     disableTwoFactor?: boolean;
     newPassword?: string;
   }
-): Promise<{ ok: boolean; numioNumber?: string; isNamedAccount?: boolean; isVerified?: boolean; isVip?: boolean }> {
-  return requestJson<{ ok: boolean; numioNumber?: string; isNamedAccount?: boolean; isVerified?: boolean; isVip?: boolean }>(
+): Promise<{
+  ok: boolean;
+  numioNumber?: string;
+  isNamedAccount?: boolean;
+  isVerified?: boolean;
+  vipTier?: VipTier;
+  isVip?: boolean;
+}> {
+  return requestJson<{
+    ok: boolean;
+    numioNumber?: string;
+    isNamedAccount?: boolean;
+    isVerified?: boolean;
+    vipTier?: VipTier;
+    isVip?: boolean;
+  }>(
     `/api/admin/users/${encodeURIComponent(userId)}`,
     {
       method: 'PATCH',
@@ -2256,6 +2275,7 @@ export interface AdminActivityTargetUser {
   displayName: string;
   isOnline: boolean;
   isVerified?: boolean;
+  vipTier?: VipTier;
   isVip?: boolean;
   isBanned?: boolean;
   recording: boolean;
