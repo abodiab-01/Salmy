@@ -97,6 +97,7 @@ export interface AuthenticatedUser {
   avatarUrl: string | null;
   isNamedAccount?: boolean;
   isVerified?: boolean;
+  isVip?: boolean;
   isAdmin: boolean;
 }
 
@@ -249,8 +250,9 @@ export async function findUserRowById(
     'read',
     (sql) => sql`
       SELECT id, numio_number, display_name, email, password_hash,
-             totp_enabled, who_can_call, who_can_see_avatar, avatar_version,
-             is_named_account, is_verified, is_banned
+             totp_enabled, who_can_call, who_can_see_avatar,
+             who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
+             avatar_version, is_named_account, is_verified, is_vip, is_banned
       FROM users
       WHERE id = ${userId}
       LIMIT 1
@@ -266,7 +268,7 @@ export async function findUserRowById(
         SELECT id, numio_number, display_name, email, password_hash,
                totp_enabled, who_can_call, who_can_see_avatar,
                who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
-               avatar_version, is_named_account, is_verified, is_banned
+               avatar_version, is_named_account, is_verified, is_vip, is_banned
         FROM users
         WHERE id = ${userId}
         LIMIT 1
@@ -302,6 +304,7 @@ export function mapUserRowToAuthenticatedUser(
     avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
     isNamedAccount: Boolean(userRow.is_named_account),
     isVerified: Boolean(userRow.is_verified),
+    isVip: Boolean(userRow.is_vip),
     isAdmin: isAdminNumber(numioNumber),
   };
 }
@@ -525,6 +528,7 @@ export async function authenticateSessionToken(
       avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
       isNamedAccount: Boolean(userRow.is_named_account),
       isVerified: Boolean(userRow.is_verified),
+      isVip: Boolean(userRow.is_vip),
       isAdmin: isAdminNumber(String(userRow.numio_number ?? '')),
     },
     sessionId,

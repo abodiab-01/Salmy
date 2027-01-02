@@ -320,6 +320,7 @@ export interface UserPrivacySnapshot {
   whoCanSeeLastSeen: 'nobody' | 'contacts' | 'everyone';
   whoCanSeeTyping: 'nobody' | 'contacts' | 'everyone';
   whoCanSeeFeed: 'nobody' | 'contacts' | 'everyone';
+  isVip: boolean;
 }
 
 function normPrivacy(val: unknown): 'nobody' | 'contacts' | 'everyone' {
@@ -332,7 +333,9 @@ export function canSeeByReciprocalRule(params: {
   targetSetting: 'nobody' | 'contacts' | 'everyone';
   viewerSavedTarget: boolean;
   targetSavedViewer: boolean;
+  viewerIsVip?: boolean;
 }): boolean {
+  if (params.viewerIsVip) return true;
   const { viewerSetting, targetSetting, viewerSavedTarget, targetSavedViewer } = params;
   if (viewerSetting === 'nobody' || targetSetting === 'nobody') return false;
   if (targetSetting === 'contacts' && !targetSavedViewer) return false;
@@ -373,7 +376,8 @@ export async function fetchReciprocalPrivacyContext(
       'site_data',
       (sql) => sql`
         SELECT id, numio_number, last_seen_at, who_can_see_avatar,
-               who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed
+               who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
+               COALESCE(is_vip, FALSE) AS is_vip
         FROM users
         WHERE id = ANY(${allUserIds}::uuid[])
       `,
@@ -415,6 +419,7 @@ export async function fetchReciprocalPrivacyContext(
         whoCanSeeLastSeen: normPrivacy(row.who_can_see_last_seen),
         whoCanSeeTyping: normPrivacy(row.who_can_see_typing),
         whoCanSeeFeed: normPrivacy(row.who_can_see_feed),
+        isVip: Boolean(row.is_vip),
       };
       if (numioNumber) userIdByNumber.set(numioNumber, uid);
       if (uid === viewerId) {

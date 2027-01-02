@@ -1442,6 +1442,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           whoCanSeeTyping: 'everyone',
           whoCanSeeFeed: 'everyone',
           avatarUrl: null,
+          isVip: false,
           isAdmin: isAdminNumber(numioNumber),
         },
       });
@@ -1532,6 +1533,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
           isNamedAccount: Boolean(userRow.is_named_account),
           isVerified: Boolean(userRow.is_verified),
+          isVip: Boolean(userRow.is_vip),
           isAdmin: isAdminNumber(String(userRow.numio_number)),
         },
       });
@@ -1614,7 +1616,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         SELECT id, numio_number, display_name, email, password_hash, totp_enabled,
                who_can_call, who_can_see_avatar,
                who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
-               avatar_version, is_named_account, is_verified
+               avatar_version, is_named_account, is_verified, is_vip
         FROM users WHERE id = ${userId} LIMIT 1
       `);
       const row = updatedRows[0];
@@ -1661,6 +1663,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
+          isVip: Boolean(row.is_vip),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -1728,7 +1731,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         SELECT id, numio_number, display_name, email, password_hash, totp_enabled,
                who_can_call, who_can_see_avatar,
                who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
-               avatar_version, is_named_account, is_verified
+               avatar_version, is_named_account, is_verified, is_vip
         FROM users WHERE id = ${userId} LIMIT 1
       `);
       const row = updatedRows[0];
@@ -1750,6 +1753,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
+          isVip: Boolean(row.is_vip),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -1781,7 +1785,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         SELECT id, numio_number, display_name, email, password_hash, totp_enabled,
                who_can_call, who_can_see_avatar,
                who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
-               avatar_version, is_named_account, is_verified
+               avatar_version, is_named_account, is_verified, is_vip
         FROM users WHERE id = ${userId} LIMIT 1
       `);
       const row = updatedRows[0];
@@ -1803,6 +1807,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           avatarUrl: null,
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
+          isVip: Boolean(row.is_vip),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -1955,6 +1960,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
+          isVip: Boolean(row.is_vip),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -2013,6 +2019,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
+          isVip: Boolean(row.is_vip),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -4381,7 +4388,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           SELECT id, numio_number, display_name, email, password_hash,
                  totp_enabled, who_can_call, who_can_see_avatar,
                  who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
-                 avatar_version, is_named_account, is_verified, is_banned
+                 avatar_version, is_named_account, is_verified, is_vip, is_banned
           FROM users
           WHERE numio_number = ${targetNum}
           LIMIT 1
@@ -4828,6 +4835,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
                 totp_enabled, is_banned, ban_reason, banned_at,
                 COALESCE(is_named_account, FALSE) AS is_named_account,
                 COALESCE(is_verified, FALSE) AS is_verified,
+                COALESCE(is_vip, FALSE) AS is_vip,
                 created_at
               FROM users
               WHERE (${search} = '' OR numio_number ILIKE ${pattern} OR display_name ILIKE ${pattern} OR COALESCE(email, '') ILIKE ${pattern})
@@ -4839,6 +4847,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
                   OR (${status} = 'with_2fa' AND totp_enabled = TRUE)
                   OR (${status} = 'named' AND COALESCE(is_named_account, FALSE) = TRUE)
                   OR (${status} = 'verified' AND COALESCE(is_verified, FALSE) = TRUE)
+                  OR (${status} = 'vip' AND COALESCE(is_vip, FALSE) = TRUE)
                 )
               ORDER BY created_at DESC
               LIMIT ${limit + offset}
@@ -4854,6 +4863,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
                   OR (${status} = 'with_2fa' AND totp_enabled = TRUE)
                   OR (${status} = 'named' AND COALESCE(is_named_account, FALSE) = TRUE)
                   OR (${status} = 'verified' AND COALESCE(is_verified, FALSE) = TRUE)
+                  OR (${status} = 'vip' AND COALESCE(is_vip, FALSE) = TRUE)
                 )
             `,
             sql`
@@ -4953,6 +4963,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             totpEnabled: Boolean(r.totp_enabled),
             isNamedAccount: Boolean(r.is_named_account),
             isVerified: Boolean(r.is_verified),
+            isVip: Boolean(r.is_vip),
             isBanned: Boolean(r.is_banned),
             banReason: r.ban_reason ? String(r.ban_reason) : null,
             bannedAt: r.banned_at ? String(r.banned_at) : null,
@@ -4992,6 +5003,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         displayName: z.string().trim().min(2, 'الاسم يجب أن يتكون من حرفين على الأقل.').max(50).optional(),
         isNamedAccount: z.boolean().default(false),
         isVerified: z.boolean().default(false),
+        isVip: z.boolean().default(false),
         password: z
           .string()
           .min(6, 'كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.')
@@ -5062,6 +5074,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const displayName = parsed.data.displayName?.trim() || finalNumber;
       const isNamedAccount = Boolean(parsed.data.isNamedAccount);
       const isVerified = Boolean(parsed.data.isVerified);
+      const isVip = Boolean(parsed.data.isVip);
       const passwordHash = await hashPassword(parsed.data.password);
 
       await getStorageManager().write({
@@ -5073,8 +5086,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         writeFn: async ({ client }) => {
           if (!client) throw new DatabaseConfigError(MISSING_STORAGE_CONFIG_MESSAGE);
           await client`
-            INSERT INTO users (id, numio_number, display_name, email, password_hash, is_named_account, is_verified)
-            VALUES (${userId}, ${finalNumber}, ${displayName}, ${normalizedEmail}, ${passwordHash}, ${isNamedAccount}, ${isVerified})
+            INSERT INTO users (id, numio_number, display_name, email, password_hash, is_named_account, is_verified, is_vip)
+            VALUES (${userId}, ${finalNumber}, ${displayName}, ${normalizedEmail}, ${passwordHash}, ${isNamedAccount}, ${isVerified}, ${isVip})
           `;
           return userId;
         },
@@ -5085,10 +5098,10 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         action: isNamedAccount ? 'إنشاء حساب بالاسم' : 'إنشاء حساب مستخدم',
         target: finalNumber,
         details: isNamedAccount
-          ? `اسم رسمي: ${displayName}${isVerified ? ' · موثّق' : ''} · ${parsed.data.mode === 'random' ? 'رقم عشوائي' : 'رقم مخصص'}`
+          ? `اسم رسمي: ${displayName}${isVerified ? ' · موثّق' : ''}${isVip ? ' · VIP' : ''} · ${parsed.data.mode === 'random' ? 'رقم عشوائي' : 'رقم مخصص'}`
           : parsed.data.mode === 'random'
-            ? `توليد عشوائي · ${displayName}${isVerified ? ' · موثّق' : ''}`
-            : `رقم فوري · ${displayName}${isVerified ? ' · موثّق' : ''}`,
+            ? `توليد عشوائي · ${displayName}${isVerified ? ' · موثّق' : ''}${isVip ? ' · VIP' : ''}`
+            : `رقم فوري · ${displayName}${isVerified ? ' · موثّق' : ''}${isVip ? ' · VIP' : ''}`,
       });
 
       res.status(201).json({
@@ -5101,6 +5114,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           totpEnabled: false,
           isNamedAccount,
           isVerified,
+          isVip,
           isBanned: false,
           banReason: null,
           bannedAt: null,
@@ -5135,6 +5149,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         newNumioNumber: accountNumberSchema.optional(),
         isNamedAccount: z.boolean().optional(),
         isVerified: z.boolean().optional(),
+        isVip: z.boolean().optional(),
         isBanned: z.boolean().optional(),
         banReason: z.string().trim().max(200).nullable().optional(),
         disableTwoFactor: z.boolean().optional(),
@@ -5160,10 +5175,12 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const oldDisplayName = String(found.row.display_name ?? '');
       const oldIsNamed = Boolean(found.row.is_named_account);
       const oldIsVerified = Boolean(found.row.is_verified);
+      const oldIsVip = Boolean(found.row.is_vip);
       let effectiveNumber = oldNumber;
       let effectiveDisplayName = oldDisplayName;
       let effectiveIsNamed = oldIsNamed;
       let effectiveIsVerified = oldIsVerified;
+      let effectiveIsVip = oldIsVip;
       let numberChanged = false;
 
       if (parsed.data.isBanned === true && isAdminNumber(oldNumber)) {
@@ -5288,6 +5305,34 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         }
       }
 
+      if (typeof parsed.data.isVip === 'boolean') {
+        effectiveIsVip = parsed.data.isVip;
+        if (effectiveIsVip !== oldIsVip) {
+          await storage.executeOnNode('site_data', userNodeId, 'write', (sql) => sql`
+            UPDATE users SET is_vip = ${effectiveIsVip} WHERE id = ${userId}
+          `);
+          runInBackground(
+            (async () => {
+              realtime.sendToUser(userId, {
+                type: 'account:features_updated',
+                isVip: effectiveIsVip,
+              });
+              realtime.sendToUser(userId, { type: 'presence:refresh_required' });
+              if (!effectiveIsVip) {
+                const peerIds = await getRelatedPeerIdsForUser(userId);
+                for (const peerId of peerIds) {
+                  realtime.sendToUser(userId, {
+                    type: 'typing:update',
+                    fromUserId: peerId,
+                    typing: false,
+                  });
+                }
+              }
+            })()
+          );
+        }
+      }
+
       if (effectiveIsNamed && (effectiveDisplayName !== oldDisplayName || effectiveIsNamed !== oldIsNamed || numberChanged)) {
         const initials = effectiveDisplayName.trim().slice(0, 1) || 'N';
         await storage.queryAll(
@@ -5370,19 +5415,23 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         actorLabel: adminActorLabel(req),
         action: numberChanged
           ? 'تغيير رقم مستخدم'
-          : effectiveIsVerified !== oldIsVerified
-            ? effectiveIsVerified
-              ? 'توثيق حساب بالعلامة الزرقاء'
-              : 'إزالة التوثيق عن حساب'
-            : typeof parsed.data.isBanned === 'boolean'
-              ? parsed.data.isBanned
-                ? 'حظر مستخدم'
-                : 'إلغاء حظر مستخدم'
-              : parsed.data.newPassword
-                ? 'إعادة تعيين كلمة مرور'
-                : parsed.data.disableTwoFactor
-                  ? 'تعطيل المصادقة الثنائية'
-                  : 'تعديل حساب مستخدم',
+          : effectiveIsVip !== oldIsVip
+            ? effectiveIsVip
+              ? 'تفعيل مزايا VIP لحساب'
+              : 'إلغاء مزايا VIP عن حساب'
+            : effectiveIsVerified !== oldIsVerified
+              ? effectiveIsVerified
+                ? 'توثيق حساب بالعلامة الزرقاء'
+                : 'إزالة التوثيق عن حساب'
+              : typeof parsed.data.isBanned === 'boolean'
+                ? parsed.data.isBanned
+                  ? 'حظر مستخدم'
+                  : 'إلغاء حظر مستخدم'
+                : parsed.data.newPassword
+                  ? 'إعادة تعيين كلمة مرور'
+                  : parsed.data.disableTwoFactor
+                    ? 'تعطيل المصادقة الثنائية'
+                    : 'تعديل حساب مستخدم',
         target: effectiveNumber,
         details: numberChanged
           ? `${oldNumber} ← ${effectiveNumber}`
@@ -5394,6 +5443,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         numioNumber: effectiveNumber,
         isNamedAccount: effectiveIsNamed,
         isVerified: effectiveIsVerified,
+        isVip: effectiveIsVip,
       });
     } catch (err) {
       if (getSafePgCode(err) === '23505') {

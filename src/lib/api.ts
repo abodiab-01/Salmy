@@ -157,6 +157,7 @@ export interface ApiUser {
   avatarUrl?: string | null;
   isNamedAccount?: boolean;
   isVerified?: boolean;
+  isVip?: boolean;
   isAdmin?: boolean;
 }
 
@@ -205,6 +206,7 @@ export interface AdminUserItem {
   totpEnabled: boolean;
   isNamedAccount?: boolean;
   isVerified?: boolean;
+  isVip?: boolean;
   isBanned: boolean;
   banReason: string | null;
   bannedAt: string | null;
@@ -1047,6 +1049,7 @@ export async function createAdminUser(
     displayName?: string;
     isNamedAccount?: boolean;
     isVerified?: boolean;
+    isVip?: boolean;
     password: string;
     email?: string;
   }
@@ -1067,13 +1070,14 @@ export async function updateAdminUser(
     newNumioNumber?: string;
     isNamedAccount?: boolean;
     isVerified?: boolean;
+    isVip?: boolean;
     isBanned?: boolean;
     banReason?: string | null;
     disableTwoFactor?: boolean;
     newPassword?: string;
   }
-): Promise<{ ok: boolean; numioNumber?: string; isNamedAccount?: boolean; isVerified?: boolean }> {
-  return requestJson<{ ok: boolean; numioNumber?: string; isNamedAccount?: boolean; isVerified?: boolean }>(
+): Promise<{ ok: boolean; numioNumber?: string; isNamedAccount?: boolean; isVerified?: boolean; isVip?: boolean }> {
+  return requestJson<{ ok: boolean; numioNumber?: string; isNamedAccount?: boolean; isVerified?: boolean; isVip?: boolean }>(
     `/api/admin/users/${encodeURIComponent(userId)}`,
     {
       method: 'PATCH',

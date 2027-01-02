@@ -1501,28 +1501,32 @@ export function NumioAppShell({
         setSupportUnreadCount(0);
       }
     },
+    onAccountFeaturesChanged: ({ isVip }) => {
+      onUserUpdated({ ...user, isVip });
+      requestPresenceSyncRef.current();
+    },
   });
 
   sendRealtimeEventRef.current = sendEvent;
   requestPresenceSyncRef.current = requestPresenceSync;
 
   const effectiveOnlineUserIds = useMemo(
-    () => (user.whoCanSeeOnline === 'nobody' ? new Set<string>() : onlineUserIds),
-    [user.whoCanSeeOnline, onlineUserIds]
+    () => (user.whoCanSeeOnline === 'nobody' && !user.isVip ? new Set<string>() : onlineUserIds),
+    [user.whoCanSeeOnline, user.isVip, onlineUserIds]
   );
   const effectiveTypingUserIds = useMemo(
-    () => (user.whoCanSeeTyping === 'nobody' ? new Set<string>() : typingUserIds),
-    [user.whoCanSeeTyping, typingUserIds]
+    () => (user.whoCanSeeTyping === 'nobody' && !user.isVip ? new Set<string>() : typingUserIds),
+    [user.whoCanSeeTyping, user.isVip, typingUserIds]
   );
   const effectiveLastSeenMap = useMemo(
-    () => (user.whoCanSeeLastSeen === 'nobody' ? ({} as Record<string, string>) : lastSeenMap),
-    [user.whoCanSeeLastSeen, lastSeenMap]
+    () => (user.whoCanSeeLastSeen === 'nobody' && !user.isVip ? ({} as Record<string, string>) : lastSeenMap),
+    [user.whoCanSeeLastSeen, user.isVip, lastSeenMap]
   );
 
   useEffect(() => {
     if (!connected) return;
     requestPresenceSyncRef.current();
-  }, [connected, user.whoCanSeeOnline, user.whoCanSeeLastSeen, user.whoCanSeeTyping]);
+  }, [connected, user.whoCanSeeOnline, user.whoCanSeeLastSeen, user.whoCanSeeTyping, user.isVip]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -2133,8 +2137,7 @@ export function NumioAppShell({
         !peerId ||
         isBlocked ||
         peerId === user.id ||
-        !hasText ||
-        user.whoCanSeeTyping === 'nobody'
+        !hasText
       ) {
         stopTypingForPeer();
         return;
@@ -2157,7 +2160,6 @@ export function NumioAppShell({
       activeThread?.peerNumioNumber,
       blockedUsers,
       user.id,
-      user.whoCanSeeTyping,
       stopTypingForPeer,
     ]
   );

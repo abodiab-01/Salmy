@@ -78,6 +78,7 @@ interface UseRealtimeOptions {
   onGroupUpdated?: (event: { groupId: string }) => void;
   onViewOnceOpened?: (event: { attachmentId: string; openedAt: string }) => void;
   onSupportEvent?: (event: RealtimeSupportEvent) => void;
+  onAccountFeaturesChanged?: (event: { isVip: boolean }) => void;
 }
 
 export function useRealtime({
@@ -95,6 +96,7 @@ export function useRealtime({
   onGroupUpdated,
   onViewOnceOpened,
   onSupportEvent,
+  onAccountFeaturesChanged,
 }: UseRealtimeOptions) {
   const wsRef = useRef<WebSocket | null>(null);
   const [connected, setConnected] = useState(false);
@@ -116,6 +118,7 @@ export function useRealtime({
     onGroupUpdated,
     onViewOnceOpened,
     onSupportEvent,
+    onAccountFeaturesChanged,
   });
   callbacksRef.current = {
     onNewMessage,
@@ -130,6 +133,7 @@ export function useRealtime({
     onGroupUpdated,
     onViewOnceOpened,
     onSupportEvent,
+    onAccountFeaturesChanged,
   };
 
   const sendEvent = useCallback((payload: Record<string, unknown>): boolean => {
@@ -216,6 +220,13 @@ export function useRealtime({
         if (type === 'presence:refresh_required') {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'presence:sync' }));
+          }
+          return;
+        }
+
+        if (type === 'account:features_updated') {
+          if (typeof data.isVip === 'boolean') {
+            callbacksRef.current.onAccountFeaturesChanged?.({ isVip: data.isVip });
           }
           return;
         }

@@ -426,6 +426,7 @@ async function initSiteNodeSchema(sql: NeonQueryFunction<false, false>): Promise
     sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS who_can_see_feed TEXT NOT NULL DEFAULT 'everyone'`,
     sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_named_account BOOLEAN NOT NULL DEFAULT FALSE`,
     sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE`,
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_vip BOOLEAN NOT NULL DEFAULT FALSE`,
     sql`ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL`,
     sql`ALTER TABLE users ALTER COLUMN contact_method DROP NOT NULL`,
     sql`ALTER TABLE users ALTER COLUMN contact_value DROP NOT NULL`,

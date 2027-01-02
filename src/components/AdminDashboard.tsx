@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Crown,
   Database,
   Dices,
   Eye,
@@ -339,6 +340,7 @@ export function AdminDashboard({
   const [editNewPassword, setEditNewPassword] = useState('');
   const [editIsNamedAccount, setEditIsNamedAccount] = useState(false);
   const [editIsVerified, setEditIsVerified] = useState(false);
+  const [editIsVip, setEditIsVip] = useState(false);
   const [userActionBusy, setUserActionBusy] = useState(false);
 
   // Create new account modal
@@ -346,6 +348,7 @@ export function AdminDashboard({
   const [createMode, setCreateMode] = useState<'custom' | 'random'>('custom');
   const [createIsNamed, setCreateIsNamed] = useState(false);
   const [createIsVerified, setCreateIsVerified] = useState(false);
+  const [createIsVip, setCreateIsVip] = useState(false);
   const [createNumber, setCreateNumber] = useState('');
   const [createDisplayName, setCreateDisplayName] = useState('');
   const [createEmail, setCreateEmail] = useState('');
@@ -505,6 +508,7 @@ export function AdminDashboard({
     setCreateMode('custom');
     setCreateIsNamed(false);
     setCreateIsVerified(false);
+    setCreateIsVip(false);
     setCreateNumber('');
     setCreateDisplayName('');
     setCreateEmail('');
@@ -547,6 +551,7 @@ export function AdminDashboard({
         mode: createMode,
         isNamedAccount: createIsNamed,
         isVerified: createIsVerified,
+        isVip: createIsVip,
         ...(cleanNum ? { numioNumber: cleanNum } : {}),
         ...(createDisplayName.trim() ? { displayName: createDisplayName.trim() } : {}),
         ...(createEmail.trim() ? { email: createEmail.trim() } : {}),
@@ -585,6 +590,7 @@ export function AdminDashboard({
     setEditNumioNumber(u.numioNumber);
     setEditIsNamedAccount(Boolean(u.isNamedAccount));
     setEditIsVerified(Boolean(u.isVerified));
+    setEditIsVip(Boolean(u.isVip));
     setEditBanReason(u.banReason ?? '');
     setEditNewPassword('');
   };
@@ -601,6 +607,7 @@ export function AdminDashboard({
         displayName: editDisplayName.trim(),
         isNamedAccount: editIsNamedAccount,
         isVerified: editIsVerified,
+        isVip: editIsVip,
       };
       const cleanNewNumber = toEnglishDigits(editNumioNumber).replace(/\D/g, '');
       const wantsNumberChange =
@@ -627,6 +634,7 @@ export function AdminDashboard({
       const updatedNumber = res.numioNumber ?? selectedUser.numioNumber;
       const updatedIsNamed = res.isNamedAccount ?? editIsNamedAccount;
       const updatedIsVerified = res.isVerified ?? editIsVerified;
+      const updatedIsVip = res.isVip ?? editIsVip;
       const oldNum = selectedUser.numioNumber;
       showToast(
         wantsNumberChange
@@ -637,6 +645,7 @@ export function AdminDashboard({
       setEditNumioNumber(updatedNumber);
       setEditIsNamedAccount(updatedIsNamed);
       setEditIsVerified(updatedIsVerified);
+      setEditIsVip(updatedIsVip);
       setSelectedUser((prev) =>
         prev
           ? {
@@ -644,6 +653,7 @@ export function AdminDashboard({
               numioNumber: updatedNumber,
               isNamedAccount: updatedIsNamed,
               isVerified: updatedIsVerified,
+              isVip: updatedIsVip,
               displayName:
                 wantsNumberChange &&
                 editDisplayName.trim() === oldNum &&
@@ -1331,6 +1341,7 @@ export function AdminDashboard({
                     {[
                       { id: 'all', label: tx('الكل', 'All') },
                       { id: 'active', label: tx('نشط', 'Active') },
+                      { id: 'vip', label: 'VIP' },
                       { id: 'verified', label: tx('موثّق', 'Verified') },
                       { id: 'named', label: tx('بالاسم', 'Named') },
                       { id: 'banned', label: tx('محظور', 'Banned') },
@@ -1394,6 +1405,12 @@ export function AdminDashboard({
                                 <p className="flex flex-wrap items-center gap-1 font-semibold text-[#0D1117]">
                                   <span>{u.displayName}</span>
                                   {u.isVerified && <VerifiedBadge size="xs" />}
+                                  {u.isVip && (
+                                    <span className="inline-flex items-center gap-0.5 rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-bold text-[#B45309] ring-1 ring-inset ring-[#F59E0B]/30">
+                                      <Crown className="h-2.5 w-2.5" aria-hidden="true" />
+                                      VIP
+                                    </span>
+                                  )}
                                   {u.isNamedAccount && (
                                     <span className="ms-1.5 inline-flex items-center gap-0.5 rounded bg-[#F5F3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#6D28D9]">
                                       <AtSign className="h-2.5 w-2.5" aria-hidden="true" />
@@ -1944,9 +1961,15 @@ export function AdminDashboard({
           <div className="w-full max-w-[480px] overflow-hidden rounded-2xl border border-[#E4E8EE] bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#EEF1F5] px-5 py-3.5">
               <div>
-                <h2 className="flex items-center gap-1.5 text-[15px] font-bold text-[#0D1117]">
+                <h2 className="flex flex-wrap items-center gap-1.5 text-[15px] font-bold text-[#0D1117]">
                   <span>{selectedUser.displayName}</span>
                   {selectedUser.isVerified && <VerifiedBadge size="sm" />}
+                  {selectedUser.isVip && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-[#FEF3C7] px-1.5 py-0.5 text-[11px] font-bold text-[#B45309] ring-1 ring-inset ring-[#F59E0B]/30">
+                      <Crown className="h-3 w-3" aria-hidden="true" />
+                      VIP
+                    </span>
+                  )}
                 </h2>
                 <p dir="ltr" className="text-start text-[12px] text-[#687382] tabular-nums">
                   {selectedUser.numioNumber}
@@ -2065,6 +2088,46 @@ export function AdminDashboard({
                     </p>
                   </div>
                 </label>
+
+                {/* Account Features (VIP) */}
+                <div className="space-y-2 rounded-xl border border-[#F3D9A4] bg-[#FFFBEB] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-bold text-[#92400E]">
+                      {tx('حالة مزايا الحساب', 'Account Features Status')}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
+                        editIsVip
+                          ? 'bg-[#F59E0B] text-white'
+                          : 'bg-[#FDE68A]/70 text-[#92400E]'
+                      }`}
+                    >
+                      <Crown className="h-3 w-3" aria-hidden="true" />
+                      {editIsVip ? tx('مفعّل · VIP', 'Active · VIP') : tx('حساب عادي', 'Standard')}
+                    </span>
+                  </div>
+                  <label className="flex cursor-pointer items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={editIsVip}
+                      onChange={(e) => setEditIsVip(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-[#D97706] accent-[#D97706]"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[12.5px] font-semibold text-[#78350F]">
+                        {tx('تفعيل مزايا VIP لهذا الحساب', 'Enable VIP features for this account')}
+                      </p>
+                      <ul className="mt-1 space-y-0.5 text-[11px] leading-snug text-[#92400E]">
+                        <li>• {tx('رؤية حالة «متصل الآن» حتى عند تفعيل إخفاء الخصوصية', 'See online status even when hidden by privacy settings')}</li>
+                        <li>• {tx('رؤية «آخر ظهور» حتى عند إخفائه (لا أحد / جهات الاتصال)', 'See last seen even when set to Nobody or Contacts')}</li>
+                        <li>• {tx('رؤية حالة «يكتب الآن...» حتى عند إخفاء حالة الكتابة', 'See typing indicator even when typing privacy is restricted')}</li>
+                      </ul>
+                      <p className="mt-1 text-[10.5px] text-[#B45309]">
+                        {tx('تبقى خصوصية حساب VIP نفسه محمية أمام الحسابات العادية.', 'The VIP user’s own privacy remains protected from non-VIP accounts.')}
+                      </p>
+                    </div>
+                  </label>
+                </div>
                 <div>
                   <label className="mb-1 block text-[12px] font-semibold text-[#0D1117]">
                     {tx('تعيين كلمة مرور جديدة (اختياري)', 'Set new password (optional)')}
@@ -2465,6 +2528,24 @@ export function AdminDashboard({
                   </p>
                   <p className="mt-0.5 text-[11px] leading-snug text-[#525D6A]">
                     {tx('تُمنح هذه الشارة من لوحة التحكم فقط وتظهر بجانب اسم الحساب في جميع أقسام التطبيق.', 'Granted from the admin panel only and displayed next to the account across the app.')}
+                  </p>
+                </div>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#F3D9A4] bg-[#FFFBEB] p-3">
+                <input
+                  type="checkbox"
+                  checked={createIsVip}
+                  onChange={(e) => setCreateIsVip(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-[#D97706] accent-[#D97706]"
+                />
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#78350F]">
+                    <Crown className="h-3.5 w-3.5 text-[#D97706]" aria-hidden="true" />
+                    <span>{tx('تفعيل مزايا VIP', 'Enable VIP features')}</span>
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-[#92400E]">
+                    {tx('يتيح رؤية حالة الكتابة وآخر ظهور ومتصل الآن حتى في حال إخفاء الخصوصية (لا أحد / جهات الاتصال).', 'Allows viewing typing, last seen, and online status even when hidden by privacy settings.')}
                   </p>
                 </div>
               </label>

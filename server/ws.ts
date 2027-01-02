@@ -462,6 +462,7 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
       const ctx = preloadedCtx ?? (await fetchReciprocalPrivacyContext(viewerId, peerIds));
       const viewerOnline = ctx.viewer?.whoCanSeeOnline ?? 'everyone';
       const viewerLastSeen = ctx.viewer?.whoCanSeeLastSeen ?? 'everyone';
+      const viewerIsVip = Boolean(ctx.viewer?.isVip);
       const onlinePeerIds: string[] = [];
       const lastSeenByPeerId: Record<string, string> = {};
 
@@ -479,6 +480,7 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
             targetSetting: peerOnline,
             viewerSavedTarget,
             targetSavedViewer,
+            viewerIsVip,
           })
         ) {
           onlinePeerIds.push(peerId);
@@ -490,6 +492,7 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
             targetSetting: peerLastSeen,
             viewerSavedTarget,
             targetSavedViewer,
+            viewerIsVip,
           })
         ) {
           const cachedIso = lastSeenCache.get(peerId);
@@ -554,6 +557,7 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         targetSetting: peerSnap?.whoCanSeeTyping ?? 'everyone',
         viewerSavedTarget: privacyCtx.viewerSavedPeerIds.has(peerUserId),
         targetSavedViewer: privacyCtx.peerSavedViewerIds.has(peerUserId),
+        viewerIsVip: Boolean(peerSnap?.isVip),
       });
       typingCheckCache.set(cacheKey, { allowed, expiresAt: Date.now() + 5_000 });
       return allowed;
@@ -614,12 +618,14 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
           targetSetting: subjectOnline,
           viewerSavedTarget: peerSavedSubject,
           targetSavedViewer: subjectSavedPeer,
+          viewerIsVip: Boolean(peerSnap?.isVip),
         });
         const canLastSeen = canSeeByReciprocalRule({
           viewerSetting: peerSnap?.whoCanSeeLastSeen ?? 'everyone',
           targetSetting: subjectLastSeen,
           viewerSavedTarget: peerSavedSubject,
           targetSavedViewer: subjectSavedPeer,
+          viewerIsVip: Boolean(peerSnap?.isVip),
         });
         if (!canOnline && !canLastSeen) continue;
         sendToUser(peerId, {
@@ -1034,6 +1040,7 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
                     targetSetting: subjectLastSeen,
                     viewerSavedTarget: ctx.peerSavedViewerIds.has(peerId),
                     targetSavedViewer: ctx.viewerSavedPeerIds.has(peerId),
+                    viewerIsVip: Boolean(peerSnap?.isVip),
                   }));
               sendToUser(peerId, {
                 type: 'presence:update',
