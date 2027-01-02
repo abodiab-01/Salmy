@@ -72,7 +72,8 @@ import {
 } from '../lib/api';
 import { toEnglishDigits } from '../lib/digits';
 import { getLanguage, tx as txGlobal, useLanguage } from '../lib/i18n';
-import { RealtimeSupportEvent, useRealtime } from '../lib/useRealtime';
+import { AdminActivityMessage, RealtimeSupportEvent, useRealtime } from '../lib/useRealtime';
+import { AdminHealthSection } from './AdminHealthSection';
 import { AdminShardingSection } from './AdminShardingSection';
 import { AdminSupportSection } from './AdminSupportSection';
 import { NumioLogo } from './NumioLogo';
@@ -239,6 +240,7 @@ function ToggleSwitch({
 
 export function AdminDashboard({
   onBackToApp,
+  sessionAuthenticated = false,
   authToken = '',
   initialTab = 'overview',
   onEnterPortal,
@@ -273,15 +275,25 @@ export function AdminDashboard({
     void loadSupportSummary();
   }, [loadSupportSummary]);
 
-  useRealtime({
+  const activitySeqRef = useRef(0);
+  const [latestActivityMessage, setLatestActivityMessage] = useState<{
+    seq: number;
+    msg: AdminActivityMessage;
+  } | null>(null);
+
+  const { connected: adminWsConnected, sendEvent: sendAdminWsEvent } = useRealtime({
     token: authToken,
-    enabled: Boolean(authToken),
+    enabled: Boolean(sessionAuthenticated || authToken),
     onSupportEvent: (event) => {
       if (event.type === 'support:updated') {
         supportSeqRef.current += 1;
         setSupportEvent({ seq: supportSeqRef.current, event });
         void loadSupportSummary();
       }
+    },
+    onAdminActivityMessage: (msg) => {
+      activitySeqRef.current += 1;
+      setLatestActivityMessage({ seq: activitySeqRef.current, msg });
     },
   });
 
@@ -1850,20 +1862,13 @@ export function AdminDashboard({
           )}
 
           {activeTab === 'health' && (
-            <div className="flex min-h-[360px] flex-col items-center justify-center rounded-xl border border-[#E4E8EE] bg-white px-6 py-16 text-center">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#DCE6FA] bg-[#F4F8FF] text-[#1D63ED]">
-                <HeartPulse className="h-6 w-6" strokeWidth={1.75} aria-hidden="true" />
-              </div>
-              <h2 className="mt-4 text-[17px] font-bold text-[#0D1117]">
-                {tx('سلامة الأنظمة ومراقبة الأداء', 'System Health & Performance')}
-              </h2>
-              <p className="mt-1.5 max-w-[340px] text-[13px] leading-relaxed text-[#687382]">
-                {tx(
-                  'هذا القسم مضاف حالياً كواجهة فارغة دون أي ميزات بعد.',
-                  'This section is currently added as a placeholder with no features yet.'
-                )}
-              </p>
-            </div>
+            <AdminHealthSection
+              authToken={authToken}
+              wsConnected={adminWsConnected}
+              sendWsEvent={sendAdminWsEvent}
+              latestActivityMessage={latestActivityMessage}
+              onNotify={showToast}
+            />
           )}
 
           {activeTab === 'portal' && (

@@ -78,7 +78,7 @@ export interface RealtimeHub {
     blockedNumioNumber: string;
     blocked: boolean;
   }) => void;
-  disconnectUser: (userId: string) => void;
+  disconnectUser: (userId: string, reason?: 'deleted' | 'banned' | 'revoked') => void;
   getOnlineUserCount: () => number;
   /** Runs non-critical post-commit tasks (cleanup, audit logs, fan-out) after response without blocking latency */
   scheduleBackground?: (task: Promise<unknown>) => void;

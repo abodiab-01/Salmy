@@ -789,6 +789,34 @@ async function initPanelNodeSchema(sql: NeonQueryFunction<false, false>): Promis
       )
     `,
     sql`CREATE INDEX IF NOT EXISTS support_messages_chat_idx ON support_messages(chat_id, created_at ASC)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS admin_activity_watches (
+        user_id UUID PRIMARY KEY,
+        numio_number TEXT NOT NULL,
+        display_name TEXT NOT NULL DEFAULT '',
+        enabled BOOLEAN NOT NULL DEFAULT FALSE,
+        started_by TEXT,
+        started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`CREATE INDEX IF NOT EXISTS admin_activity_watches_enabled_idx ON admin_activity_watches(enabled, started_at DESC)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS admin_activity_logs (
+        id UUID PRIMARY KEY,
+        user_id UUID NOT NULL,
+        numio_number TEXT NOT NULL,
+        category TEXT NOT NULL,
+        source TEXT NOT NULL,
+        level TEXT NOT NULL,
+        action TEXT NOT NULL,
+        action_en TEXT NOT NULL DEFAULT '',
+        detail TEXT,
+        meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `,
+    sql`CREATE INDEX IF NOT EXISTS admin_activity_logs_user_created_idx ON admin_activity_logs(user_id, created_at DESC)`,
   ]);
 }
 

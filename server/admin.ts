@@ -17,6 +17,7 @@ import {
 } from './db.ts';
 import { ShardUnavailableError } from './sharding/databaseManager.ts';
 import {
+  PERSISTENT_COOKIE_MAX_AGE_SECONDS,
   buildRequestContextHashes,
   clearSessionCookie,
   decryptSessionMetadata,
@@ -30,11 +31,8 @@ import {
   verifyCookieCsrf,
 } from './sessionVault.ts';
 
-const ADMIN_SESSION_TTL_HOURS = 12;
-const ADMIN_SESSION_TTL_SECONDS = ADMIN_SESSION_TTL_HOURS * 60 * 60;
-const ADMIN_IDLE_MS = 2 * 60 * 60 * 1000; // 2-hour idle expiry
-const ADMIN_REFRESH_INTERVAL_MS = 2 * 60 * 1000;
-const MAX_ACTIVE_ADMIN_SESSIONS = 5;
+const PERMANENT_ADMIN_SESSION_EXPIRES_AT = '2099-12-31T23:59:59.000Z';
+const MAX_ACTIVE_ADMIN_SESSIONS = 10;
 const ADMIN_OWNER_AAD = 'numio-admin';
 
 declare global {
@@ -97,7 +95,7 @@ export async function createAdminSession(req?: Request, res?: Response): Promise
   const storage = getStorageManager();
   const sessionId = crypto.randomUUID();
   const nowIso = new Date().toISOString();
-  const expiresAt = new Date(Date.now() + ADMIN_SESSION_TTL_SECONDS * 1000).toISOString();
+  const expiresAt = PERMANENT_ADMIN_SESSION_EXPIRES_AT;
 
   const { rawToken, tokenHash } = mintSignedSessionToken(sessionId, 'admin');
   const { uaHash, ipHash } = buildRequestContextHashes(req);
@@ -184,7 +182,7 @@ export async function createAdminSession(req?: Request, res?: Response): Promise
   });
 
   if (req && res) {
-    setSessionCookie(req, res, 'admin', rawToken, ADMIN_SESSION_TTL_SECONDS);
+    setSessionCookie(req, res, 'admin', rawToken, PERSISTENT_COOKIE_MAX_AGE_SECONDS);
   }
 
   return rawToken;

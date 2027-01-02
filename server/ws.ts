@@ -3,9 +3,18 @@ import crypto from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   authenticateSessionToken,
+  isAdminNumber,
   normalizeCallPrivacy,
   type AuthenticatedUser,
 } from './auth.ts';
+import {
+  emitUserActivity,
+  isUserRecordingInBackground,
+  normalizeActivityCategory,
+  normalizeActivityLevel,
+  sanitizeActivityText,
+  subscribeUserActivity,
+} from './activityMonitor.ts';
 import { ensureSchema, getSiteConfig, getStorageManager, isDatabaseConfigured } from './db.ts';
 import {
   canSeeByReciprocalRule,
@@ -32,6 +41,10 @@ interface AuthedSocket extends WebSocket {
   user?: AuthenticatedUser;
   isAlive?: boolean;
   authTimer?: NodeJS.Timeout;
+  activityUnsub?: () => void;
+  activityWatchedUserId?: string;
+  activityWindowStart?: number;
+  activityWindowCount?: number;
 }
 
 interface ActiveCall {
@@ -606,6 +619,17 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
       lastSeenByPeerId,
     });
 
+    emitUserActivity({
+      userId: user.id,
+      numioNumber: user.numioNumber,
+      category: 'connection',
+      source: 'ws',
+      level: 'info',
+      action: wasOnline ? 'فتح اتصال مباشر جديد (تبويب/جهاز إضافي)' : 'اتصل بالتطبيق الآن (متصل)',
+      actionEn: wasOnline ? 'Opened additional live connection' : 'Connected live (online)',
+      detail: `Active sockets: ${set.size}`,
+    });
+
     if (!wasOnline && peerIds.length > 0) {
       const subjectOnline = ctx?.viewer?.whoCanSeeOnline ?? user.whoCanSeeOnline ?? 'everyone';
       const subjectLastSeen = ctx?.viewer?.whoCanSeeLastSeen ?? user.whoCanSeeLastSeen ?? 'everyone';
@@ -784,6 +808,27 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         peerUserId,
         peerOnline: true,
       });
+
+      emitUserActivity({
+        userId: caller.id,
+        numioNumber: caller.numioNumber,
+        category: 'call',
+        source: 'ws',
+        level: 'action',
+        action: callType === 'video' ? 'بدء مكالمة فيديو' : 'بدء مكالمة صوتية',
+        actionEn: callType === 'video' ? 'Started video call' : 'Started audio call',
+        detail: `To: ${peerNumioNumber}`,
+      });
+      emitUserActivity({
+        userId: peerUserId,
+        numioNumber: peerNumioNumber,
+        category: 'call',
+        source: 'ws',
+        level: 'info',
+        action: callType === 'video' ? 'استقبال رنين مكالمة فيديو' : 'استقبال رنين مكالمة صوتية',
+        actionEn: callType === 'video' ? 'Receiving video call' : 'Receiving audio call',
+        detail: `From: ${caller.numioNumber}`,
+      });
     } catch {
       safeSend(ws, { type: 'call:unavailable', callId, reason: 'error' });
     }
@@ -818,6 +863,18 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
       sendToUser(otherId, { type: 'call:accepted', callId, fromUserId: userId });
       // Dismiss incoming modal ONLY on the callee's other browser tabs, never the answering socket
       sendToUser(userId, { type: 'call:accepted_elsewhere', callId }, ws);
+      if (ws.user) {
+        emitUserActivity({
+          userId,
+          numioNumber: ws.user.numioNumber,
+          category: 'call',
+          source: 'ws',
+          level: 'action',
+          action: call.callType === 'video' ? 'قبول مكالمة فيديو' : 'قبول مكالمة صوتية',
+          actionEn: `Accepted ${call.callType} call`,
+          detail: `Peer: ${call.callerNumioNumber}`,
+        });
+      }
       return;
     }
 
@@ -827,6 +884,17 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
       if (cleared) recordCallLog(cleared, reason);
       sendToUser(otherId, { type: 'call:rejected', callId, reason });
       sendToUser(userId, { type: 'call:ended', callId, reason });
+      if (ws.user) {
+        emitUserActivity({
+          userId,
+          numioNumber: ws.user.numioNumber,
+          category: 'call',
+          source: 'ws',
+          level: 'action',
+          action: reason === 'busy' ? 'رفض مكالمة (مشغول)' : 'رفض مكالمة واردة',
+          actionEn: reason === 'busy' ? 'Rejected call (busy)' : 'Declined incoming call',
+        });
+      }
       return;
     }
 
@@ -834,6 +902,21 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
       const cleared = clearCallRecord(callId);
       if (cleared) recordCallLog(cleared, cleared.answeredAt ? 'completed' : 'cancelled');
       sendToUser(otherId, { type: 'call:ended', callId, reason: 'hangup' });
+      if (ws.user) {
+        const durSec = cleared?.answeredAt
+          ? Math.max(0, Math.round((Date.now() - cleared.answeredAt) / 1000))
+          : 0;
+        emitUserActivity({
+          userId,
+          numioNumber: ws.user.numioNumber,
+          category: 'call',
+          source: 'ws',
+          level: 'action',
+          action: cleared?.answeredAt ? 'إنهاء المكالمة' : 'إلغاء المكالمة',
+          actionEn: cleared?.answeredAt ? 'Ended call' : 'Cancelled call',
+          detail: durSec > 0 ? `Duration: ${durSec}s` : undefined,
+        });
+      }
       return;
     }
 
@@ -858,13 +941,27 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     }
 
     if (type === 'call:media_state') {
+      const muted = Boolean(msg.muted);
+      const cameraOff = Boolean(msg.cameraOff);
       sendToUser(otherId, {
         type: 'call:media_state',
         callId,
         fromUserId: userId,
-        muted: Boolean(msg.muted),
-        cameraOff: Boolean(msg.cameraOff),
+        muted,
+        cameraOff,
       });
+      if (ws.user) {
+        emitUserActivity({
+          userId,
+          numioNumber: ws.user.numioNumber,
+          category: 'call',
+          source: 'ws',
+          level: 'info',
+          action: 'تغيير حالة الميكروفون أو الكاميرا أثناء المكالمة',
+          actionEn: 'Updated call mic/camera state',
+          detail: `Mic: ${muted ? 'Muted' : 'On'} • Camera: ${cameraOff ? 'Off' : 'On'}`,
+        });
+      }
     }
   };
 
@@ -932,6 +1029,93 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
 
       if (!ws.userId) return;
 
+      if (type === 'admin:activity:subscribe') {
+        const caller = ws.user;
+        if (!caller || !isAdminNumber(caller.numioNumber)) {
+          safeSend(ws, { type: 'admin:activity:error', error: 'غير مصرح لك بمراقبة النشاط.' });
+          return;
+        }
+        const rawNumber = typeof msg.numioNumber === 'string' ? msg.numioNumber.replace(/\D/g, '') : '';
+        if (!/^\d{1,20}$/.test(rawNumber)) {
+          safeSend(ws, { type: 'admin:activity:error', error: 'رقم المستخدم غير صالح.' });
+          return;
+        }
+        void findUserByNumioNumber(rawNumber)
+          .then((found) => {
+            if (ws.readyState !== WebSocket.OPEN) return;
+            if (!found) {
+              safeSend(ws, { type: 'admin:activity:error', error: 'لا يوجد حساب بهذا الرقم.' });
+              return;
+            }
+            const targetId = String(found.row.id);
+            const targetNum = String(found.row.numio_number ?? rawNumber);
+            const targetName = String(found.row.display_name ?? '');
+            if (ws.activityUnsub) {
+              ws.activityUnsub();
+              ws.activityUnsub = undefined;
+            }
+            ws.activityWatchedUserId = targetId;
+            ws.activityUnsub = subscribeUserActivity(targetId, (event) => {
+              safeSend(ws, { type: 'admin:activity:event', event });
+            });
+            safeSend(ws, {
+              type: 'admin:activity:subscribed',
+              user: {
+                id: targetId,
+                numioNumber: targetNum,
+                displayName: targetName,
+                isOnline: isUserOnline(targetId),
+                recording: isUserRecordingInBackground(targetId),
+              },
+            });
+          })
+          .catch(() => {
+            safeSend(ws, { type: 'admin:activity:error', error: 'تعذر العثور على المستخدم حالياً.' });
+          });
+        return;
+      }
+
+      if (type === 'admin:activity:unsubscribe') {
+        if (ws.activityUnsub) {
+          ws.activityUnsub();
+          ws.activityUnsub = undefined;
+        }
+        ws.activityWatchedUserId = undefined;
+        safeSend(ws, { type: 'admin:activity:unsubscribed' });
+        return;
+      }
+
+      if (type === 'activity:event') {
+        const sender = ws.user;
+        if (!sender) return;
+        const nowMs = Date.now();
+        if (!ws.activityWindowStart || nowMs - ws.activityWindowStart >= 1000) {
+          ws.activityWindowStart = nowMs;
+          ws.activityWindowCount = 0;
+        }
+        ws.activityWindowCount = (ws.activityWindowCount ?? 0) + 1;
+        if (ws.activityWindowCount > 25) return; // per-socket rate cap
+
+        const action = sanitizeActivityText(msg.action, 140);
+        if (!action) return;
+        const actionEn = sanitizeActivityText(msg.actionEn || action, 140);
+        const detail = sanitizeActivityText(msg.detail, 240) || undefined;
+        const category = normalizeActivityCategory(msg.category, 'ui');
+        const level = normalizeActivityLevel(msg.level, 'info');
+
+        emitUserActivity({
+          userId: sender.id,
+          numioNumber: sender.numioNumber,
+          category,
+          source: 'client',
+          level,
+          action,
+          actionEn,
+          detail,
+        });
+        return;
+      }
+
       if (type === 'presence:sync') {
         const uid = ws.userId;
         invalidateTypingCacheForUser(uid);
@@ -950,10 +1134,22 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
       if (type === 'typing:start' || type === 'typing:stop') {
         const sender = ws.user;
         const peerUserId = typeof msg.peerUserId === 'string' ? msg.peerUserId.trim() : '';
-        if (!sender || !peerUserId || peerUserId === sender.id || !isUserOnline(peerUserId)) {
+        if (!sender || !peerUserId || peerUserId === sender.id) {
           return;
         }
         const isTyping = type === 'typing:start';
+        emitUserActivity({
+          userId: sender.id,
+          numioNumber: sender.numioNumber,
+          category: 'message',
+          source: 'ws',
+          level: 'info',
+          action: isTyping ? 'بدأ بالكتابة داخل محادثة' : 'توقف عن الكتابة',
+          actionEn: isTyping ? 'Started typing in a chat' : 'Stopped typing',
+        });
+        if (!isUserOnline(peerUserId)) {
+          return;
+        }
         void isTypingAllowed(sender, peerUserId).then((allowed) => {
           if (!allowed) return;
           sendToUser(peerUserId, {
@@ -985,6 +1181,11 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
     });
 
     ws.on('close', () => {
+      if (ws.activityUnsub) {
+        ws.activityUnsub();
+        ws.activityUnsub = undefined;
+      }
+      ws.activityWatchedUserId = undefined;
       if (ws.authTimer) {
         clearTimeout(ws.authTimer);
         ws.authTimer = undefined;
@@ -995,6 +1196,18 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
       const set = userSockets.get(userId);
       if (set) {
         set.delete(ws);
+        if (ws.user) {
+          emitUserActivity({
+            userId,
+            numioNumber: ws.user.numioNumber,
+            category: 'connection',
+            source: 'ws',
+            level: 'info',
+            action: set.size === 0 ? 'انقطع عن التطبيق الآن (غير متصل)' : 'إغلاق أحد التبويبات/الأجهزة المتصلة',
+            actionEn: set.size === 0 ? 'Disconnected (offline)' : 'Closed one live connection',
+            detail: `Remaining sockets: ${set.size}`,
+          });
+        }
         if (set.size === 0) {
           userSockets.delete(userId);
           const lastSeenAt = new Date().toISOString();
@@ -1142,12 +1355,29 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         blocked,
       });
     },
-    disconnectUser: (userId) => {
+    disconnectUser: (userId, reason) => {
       const set = userSockets.get(userId);
       if (!set) return;
+      const effectiveReason = reason ?? 'revoked';
+      const eventPayload = JSON.stringify(
+        effectiveReason === 'deleted'
+          ? { type: 'account:deleted', reason: 'deleted' }
+          : { type: 'session:revoked', reason: effectiveReason }
+      );
+      const closeCode =
+        effectiveReason === 'deleted' ? 4004 : effectiveReason === 'banned' ? 4005 : 4003;
+      const closeText =
+        effectiveReason === 'deleted'
+          ? 'Account deleted'
+          : effectiveReason === 'banned'
+            ? 'Account banned'
+            : 'Session revoked';
       for (const sock of Array.from(set)) {
         try {
-          sock.close(4003, 'Session revoked');
+          if (sock.readyState === WebSocket.OPEN) {
+            sock.send(eventPayload);
+          }
+          sock.close(closeCode, closeText);
         } catch {
           sock.terminate();
         }

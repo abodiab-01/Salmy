@@ -16,6 +16,52 @@ export interface RealtimeSupportEvent {
   endedAt?: string;
 }
 
+export interface RealtimeActivityEvent {
+  id: string;
+  userId: string;
+  numioNumber: string;
+  category:
+    | 'auth'
+    | 'navigation'
+    | 'message'
+    | 'call'
+    | 'media'
+    | 'contact'
+    | 'group'
+    | 'feed'
+    | 'support'
+    | 'account'
+    | 'ui'
+    | 'connection'
+    | 'api';
+  source: 'server' | 'ws' | 'client';
+  level: 'info' | 'action' | 'warn' | 'error';
+  action: string;
+  actionEn: string;
+  detail?: string;
+  meta?: {
+    method?: string;
+    path?: string;
+    status?: number;
+    durationMs?: number;
+  };
+  createdAt: string;
+}
+
+export interface AdminActivitySubscribedUser {
+  id: string;
+  numioNumber: string;
+  displayName: string;
+  isOnline: boolean;
+  recording: boolean;
+}
+
+export type AdminActivityMessage =
+  | { type: 'admin:activity:subscribed'; user: AdminActivitySubscribedUser }
+  | { type: 'admin:activity:unsubscribed' }
+  | { type: 'admin:activity:event'; event: RealtimeActivityEvent }
+  | { type: 'admin:activity:error'; error: string };
+
 export type CallType = 'audio' | 'video';
 
 export interface RealtimeIncomingMessage {
@@ -79,6 +125,8 @@ interface UseRealtimeOptions {
   onViewOnceOpened?: (event: { attachmentId: string; openedAt: string }) => void;
   onSupportEvent?: (event: RealtimeSupportEvent) => void;
   onAccountFeaturesChanged?: (event: { isVip: boolean }) => void;
+  onSessionRevoked?: (reason: 'deleted' | 'banned' | 'revoked') => void;
+  onAdminActivityMessage?: (msg: AdminActivityMessage) => void;
 }
 
 export function useRealtime({
@@ -97,6 +145,8 @@ export function useRealtime({
   onViewOnceOpened,
   onSupportEvent,
   onAccountFeaturesChanged,
+  onSessionRevoked,
+  onAdminActivityMessage,
 }: UseRealtimeOptions) {
   const wsRef = useRef<WebSocket | null>(null);
   const [connected, setConnected] = useState(false);
@@ -119,6 +169,8 @@ export function useRealtime({
     onViewOnceOpened,
     onSupportEvent,
     onAccountFeaturesChanged,
+    onSessionRevoked,
+    onAdminActivityMessage,
   });
   callbacksRef.current = {
     onNewMessage,
@@ -134,6 +186,8 @@ export function useRealtime({
     onViewOnceOpened,
     onSupportEvent,
     onAccountFeaturesChanged,
+    onSessionRevoked,
+    onAdminActivityMessage,
   };
 
   const sendEvent = useCallback((payload: Record<string, unknown>): boolean => {
@@ -157,9 +211,25 @@ export function useRealtime({
     if (!enabled || typeof window === 'undefined') return;
 
     let closed = false;
+    let revokedNotified = false;
     let reconnectTimer: number | null = null;
     let pingTimer: number | null = null;
     let attempt = 0;
+
+    const triggerRevoked = (reason: 'deleted' | 'banned' | 'revoked') => {
+      closed = true;
+      if (revokedNotified) return;
+      revokedNotified = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (pingTimer !== null) {
+        window.clearInterval(pingTimer);
+        pingTimer = null;
+      }
+      callbacksRef.current.onSessionRevoked?.(reason);
+    };
 
     const connect = () => {
       if (closed) return;
@@ -227,6 +297,32 @@ export function useRealtime({
         if (type === 'account:features_updated') {
           if (typeof data.isVip === 'boolean') {
             callbacksRef.current.onAccountFeaturesChanged?.({ isVip: data.isVip });
+          }
+          return;
+        }
+
+        if (type === 'account:deleted') {
+          triggerRevoked('deleted');
+          try {
+            ws.close(4004, 'Account deleted');
+          } catch {
+            // ignore
+          }
+          return;
+        }
+
+        if (type === 'session:revoked') {
+          const reason =
+            data.reason === 'deleted'
+              ? 'deleted'
+              : data.reason === 'banned'
+                ? 'banned'
+                : 'revoked';
+          triggerRevoked(reason);
+          try {
+            ws.close(reason === 'deleted' ? 4004 : reason === 'banned' ? 4005 : 4003, 'Session revoked');
+          } catch {
+            // ignore
           }
           return;
         }
@@ -402,12 +498,22 @@ export function useRealtime({
           return;
         }
 
+        if (
+          type === 'admin:activity:subscribed' ||
+          type === 'admin:activity:unsubscribed' ||
+          type === 'admin:activity:event' ||
+          type === 'admin:activity:error'
+        ) {
+          callbacksRef.current.onAdminActivityMessage?.(data as unknown as AdminActivityMessage);
+          return;
+        }
+
         if (type.startsWith('call:')) {
           callbacksRef.current.onCallEvent?.(data as unknown as RealtimeCallEvent);
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         setConnected(false);
         if (pingTimer !== null) {
           window.clearInterval(pingTimer);
@@ -415,6 +521,12 @@ export function useRealtime({
         }
         if (wsRef.current === ws) {
           wsRef.current = null;
+        }
+        if (event.code === 4003 || event.code === 4004 || event.code === 4005) {
+          const reason =
+            event.code === 4004 ? 'deleted' : event.code === 4005 ? 'banned' : 'revoked';
+          triggerRevoked(reason);
+          return;
         }
         if (!closed) {
           scheduleReconnect();

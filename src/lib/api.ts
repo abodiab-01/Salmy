@@ -415,11 +415,58 @@ export interface AdminOverviewResponse {
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
+}
+
+export interface AuthInvalidatedEvent {
+  status: number;
+  code?: string;
+  message?: string;
+}
+
+type AuthInvalidatedListener = (event: AuthInvalidatedEvent) => void;
+const authInvalidatedListeners = new Set<AuthInvalidatedListener>();
+
+export function subscribeAuthInvalidated(listener: AuthInvalidatedListener): () => void {
+  authInvalidatedListeners.add(listener);
+  return () => {
+    authInvalidatedListeners.delete(listener);
+  };
+}
+
+export function notifyAuthInvalidated(event: AuthInvalidatedEvent): void {
+  for (const listener of authInvalidatedListeners) {
+    try {
+      listener(event);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+function shouldInvalidateSession(url: string, status: number, code?: string): boolean {
+  const isBanned = status === 403 && code === 'ACCOUNT_BANNED';
+  if (status !== 401 && !isBanned) return false;
+  if (
+    url.startsWith('/api/auth/login') ||
+    url.startsWith('/api/auth/signup') ||
+    url.startsWith('/api/auth/logout') ||
+    url.startsWith('/api/auth/me') ||
+    url.startsWith('/api/auth/generate-number') ||
+    url.startsWith('/api/auth/2fa/')
+  ) {
+    return false;
+  }
+  if (activePortalToken && !url.startsWith('/api/admin/')) {
+    return false;
+  }
+  return true;
 }
 
 let activePortalToken: string | null = null;
@@ -453,12 +500,15 @@ async function requestJson<T>(url: string, options: RequestInit = {}): Promise<T
     },
   });
 
-  const payload = (await response.json().catch(() => ({}))) as { error?: string } & T;
+  const payload = (await response.json().catch(() => ({}))) as { error?: string; code?: string } & T;
   if (!response.ok) {
-    throw new ApiError(
-      payload.error || tx('حدث خطأ أثناء الاتصال بالخادم.', 'A server connection error occurred.'),
-      response.status
-    );
+    const code = typeof payload.code === 'string' ? payload.code : undefined;
+    const message =
+      payload.error || tx('حدث خطأ أثناء الاتصال بالخادم.', 'A server connection error occurred.');
+    if (shouldInvalidateSession(url, response.status, code)) {
+      notifyAuthInvalidated({ status: response.status, code, message });
+    }
+    throw new ApiError(message, response.status, code);
   }
   return payload;
 }
@@ -705,9 +755,13 @@ export async function uploadThreadAttachment(
 
     xhr.onload = () => {
       cleanup();
-      let data: { error?: string; message?: ApiMessage } = {};
+      let data: { error?: string; code?: string; message?: ApiMessage } = {};
       try {
-        data = JSON.parse(xhr.responseText || '{}') as { error?: string; message?: ApiMessage };
+        data = JSON.parse(xhr.responseText || '{}') as {
+          error?: string;
+          code?: string;
+          message?: ApiMessage;
+        };
       } catch {
         data = {};
       }
@@ -716,12 +770,13 @@ export async function uploadThreadAttachment(
         resolve(data.message);
         return;
       }
-      reject(
-        new ApiError(
-          data.error || tx('حدث خطأ أثناء رفع المرفق.', 'An error occurred while uploading the attachment.'),
-          xhr.status
-        )
-      );
+      const code = typeof data.code === 'string' ? data.code : undefined;
+      const message =
+        data.error || tx('حدث خطأ أثناء رفع المرفق.', 'An error occurred while uploading the attachment.');
+      if (shouldInvalidateSession(url, xhr.status, code)) {
+        notifyAuthInvalidated({ status: xhr.status, code, message });
+      }
+      reject(new ApiError(message, xhr.status, code));
     };
 
     xhr.onerror = () => {
@@ -753,6 +808,9 @@ export async function fetchAttachmentBlob(token: string, url: string): Promise<B
     },
   });
   if (!response.ok) {
+    if (shouldInvalidateSession(url, response.status)) {
+      notifyAuthInvalidated({ status: response.status });
+    }
     throw new ApiError(tx('تعذر تحميل المرفق.', 'Could not download the attachment.'), response.status);
   }
   return response.blob();
@@ -770,6 +828,9 @@ export async function openViewOnceAttachmentBlob(token: string, url: string): Pr
     },
   });
   if (!response.ok) {
+    if (shouldInvalidateSession(targetUrl, response.status)) {
+      notifyAuthInvalidated({ status: response.status });
+    }
     let message = tx('تعذر فتح مرفق العرض لمرة واحدة.', 'Could not open view-once attachment.');
     if (response.status === 410) {
       message = tx('تم فتح هذا المرفق مسبقاً وانتهت صلاحيته.', 'This view-once attachment was already opened.');
@@ -2188,4 +2249,153 @@ export async function permanentlyDeleteAdminSupportChat(
     method: 'DELETE',
     headers: buildAuthHeaders(token),
   });
+}
+
+export interface AdminActivityTargetUser {
+  id: string;
+  numioNumber: string;
+  displayName: string;
+  isOnline: boolean;
+  isVerified?: boolean;
+  isVip?: boolean;
+  isBanned?: boolean;
+  recording: boolean;
+  savedLogCount?: number;
+  recordingStartedAt?: string | null;
+}
+
+export interface AdminActivityWatchItem {
+  userId: string;
+  numioNumber: string;
+  displayName: string;
+  startedAt: string;
+  startedBy?: string | null;
+  logCount?: number;
+  lastEventAt?: string | null;
+  isOnline: boolean;
+}
+
+export interface AdminSavedActivitySummary {
+  userId: string;
+  numioNumber: string;
+  displayName: string;
+  logCount: number;
+  lastEventAt: string;
+  recording: boolean;
+  isOnline: boolean;
+}
+
+export interface AdminActivityEventItem {
+  id: string;
+  userId: string;
+  numioNumber: string;
+  category:
+    | 'auth'
+    | 'navigation'
+    | 'message'
+    | 'call'
+    | 'media'
+    | 'contact'
+    | 'group'
+    | 'feed'
+    | 'support'
+    | 'account'
+    | 'ui'
+    | 'connection'
+    | 'api';
+  source: 'server' | 'ws' | 'client';
+  level: 'info' | 'action' | 'warn' | 'error';
+  action: string;
+  actionEn: string;
+  detail?: string;
+  meta?: {
+    method?: string;
+    path?: string;
+    status?: number;
+    durationMs?: number;
+  };
+  createdAt: string;
+}
+
+export async function resolveAdminActivityUser(
+  token: string,
+  numioNumber: string
+): Promise<{ user: AdminActivityTargetUser }> {
+  return requestJson('/api/admin/activity/resolve', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify({ numioNumber }),
+  });
+}
+
+export async function fetchAdminActivityWatches(
+  token: string
+): Promise<{ watches: AdminActivityWatchItem[]; savedLogs: AdminSavedActivitySummary[] }> {
+  return requestJson('/api/admin/activity/watches', {
+    headers: buildAuthHeaders(token),
+  });
+}
+
+export async function setAdminActivityWatch(
+  token: string,
+  numioNumber: string,
+  enabled: boolean
+): Promise<{ ok: boolean; recording: boolean }> {
+  return requestJson('/api/admin/activity/watches', {
+    method: 'POST',
+    headers: buildAuthHeaders(token),
+    body: JSON.stringify({ numioNumber, enabled }),
+  });
+}
+
+export async function fetchAdminActivityLogs(
+  token: string,
+  numioNumber: string,
+  limit = 500
+): Promise<{
+  user: { id: string; numioNumber: string; displayName: string; recording: boolean };
+  events: AdminActivityEventItem[];
+}> {
+  return requestJson(
+    `/api/admin/activity/logs?numioNumber=${encodeURIComponent(numioNumber)}&limit=${encodeURIComponent(String(limit))}`,
+    { headers: buildAuthHeaders(token) }
+  );
+}
+
+export async function downloadAdminActivityLogsTxt(
+  token: string,
+  numioNumber: string
+): Promise<{ blob: Blob; filename: string }> {
+  const url = `/api/admin/activity/logs/download?numioNumber=${encodeURIComponent(numioNumber)}`;
+  const response = await fetch(url, {
+    credentials: 'include',
+    headers: {
+      'X-Requested-With': 'Salmy',
+      ...buildAuthHeaders(token),
+    },
+  });
+  if (!response.ok) {
+    const errPayload = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new ApiError(
+      errPayload.error || tx('تعذر تحميل ملف السجل.', 'Could not download log file.'),
+      response.status
+    );
+  }
+  const cd = response.headers.get('content-disposition') || '';
+  const match = cd.match(/filename="?([^";]+)"?/i);
+  const filename = match?.[1] || `salmy-activity-${numioNumber}.txt`;
+  return { blob: await response.blob(), filename };
+}
+
+export async function deleteAdminActivityLogs(
+  token: string,
+  numioNumber: string
+): Promise<{ ok: boolean; deletedCount: number }> {
+  return requestJson(
+    `/api/admin/activity/logs?numioNumber=${encodeURIComponent(numioNumber)}`,
+    {
+      method: 'DELETE',
+      headers: buildAuthHeaders(token),
+    }
+  );
 }

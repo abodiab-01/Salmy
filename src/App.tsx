@@ -17,6 +17,7 @@ import {
   logoutWithApi,
   restoreSession,
   setAdminPortalToken,
+  subscribeAuthInvalidated,
 } from './lib/api';
 import { clearAttachmentBlobCache } from './components/MessageAttachment';
 import { clearUserAvatarCache } from './components/UserAvatar';
@@ -157,6 +158,22 @@ export default function App() {
       setAdminOpen(false);
     }
   }, [restoringSession, adminOpen, activeUser]);
+
+  // Immediately return to the landing page if the session is revoked, banned, or the account is deleted.
+  useEffect(() => {
+    return subscribeAuthInvalidated(() => {
+      setAdminPortalToken(null);
+      setPortalAdminUser(null);
+      setPortalTargetUser(null);
+      setAuthToken(null);
+      setActiveUser(null);
+      setJustSignedUp(false);
+      setAdminOpen(false);
+      setAuthOpen(false);
+      clearAttachmentBlobCache();
+      clearUserAvatarCache();
+    });
+  }, []);
 
   const openAdminPage = () => {
     if (!activeUser?.isAdmin) return;

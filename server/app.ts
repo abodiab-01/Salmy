@@ -5,6 +5,7 @@ import type { CallMeta, RealtimeHub } from './realtimeTypes.ts';
 import {
   buildAvatarUrl,
   createSession,
+  formatBannedAccountError,
   hashPassword,
   isAdminNumber,
   normalizeAvatarPrivacy,
@@ -33,6 +34,17 @@ import {
   validateIncomingAttachment,
 } from './attachments.ts';
 import { ensureSessionVaultReady, mintPortalToken } from './sessionVault.ts';
+import {
+  activityHttpMiddleware,
+  deleteSavedActivityLogs,
+  emitUserActivity,
+  fetchSavedActivityLogs,
+  formatActivityEventsToTxt,
+  isUserRecordingInBackground,
+  listBackgroundActivityWatches,
+  listSavedActivityLogsSummary,
+  setBackgroundActivityWatch,
+} from './activityMonitor.ts';
 import {
   DEFAULT_ALLOWED_PREFIXES,
   DEFAULT_SITE_CONFIG,
@@ -1005,6 +1017,7 @@ async function fetchThreadsWithMessages(
 
 export function createExpressApp(realtime: RealtimeHub): express.Express {
   const app = express();
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   const runInBackground = (task: Promise<unknown>) => {
     const safe = task.then(() => undefined).catch((err) => {
@@ -1019,6 +1032,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
   app.use('/api/feed/posts', express.json({ limit: '10mb' }));
   app.use('/api/auth/avatar', express.json({ limit: '5mb' }));
   app.use(express.json({ limit: '16kb' }));
+  app.use(activityHttpMiddleware);
 
   app.get('/api/health', (_req: Request, res: Response) => {
     const overview = getStorageManager().getOverview();
@@ -1425,6 +1439,15 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       });
 
       const token = await createSession(userId, req, res);
+      emitUserActivity({
+        userId,
+        numioNumber,
+        category: 'auth',
+        source: 'server',
+        level: 'action',
+        action: 'إنشاء حساب جديد والدخول',
+        actionEn: 'Created account & signed in',
+      });
 
       res.status(201).json({
         token,
@@ -1475,11 +1498,6 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
 
       const userRow = found.row;
-      if (userRow.is_banned) {
-        const reason = userRow.ban_reason ? ` السبب: ${String(userRow.ban_reason)}` : '';
-        res.status(403).json({ error: `تم إيقاف هذا الحساب من قبل الإدارة.${reason}` });
-        return;
-      }
       if (!userRow.password_hash) {
         res.status(401).json({
           error: 'لم يتم تعيين كلمة مرور لهذا الرقم.',
@@ -1490,6 +1508,17 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       const ok = await verifyPassword(password, String(userRow.password_hash));
       if (!ok) {
         res.status(401).json({ error: 'الرقم أو كلمة المرور غير صحيحة.' });
+        return;
+      }
+
+      if (userRow.is_banned) {
+        const banReason = typeof userRow.ban_reason === 'string' ? userRow.ban_reason.trim() : '';
+        res.status(403).json({
+          error: formatBannedAccountError(banReason),
+          code: 'ACCOUNT_BANNED',
+          banned: true,
+          banReason: banReason || null,
+        });
         return;
       }
 
@@ -1514,6 +1543,16 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       }
 
       const token = await createSession(userId, req, res);
+      emitUserActivity({
+        userId,
+        numioNumber: String(userRow.numio_number),
+        category: 'auth',
+        source: 'server',
+        level: 'action',
+        action: 'تسجيل الدخول بنجاح',
+        actionEn: 'Signed in successfully',
+        detail: totpEnabled ? 'With 2FA (TOTP)' : undefined,
+      });
 
       res.json({
         token,
@@ -5380,7 +5419,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
             (sql) => sql`DELETE FROM sessions WHERE user_id = ${userId}`,
             { strict: false, kind: 'write' }
           );
-          realtime.disconnectUser(userId);
+          realtime.disconnectUser(userId, 'banned');
         } else {
           await storage.executeOnNode('site_data', userNodeId, 'write', (sql) => sql`
             UPDATE users
@@ -5510,7 +5549,6 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         return;
       }
 
-      realtime.disconnectUser(userId);
       await storage.executeOnNode('site_data', found.nodeId, 'write', (sql) => sql`
         DELETE FROM users WHERE id = ${userId}
       `);
@@ -5520,6 +5558,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         { strict: false, kind: 'write' }
       );
       await storage.getRegistry().markDeleted('site_data', 'user', userId).catch(() => {});
+      realtime.disconnectUser(userId, 'deleted');
       await writeAdminAuditLog({
         actorLabel: adminActorLabel(req),
         action: 'حذف حساب نهائياً',
@@ -6605,6 +6644,195 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       res.status(400).json({ error: 'يرجى تحديد المستخدم أو اختيار إفراغ المهملات بالكامل.' });
     } catch (err) {
       handleDbError(res, err, 'تعذر تفريغ المهملات.');
+    }
+  });
+
+  // Live Activity Monitor & Background Recording (System Health)
+  app.post('/api/admin/activity/resolve', requireAdmin, async (req: Request, res: Response) => {
+    const rawNum = typeof req.body?.numioNumber === 'string' ? req.body.numioNumber : '';
+    const cleanNum = normalizeNumioNumber(rawNum);
+    if (!/^\d{1,20}$/.test(cleanNum)) {
+      res.status(400).json({ error: 'يرجى إدخال رقم مستخدم صحيح.' });
+      return;
+    }
+    try {
+      await ensureSchema();
+      await ensurePanelSchema();
+      const found = await findUserByNumioNumber(cleanNum);
+      if (!found) {
+        res.status(404).json({ error: 'لم يتم العثور على مستخدم بهذا الرقم.' });
+        return;
+      }
+      const userId = String(found.row.id);
+      const watches = await listBackgroundActivityWatches().catch(() => []);
+      const watch = watches.find((w) => w.userId === userId);
+      res.json({
+        user: {
+          id: userId,
+          numioNumber: String(found.row.numio_number ?? cleanNum),
+          displayName: String(found.row.display_name ?? ''),
+          isOnline: realtime.isUserOnline(userId),
+          isVerified: Boolean(found.row.is_verified),
+          isVip: Boolean(found.row.is_vip),
+          isBanned: Boolean(found.row.is_banned),
+          recording: Boolean(watch) || isUserRecordingInBackground(userId),
+          savedLogCount: watch?.logCount ?? 0,
+          recordingStartedAt: watch?.startedAt ?? null,
+        },
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر التحقق من المستخدم.');
+    }
+  });
+
+  app.get('/api/admin/activity/watches', requireAdmin, async (_req: Request, res: Response) => {
+    try {
+      await ensurePanelSchema();
+      const [watches, summaries] = await Promise.all([
+        listBackgroundActivityWatches(),
+        listSavedActivityLogsSummary(),
+      ]);
+      res.json({
+        watches: watches.map((w) => ({ ...w, isOnline: realtime.isUserOnline(w.userId) })),
+        savedLogs: summaries.map((s) => ({ ...s, isOnline: realtime.isUserOnline(s.userId) })),
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تحميل قائمة المراقبة المحفوظة.');
+    }
+  });
+
+  app.post('/api/admin/activity/watches', requireAdmin, async (req: Request, res: Response) => {
+    const schema = z.object({
+      numioNumber: accountNumberSchema,
+      enabled: z.boolean(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'بيانات غير صالحة.' });
+      return;
+    }
+    try {
+      await ensureSchema();
+      await ensurePanelSchema();
+      const found = await findUserByNumioNumber(parsed.data.numioNumber);
+      if (!found) {
+        res.status(404).json({ error: 'لم يتم العثور على مستخدم بهذا الرقم.' });
+        return;
+      }
+      const userId = String(found.row.id);
+      const numioNumber = String(found.row.numio_number ?? parsed.data.numioNumber);
+      const displayName = String(found.row.display_name ?? '');
+      const watch = await setBackgroundActivityWatch({
+        userId,
+        numioNumber,
+        displayName,
+        enabled: parsed.data.enabled,
+        startedBy: adminActorLabel(req),
+      });
+      await writeAdminAuditLog({
+        actorLabel: adminActorLabel(req),
+        action: parsed.data.enabled
+          ? 'تفعيل حفظ نشاط مستخدم في الخلفية'
+          : 'إيقاف حفظ نشاط مستخدم في الخلفية',
+        target: numioNumber,
+      });
+      res.json({ ok: true, recording: Boolean(watch), watch });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تحديث حالة الحفظ في الخلفية.');
+    }
+  });
+
+  app.get('/api/admin/activity/logs', requireAdmin, async (req: Request, res: Response) => {
+    const cleanNum = normalizeNumioNumber(String(req.query.numioNumber ?? ''));
+    const limit = Math.min(2000, Math.max(1, Number(req.query.limit ?? 500) || 500));
+    if (!/^\d{1,20}$/.test(cleanNum)) {
+      res.status(400).json({ error: 'يرجى تحديد رقم مستخدم صحيح.' });
+      return;
+    }
+    try {
+      await ensureSchema();
+      await ensurePanelSchema();
+      const found = await findUserByNumioNumber(cleanNum);
+      if (!found) {
+        res.status(404).json({ error: 'لم يتم العثور على مستخدم بهذا الرقم.' });
+        return;
+      }
+      const userId = String(found.row.id);
+      const events = await fetchSavedActivityLogs({ userId, limit });
+      res.json({
+        user: {
+          id: userId,
+          numioNumber: String(found.row.numio_number ?? cleanNum),
+          displayName: String(found.row.display_name ?? ''),
+          recording: isUserRecordingInBackground(userId),
+        },
+        events,
+      });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر جلب السجل المحفوظ.');
+    }
+  });
+
+  app.get('/api/admin/activity/logs/download', requireAdmin, async (req: Request, res: Response) => {
+    const cleanNum = normalizeNumioNumber(String(req.query.numioNumber ?? ''));
+    if (!/^\d{1,20}$/.test(cleanNum)) {
+      res.status(400).json({ error: 'يرجى تحديد رقم مستخدم صحيح.' });
+      return;
+    }
+    try {
+      await ensureSchema();
+      await ensurePanelSchema();
+      const found = await findUserByNumioNumber(cleanNum);
+      if (!found) {
+        res.status(404).json({ error: 'لم يتم العثور على مستخدم بهذا الرقم.' });
+        return;
+      }
+      const userId = String(found.row.id);
+      const numioNumber = String(found.row.numio_number ?? cleanNum);
+      const displayName = String(found.row.display_name ?? '');
+      const events = await fetchSavedActivityLogs({ userId, limit: 2000 });
+      const content = formatActivityEventsToTxt({
+        numioNumber,
+        displayName,
+        events,
+        modeLabel: 'Saved Background Log',
+      });
+      const safeStamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const filename = `salmy-activity-${numioNumber}-${safeStamp}.txt`;
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Content-Disposition', buildSafeContentDisposition(filename, true));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(content);
+    } catch (err) {
+      handleDbError(res, err, 'تعذر تحميل ملف السجل.');
+    }
+  });
+
+  app.delete('/api/admin/activity/logs', requireAdmin, async (req: Request, res: Response) => {
+    const cleanNum = normalizeNumioNumber(String(req.query.numioNumber ?? ''));
+    if (!/^\d{1,20}$/.test(cleanNum)) {
+      res.status(400).json({ error: 'يرجى تحديد رقم مستخدم صحيح.' });
+      return;
+    }
+    try {
+      await ensureSchema();
+      await ensurePanelSchema();
+      const found = await findUserByNumioNumber(cleanNum);
+      if (!found) {
+        res.status(404).json({ error: 'لم يتم العثور على مستخدم بهذا الرقم.' });
+        return;
+      }
+      const userId = String(found.row.id);
+      const deletedCount = await deleteSavedActivityLogs(userId);
+      await writeAdminAuditLog({
+        actorLabel: adminActorLabel(req),
+        action: 'حذف سجل نشاط مستخدم محفوظ',
+        target: String(found.row.numio_number ?? cleanNum),
+        details: `عدد السجلات المحذوفة: ${deletedCount}`,
+      });
+      res.json({ ok: true, deletedCount });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر حذف السجل المحفوظ.');
     }
   });
 

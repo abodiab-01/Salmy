@@ -92,6 +92,7 @@ export type InternalRealtimeEvent =
   | {
       action: 'disconnectUser';
       userId: string;
+      reason?: 'deleted' | 'banned' | 'revoked';
     };
 
 const CALL_PREFIX = 'call:';
@@ -1048,9 +1049,23 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
         });
       case 'disconnectUser': {
         const sockets = this.getUserSockets(payload.userId);
+        const effectiveReason = payload.reason ?? 'revoked';
+        const eventObj =
+          effectiveReason === 'deleted'
+            ? { type: 'account:deleted', reason: 'deleted' }
+            : { type: 'session:revoked', reason: effectiveReason };
+        const closeCode =
+          effectiveReason === 'deleted' ? 4004 : effectiveReason === 'banned' ? 4005 : 4003;
+        const closeText =
+          effectiveReason === 'deleted'
+            ? 'Account deleted'
+            : effectiveReason === 'banned'
+              ? 'Account banned'
+              : 'Session revoked';
         for (const sock of sockets) {
+          safeSend(sock, eventObj);
           await this.handleSocketClose(sock);
-          safeClose(sock, 4003, 'Session revoked');
+          safeClose(sock, closeCode, closeText);
         }
         return sockets.length > 0;
       }

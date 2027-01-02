@@ -175,14 +175,28 @@ export function isAdminNumber(numioNumber: string | null | undefined): boolean {
   return normalizeNumioNumber(numioNumber) === getAdminNumber();
 }
 
+export function formatBannedAccountError(banReason: unknown): string {
+  const reason = typeof banReason === 'string' ? banReason.trim() : '';
+  return reason ? `حسابك محظور. السبب: ${reason}` : 'حسابك محظور.';
+}
+
 async function findSessionAndUser(
   sessionId: string,
   tokenHash: string
-): Promise<{
-  sessionNodeId: string;
-  sessionRow: Record<string, unknown>;
-  userRow: Record<string, unknown>;
-} | null> {
+): Promise<
+  | {
+      status: 'ok';
+      sessionNodeId: string;
+      sessionRow: Record<string, unknown>;
+      userRow: Record<string, unknown>;
+    }
+  | {
+      status: 'user_deleted';
+      sessionNodeId: string;
+      sessionId: string;
+    }
+  | null
+> {
   const storage = getStorageManager();
 
   // 1. Resolve session strictly via Shard Registry / owning shard first
@@ -234,9 +248,11 @@ async function findSessionAndUser(
 
   // 2. Resolve user independently from its owning shard (zero cross-shard SQL JOINs)
   const userRow = await findUserRowById(userId);
-  if (!userRow) return null;
+  if (!userRow) {
+    return { status: 'user_deleted', sessionNodeId, sessionId: String(sessionRow.session_id) };
+  }
 
-  return { sessionNodeId, sessionRow, userRow };
+  return { status: 'ok', sessionNodeId, sessionRow, userRow };
 }
 
 export async function findUserRowById(
@@ -252,7 +268,7 @@ export async function findUserRowById(
       SELECT id, numio_number, display_name, email, password_hash,
              totp_enabled, who_can_call, who_can_see_avatar,
              who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
-             avatar_version, is_named_account, is_verified, is_vip, is_banned
+             avatar_version, is_named_account, is_verified, is_vip, is_banned, ban_reason
       FROM users
       WHERE id = ${userId}
       LIMIT 1
@@ -268,7 +284,7 @@ export async function findUserRowById(
         SELECT id, numio_number, display_name, email, password_hash,
                totp_enabled, who_can_call, who_can_see_avatar,
                who_can_see_online, who_can_see_last_seen, who_can_see_typing, who_can_see_feed,
-               avatar_version, is_named_account, is_verified, is_vip, is_banned
+               avatar_version, is_named_account, is_verified, is_vip, is_banned, ban_reason
         FROM users
         WHERE id = ${userId}
         LIMIT 1
@@ -492,7 +508,7 @@ export async function authenticateSessionToken(
   if (!verified) return null;
 
   const found = await findSessionAndUser(verified.sessionId, verified.tokenHash);
-  if (!found) return null;
+  if (!found || found.status !== 'ok') return null;
   const { sessionRow, userRow } = found;
   if (userRow.is_banned) return null;
 
@@ -564,14 +580,42 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     const found = await findSessionAndUser(verified.sessionId, verified.tokenHash);
     if (!found) {
       clearSessionCookie(req, res, 'user');
-      res.status(401).json({ error: 'انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى.' });
+      res.status(401).json({
+        error: 'انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى.',
+        code: 'SESSION_INVALID',
+      });
+      return;
+    }
+
+    if (found.status === 'user_deleted') {
+      const storage = getStorageManager();
+      await storage
+        .executeOnNode('site_data', found.sessionNodeId, 'write', (sql) =>
+          sql`DELETE FROM sessions WHERE id = ${found.sessionId}`
+        )
+        .catch(() => {});
+      await storage
+        .getRegistry()
+        .markDeleted('site_data', 'session', found.sessionId)
+        .catch(() => {});
+      clearSessionCookie(req, res, 'user');
+      res.status(401).json({
+        error: 'تم حذف هذا الحساب.',
+        code: 'ACCOUNT_DELETED',
+      });
       return;
     }
 
     const { sessionNodeId, sessionRow, userRow } = found;
     if (userRow.is_banned) {
+      const banReason = typeof userRow.ban_reason === 'string' ? userRow.ban_reason.trim() : '';
       clearSessionCookie(req, res, 'user');
-      res.status(403).json({ error: 'تم إيقاف هذا الحساب من قبل الإدارة.' });
+      res.status(403).json({
+        error: formatBannedAccountError(banReason),
+        code: 'ACCOUNT_BANNED',
+        banned: true,
+        banReason: banReason || null,
+      });
       return;
     }
 

@@ -63,6 +63,7 @@ import {
   markAllThreadsRead,
   markThreadRead,
   markThreadUnread,
+  notifyAuthInvalidated,
   pinThreadMessage,
   sendThreadMessage,
   startChatWithContact,
@@ -1505,10 +1506,281 @@ export function NumioAppShell({
       onUserUpdated({ ...user, isVip });
       requestPresenceSyncRef.current();
     },
+    onSessionRevoked: (reason) => {
+      if (onExitPortal) return;
+      notifyAuthInvalidated({
+        status: reason === 'banned' ? 403 : 401,
+        code:
+          reason === 'deleted'
+            ? 'ACCOUNT_DELETED'
+            : reason === 'banned'
+              ? 'ACCOUNT_BANNED'
+              : 'SESSION_INVALID',
+      });
+    },
   });
 
   sendRealtimeEventRef.current = sendEvent;
   requestPresenceSyncRef.current = requestPresenceSync;
+
+  const emitClientActivity = useCallback(
+    (payload: {
+      category:
+        | 'navigation'
+        | 'message'
+        | 'call'
+        | 'media'
+        | 'contact'
+        | 'group'
+        | 'feed'
+        | 'support'
+        | 'account'
+        | 'ui'
+        | 'connection';
+      action: string;
+      actionEn: string;
+      detail?: string;
+      level?: 'info' | 'action' | 'warn';
+    }) => {
+      if (onExitPortal) return;
+      sendRealtimeEventRef.current({
+        type: 'activity:event',
+        category: payload.category,
+        level: payload.level ?? 'info',
+        action: payload.action,
+        actionEn: payload.actionEn,
+        ...(payload.detail ? { detail: payload.detail } : {}),
+      });
+    },
+    [onExitPortal]
+  );
+
+  const prevTabRef = useRef<AppTab | null>(null);
+  useEffect(() => {
+    if (!connected || onExitPortal) return;
+    const labels: Record<AppTab, { ar: string; en: string }> = {
+      chats: { ar: 'قسم المحادثات', en: 'Chats tab' },
+      calls: { ar: 'قسم المكالمات', en: 'Calls tab' },
+      contacts: { ar: 'قسم جهات الاتصال', en: 'Contacts tab' },
+      feed: { ar: 'قسم اليوميات والمنشورات', en: 'Feed tab' },
+      account: { ar: 'قسم حسابي والإعدادات', en: 'Account & settings tab' },
+    };
+    const curr = labels[activeTab];
+    const prev = prevTabRef.current ? labels[prevTabRef.current] : null;
+    if (prevTabRef.current === activeTab) return;
+    prevTabRef.current = activeTab;
+    emitClientActivity({
+      category: 'navigation',
+      action: prev ? `الانتقال من ${prev.ar} إلى ${curr.ar}` : `فتح ${curr.ar}`,
+      actionEn: prev ? `Navigated from ${prev.en} to ${curr.en}` : `Opened ${curr.en}`,
+      level: 'info',
+    });
+  }, [activeTab, connected, onExitPortal, emitClientActivity]);
+
+  const prevThreadIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!connected || onExitPortal) return;
+    if (prevThreadIdRef.current === activeThreadId) return;
+    const prevId = prevThreadIdRef.current;
+    prevThreadIdRef.current = activeThreadId;
+    if (activeThreadId) {
+      const target = threads.find((t) => t.id === activeThreadId);
+      const isGroup = Boolean(target?.isGroup);
+      const label = target
+        ? `${target.name}${target.peerNumioNumber ? ` (${target.peerNumioNumber})` : ''}`
+        : activeThreadId;
+      emitClientActivity({
+        category: isGroup ? 'group' : 'navigation',
+        action: isGroup ? 'فتح محادثة جماعية' : 'فتح محادثة',
+        actionEn: isGroup ? 'Opened group chat' : 'Opened chat',
+        detail: label,
+        level: 'info',
+      });
+    } else if (prevId) {
+      emitClientActivity({
+        category: 'navigation',
+        action: 'إغلاق المحادثة والعودة للقائمة',
+        actionEn: 'Closed active chat',
+        level: 'info',
+      });
+    }
+  }, [activeThreadId, connected, onExitPortal, threads, emitClientActivity]);
+
+  const prevModalsRef = useRef({
+    dialpadOpen: false,
+    qrScannerOpen: false,
+    qrModalOpen: false,
+    joinGroupOpen: false,
+    createGroupOpen: false,
+    groupInfoId: null as string | null,
+    securityNotesOpen: false,
+    showThreadInfo: false,
+  });
+  useEffect(() => {
+    if (!connected || onExitPortal) return;
+    const prev = prevModalsRef.current;
+    const checks: Array<{ key: keyof typeof prev; curr: boolean; ar: string; en: string; cat: 'ui' | 'group' | 'contact' | 'account' }> = [
+      { key: 'dialpadOpen', curr: dialpadOpen, ar: 'لوحة الأرقام (إضافة/اتصال)', en: 'Dialpad modal', cat: 'contact' },
+      { key: 'qrScannerOpen', curr: qrScannerOpen, ar: 'ماسح رمز QR', en: 'QR scanner modal', cat: 'contact' },
+      { key: 'qrModalOpen', curr: qrModalOpen, ar: 'بطاقة رمز QR الخاصة بي', en: 'My QR code modal', cat: 'account' },
+      { key: 'joinGroupOpen', curr: joinGroupOpen, ar: 'نافذة الانضمام لمجموعة', en: 'Join group modal', cat: 'group' },
+      { key: 'createGroupOpen', curr: createGroupOpen, ar: 'نافذة إنشاء مجموعة', en: 'Create group modal', cat: 'group' },
+      { key: 'groupInfoId', curr: Boolean(groupInfoId), ar: 'معلومات المجموعة', en: 'Group info modal', cat: 'group' },
+      { key: 'securityNotesOpen', curr: securityNotesOpen, ar: 'ملاحظات الأمان', en: 'Security notes modal', cat: 'account' },
+      { key: 'showThreadInfo', curr: showThreadInfo, ar: 'تفاصيل المحادثة', en: 'Thread info panel', cat: 'ui' },
+    ];
+    for (const c of checks) {
+      const wasOpen = Boolean(prev[c.key]);
+      if (wasOpen !== c.curr) {
+        emitClientActivity({
+          category: c.cat,
+          action: c.curr ? `فتح ${c.ar}` : `إغلاق ${c.ar}`,
+          actionEn: c.curr ? `Opened ${c.en}` : `Closed ${c.en}`,
+          level: 'info',
+        });
+      }
+    }
+    prevModalsRef.current = {
+      dialpadOpen,
+      qrScannerOpen,
+      qrModalOpen,
+      joinGroupOpen,
+      createGroupOpen,
+      groupInfoId,
+      securityNotesOpen,
+      showThreadInfo,
+    };
+  }, [
+    connected,
+    onExitPortal,
+    dialpadOpen,
+    qrScannerOpen,
+    qrModalOpen,
+    joinGroupOpen,
+    createGroupOpen,
+    groupInfoId,
+    securityNotesOpen,
+    showThreadInfo,
+    emitClientActivity,
+  ]);
+
+  useEffect(() => {
+    if (!connected || onExitPortal) return;
+    const q = searchQuery.trim();
+    if (!q) return;
+    const timer = window.setTimeout(() => {
+      emitClientActivity({
+        category: 'ui',
+        action: 'البحث داخل المحادثات',
+        actionEn: 'Searched in chats',
+        detail: `Query length: ${q.length}`,
+        level: 'info',
+      });
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, connected, onExitPortal, emitClientActivity]);
+
+  useEffect(() => {
+    if (!connected || onExitPortal) return;
+    const q = contactsSearch.trim();
+    if (!q) return;
+    const timer = window.setTimeout(() => {
+      emitClientActivity({
+        category: 'contact',
+        action: 'البحث داخل جهات الاتصال',
+        actionEn: 'Searched in contacts',
+        detail: `Query length: ${q.length}`,
+        level: 'info',
+      });
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [contactsSearch, connected, onExitPortal, emitClientActivity]);
+
+  useEffect(() => {
+    if (!connected || onExitPortal || typeof document === 'undefined') return;
+    let lastClickAt = 0;
+    let lastClickLabel = '';
+
+    const onVisibility = () => {
+      const hidden = document.visibilityState === 'hidden';
+      emitClientActivity({
+        category: 'connection',
+        action: hidden ? 'نقل التطبيق للخلفية أو إغلاق التبويب' : 'العودة إلى نافذة التطبيق',
+        actionEn: hidden ? 'App moved to background' : 'Returned to app',
+        level: 'info',
+      });
+    };
+    const onFocus = () => {
+      emitClientActivity({
+        category: 'ui',
+        action: 'تركيز نافذة التطبيق',
+        actionEn: 'Window focused',
+        level: 'info',
+      });
+    };
+    const onBlur = () => {
+      emitClientActivity({
+        category: 'ui',
+        action: 'مغادرة التركيز عن نافذة التطبيق',
+        actionEn: 'Window blurred',
+        level: 'info',
+      });
+    };
+    const onNetOnline = () => {
+      emitClientActivity({
+        category: 'connection',
+        action: 'عودة اتصال الإنترنت بالجهاز',
+        actionEn: 'Device back online',
+        level: 'info',
+      });
+    };
+    const onNetOffline = () => {
+      emitClientActivity({
+        category: 'connection',
+        action: 'انقطاع اتصال الإنترنت عن الجهاز',
+        actionEn: 'Device went offline',
+        level: 'warn',
+      });
+    };
+    const onClick = (ev: MouseEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      const el = target.closest('button, [role="tab"], a') as HTMLElement | null;
+      if (!el) return;
+      // Never capture text from password/sensitive inputs
+      if (el.closest('[data-activity-ignore="true"]')) return;
+      const aria = el.getAttribute('aria-label')?.trim() || '';
+      const rawText = (aria || el.textContent || '').replace(/\s+/g, ' ').trim();
+      const label = rawText.slice(0, 64);
+      if (!label) return;
+      const now = Date.now();
+      if (label === lastClickLabel && now - lastClickAt < 250) return;
+      lastClickAt = now;
+      lastClickLabel = label;
+      emitClientActivity({
+        category: 'ui',
+        action: 'نقر على عنصر داخل الواجهة',
+        actionEn: 'Clicked UI control',
+        detail: label,
+        level: 'info',
+      });
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('online', onNetOnline);
+    window.addEventListener('offline', onNetOffline);
+    document.addEventListener('click', onClick, true);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('online', onNetOnline);
+      window.removeEventListener('offline', onNetOffline);
+      document.removeEventListener('click', onClick, true);
+    };
+  }, [connected, onExitPortal, emitClientActivity]);
 
   const effectiveOnlineUserIds = useMemo(
     () => (user.whoCanSeeOnline === 'nobody' && !user.isVip ? new Set<string>() : onlineUserIds),
@@ -4599,6 +4871,14 @@ export function NumioAppShell({
             supportEvent={supportEvent}
             onSupportUnreadCleared={() => setSupportUnreadCount(0)}
             onSupportOpenChange={(open) => {
+              if (supportOpenRef.current !== open) {
+                emitClientActivity({
+                  category: 'support',
+                  action: open ? 'فتح محادثة الدعم الفني' : 'إغلاق محادثة الدعم الفني',
+                  actionEn: open ? 'Opened support chat' : 'Closed support chat',
+                  level: 'info',
+                });
+              }
               supportOpenRef.current = open;
             }}
             onUserUpdated={onUserUpdated}

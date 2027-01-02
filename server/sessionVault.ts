@@ -400,9 +400,11 @@ export function setSessionCookie(
   const name = scope === 'admin' ? ADMIN_COOKIE_NAME : USER_COOKIE_NAME;
   const path = scope === 'admin' ? '/api/admin' : '/';
   const secure = isSecureRequest(req);
+  const safeMaxAge = Math.max(0, Math.floor(maxAgeSeconds));
+  const expiresAt = new Date(Date.now() + safeMaxAge * 1000).toUTCString();
   const attrs = secure
-    ? `HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSeconds}`
-    : `HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
+    ? `HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${safeMaxAge}; Expires=${expiresAt}`
+    : `HttpOnly; SameSite=Lax; Max-Age=${safeMaxAge}; Expires=${expiresAt}`;
 
   res.append('Set-Cookie', `${name}=${encodeURIComponent(rawToken)}; Path=${path}; ${attrs}`);
 }
@@ -411,9 +413,10 @@ export function clearSessionCookie(req: Request, res: Response, scope: SessionSc
   const name = scope === 'admin' ? ADMIN_COOKIE_NAME : USER_COOKIE_NAME;
   const path = scope === 'admin' ? '/api/admin' : '/';
   const secure = isSecureRequest(req);
+  const expired = 'Thu, 01 Jan 1970 00:00:00 GMT';
   const attrs = secure
-    ? 'HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0'
-    : 'HttpOnly; SameSite=Lax; Max-Age=0';
+    ? `HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0; Expires=${expired}`
+    : `HttpOnly; SameSite=Lax; Max-Age=0; Expires=${expired}`;
 
   res.append('Set-Cookie', `${name}=; Path=${path}; ${attrs}`);
 }
