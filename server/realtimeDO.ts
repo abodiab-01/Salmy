@@ -24,6 +24,7 @@ import {
   findUserByNumioNumber,
   getRelatedPeerIdsForUser,
   isBlockedBetween,
+  upsertCallArchiveInPanelTrash,
   type PrivacyBypassSource,
 } from './storageRepo.ts';
 import type { CallMeta, CallStatus, CallType, RealtimeMessagePayload } from './realtimeTypes.ts';
@@ -460,6 +461,47 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
           }
         }
       }
+
+      const usersMap = await fetchUsersMapByIds([call.callerId, call.calleeId]);
+      const callerUser = usersMap.get(call.callerId);
+      const calleeUser = usersMap.get(call.calleeId);
+      const callerNum = callerUser?.numio_number ? String(callerUser.numio_number) : call.callerNumioNumber;
+      const calleeNum = calleeUser?.numio_number ? String(calleeUser.numio_number) : call.calleeNumioNumber;
+      const callerName = callerUser?.display_name ? String(callerUser.display_name).trim() : callerNum;
+      const calleeName = calleeUser?.display_name ? String(calleeUser.display_name).trim() : calleeNum;
+
+      await Promise.all([
+        upsertCallArchiveInPanelTrash({
+          ownerUserId: call.callerId,
+          ownerNumioNumber: callerNum,
+          ownerDisplayName: callerName,
+          title: `مكالمة ${call.callType === 'video' ? 'فيديو' : 'صوتية'} صادرة — ${calleeLabelForCaller}`,
+          peerNumioNumber: call.calleeNumioNumber,
+          peerName: calleeLabelForCaller,
+          callId: logId,
+          callSessionId: call.callId,
+          callType: call.callType,
+          status,
+          direction: 'outgoing',
+          durationSec,
+          createdAt: createdAtIso,
+        }).catch(() => {}),
+        upsertCallArchiveInPanelTrash({
+          ownerUserId: call.calleeId,
+          ownerNumioNumber: calleeNum,
+          ownerDisplayName: calleeName,
+          title: `مكالمة ${call.callType === 'video' ? 'فيديو' : 'صوتية'} واردة — ${callerLabelForCallee}`,
+          peerNumioNumber: call.callerNumioNumber,
+          peerName: callerLabelForCallee,
+          callId: logId,
+          callSessionId: call.callId,
+          callType: call.callType,
+          status,
+          direction: 'incoming',
+          durationSec,
+          createdAt: createdAtIso,
+        }).catch(() => {}),
+      ]);
 
       const callerThreadId = `${call.callerId}-num-${call.calleeNumioNumber}`;
       const calleeThreadId = `${call.calleeId}-num-${call.callerNumioNumber}`;

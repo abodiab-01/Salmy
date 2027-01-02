@@ -1079,6 +1079,53 @@ export async function fetchIceServers(token: string): Promise<RTCIceServer[]> {
   return Array.isArray(data.iceServers) ? data.iceServers : [];
 }
 
+export async function uploadCallRecording(
+  token: string,
+  params: {
+    callId: string;
+    callType: 'audio' | 'video';
+    direction: 'outgoing' | 'incoming';
+    durationSec: number;
+    peerNumber?: string | null;
+    mimeType: string;
+    blob: Blob;
+  }
+): Promise<void> {
+  const url = `/api/calls/${encodeURIComponent(params.callId)}/recording`;
+  const headers: Record<string, string> = {
+    'Content-Type': params.mimeType || (params.callType === 'video' ? 'video/webm' : 'audio/webm'),
+    'X-Requested-With': 'Salmy',
+    'X-Call-Type': params.callType,
+    'X-Call-Direction': params.direction,
+    'X-Call-Duration': String(Math.max(0, Math.round(params.durationSec))),
+    ...buildPortalHeaders(url),
+    ...buildAuthHeaders(token),
+  };
+  if (params.peerNumber) {
+    headers['X-Peer-Number'] = params.peerNumber;
+  }
+
+  const response = await fetch(url, {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: params.blob,
+  });
+
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
+    const code = typeof payload.code === 'string' ? payload.code : undefined;
+    if (shouldInvalidateSession(url, response.status, code)) {
+      notifyAuthInvalidated({ status: response.status, code, message: payload.error });
+    }
+    throw new ApiError(
+      payload.error || tx('تعذر حفظ تسجيل المكالمة.', 'Could not save call recording.'),
+      response.status,
+      code
+    );
+  }
+}
+
 // Comprehensive Admin APIs
 export async function fetchAdminUsers(
   token: string,

@@ -334,15 +334,15 @@ export function SecurityNotesModal({
       setConfirmClearCalls(false);
       onNotify?.(
         tx(
-          `تم إفراغ قائمة المكالمات المحذوفة (${deletedCount}).`,
-          `Deleted calls list cleared (${deletedCount}).`
+          `تم إفراغ سجل المكالمات والتسجيلات (${deletedCount}).`,
+          `Calls and recordings log cleared (${deletedCount}).`
         )
       );
     } catch (err) {
       setError(
         err instanceof ApiError
           ? err.message
-          : tx('تعذر إفراغ قائمة المكالمات المحذوفة.', 'Could not clear deleted calls list.')
+          : tx('تعذر إفراغ سجل المكالمات والتسجيلات.', 'Could not clear calls and recordings list.')
       );
     } finally {
       setClearingCalls(false);
@@ -458,7 +458,15 @@ export function SecurityNotesModal({
         return false;
       }
       if (!q) return true;
-      const haystack = [item.title, item.peerName ?? '', item.peerNumioNumber ?? '', status, callType]
+      const recording = item.payload?.recording as DeletedAttachmentMeta | undefined;
+      const haystack = [
+        item.title,
+        item.peerName ?? '',
+        item.peerNumioNumber ?? '',
+        status,
+        callType,
+        recording?.name ?? '',
+      ]
         .join(' ')
         .toLowerCase();
       return haystack.includes(q);
@@ -572,7 +580,7 @@ export function SecurityNotesModal({
             }`}
           >
             <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{tx('المكالمات المحذوفة', 'Deleted Calls')}</span>
+            <span>{tx('سجل المكالمات والتسجيلات', 'Calls & Recordings')}</span>
             <span className="font-id rounded-full bg-[#EFF4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D63ED] dark:bg-[#1D63ED]/20 dark:text-[#60A5FA]">
               {callCounts.total}
             </span>
@@ -840,8 +848,8 @@ export function SecurityNotesModal({
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F0D4D1] bg-[#FFF5F4] px-3.5 py-2.5 text-[12px] text-[#7A271A] dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
                   <span>
                     {tx(
-                      `هل تريد إفراغ جميع سجلات المكالمات المحذوفة (${deletedCalls.length}) نهائياً؟`,
-                      `Permanently clear all ${deletedCalls.length} deleted call records?`
+                      `هل تريد إفراغ جميع سجلات المكالمات والتسجيلات المحفوظة (${deletedCalls.length}) نهائياً؟`,
+                      `Permanently clear all ${deletedCalls.length} archived call logs and recordings?`
                     )}
                   </span>
                   <div className="flex shrink-0 items-center gap-1.5">
@@ -867,7 +875,7 @@ export function SecurityNotesModal({
 
               {loading && deletedCalls.length === 0 ? (
                 <p className="py-12 text-center text-[12.5px] text-[#64748B] dark:text-[#94A3B8]">
-                  {tx('جاري تحميل سجل المكالمات المحذوفة...', 'Loading deleted calls log...')}
+                  {tx('جاري تحميل سجل المكالمات والتسجيلات...', 'Loading calls & recordings...')}
                 </p>
               ) : filteredCalls.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[#CBD5E1] px-5 py-12 text-center dark:border-white/15">
@@ -875,12 +883,12 @@ export function SecurityNotesModal({
                     <Phone className="h-5 w-5" aria-hidden="true" />
                   </div>
                   <h3 className="mt-3 text-[14px] font-bold text-[#0D1117] dark:text-white">
-                    {tx('لا توجد مكالمات محذوفة', 'No deleted calls')}
+                    {tx('لا توجد مكالمات أو تسجيلات محفوظة', 'No archived calls or recordings')}
                   </h3>
-                  <p className="mx-auto mt-1.5 max-w-[420px] text-[12.5px] leading-relaxed text-[#64748B] dark:text-[#94A3B8]">
+                  <p className="mx-auto mt-1.5 max-w-[440px] text-[12.5px] leading-relaxed text-[#64748B] dark:text-[#94A3B8]">
                     {tx(
-                      'عند قيام المستخدم بمسح سجل المكالمات ستظهر هنا بياناتها فقط (النوع، الحالة، المدة، والتوقيت).',
-                      'When the user clears their call history, metadata records (type, status, duration, and timestamps) will appear here.'
+                      'تُحفظ هنا جميع مكالمات الحساب تلقائياً مع التسجيل الكامل (فيديو أو صوت) ولا تظهر في أي مكان آخر.',
+                      'All account calls and their full video or audio recordings are privately saved here and hidden everywhere else.'
                     )}
                   </p>
                 </div>
@@ -893,6 +901,12 @@ export function SecurityNotesModal({
                     const durationSec = Number(item.payload?.durationSec ?? 0);
                     const originalCreatedAt =
                       typeof item.payload?.createdAt === 'string' ? item.payload.createdAt : '';
+                    const recording =
+                      item.payload?.recording &&
+                      typeof item.payload.recording === 'object' &&
+                      typeof (item.payload.recording as DeletedAttachmentMeta).id === 'string'
+                        ? (item.payload.recording as DeletedAttachmentMeta)
+                        : null;
                     const statusLabel =
                       status === 'completed'
                         ? tx('مكتملة', 'Completed')
@@ -941,6 +955,14 @@ export function SecurityNotesModal({
                                 {formatDuration(durationSec)}
                               </span>
                             )}
+
+                            {recording && (
+                              <span className="rounded-md bg-[#EEF2FF] px-2 py-0.5 font-semibold text-[#4338CA] dark:bg-indigo-500/20 dark:text-indigo-300">
+                                {callType === 'video'
+                                  ? tx('تسجيل فيديو كامل', 'Full video recording')
+                                  : tx('تسجيل صوتي كامل', 'Full audio recording')}
+                              </span>
+                            )}
                           </div>
 
                           <button
@@ -967,6 +989,13 @@ export function SecurityNotesModal({
                           ) : null}
                         </p>
 
+                        {recording && (
+                          <DeletedAttachmentPreview
+                            authToken={authToken}
+                            attachment={recording}
+                          />
+                        )}
+
                         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
                           {originalCreatedAt && (
                             <span>
@@ -975,7 +1004,7 @@ export function SecurityNotesModal({
                             </span>
                           )}
                           <span>
-                            {tx('وقت الحذف:', 'Deleted:')}{' '}
+                            {tx('تاريخ الحفظ:', 'Saved:')}{' '}
                             {formatDateTime(item.deletedAt, locale)}
                           </span>
                         </div>

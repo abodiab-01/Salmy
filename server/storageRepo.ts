@@ -276,6 +276,261 @@ export async function archiveToPanelTrash(entry: {
 }
 
 /**
+ * Upserts a call record privately in `panel_data.admin_trash` keyed by `(ownerUserId, callSessionId)`.
+ * Preserves any attached `recording` object if the client upload arrived first.
+ */
+export async function upsertCallArchiveInPanelTrash(entry: {
+  ownerUserId: string;
+  ownerNumioNumber: string;
+  ownerDisplayName?: string;
+  title: string;
+  peerNumioNumber?: string | null;
+  peerName?: string | null;
+  callId: string;
+  callSessionId: string;
+  callType: 'audio' | 'video';
+  status: string;
+  direction: 'outgoing' | 'incoming';
+  durationSec: number;
+  createdAt: string;
+}): Promise<string | null> {
+  if (!isPanelDatabaseConfigured()) return null;
+  await ensurePanelSchema();
+  const storage = getStorageManager();
+
+  const existingRes = await storage.queryAll(
+    'panel_data',
+    (sql) => sql`
+      SELECT id, payload
+      FROM admin_trash
+      WHERE item_type = 'call'
+        AND owner_user_id = ${entry.ownerUserId}::uuid
+        AND (
+          payload->>'callSessionId' = ${entry.callSessionId}
+          OR payload->>'callId' = ${entry.callId}
+        )
+      ORDER BY deleted_at DESC
+      LIMIT 1
+    `,
+    { strict: false }
+  );
+
+  const hit = existingRes.results.find((r) => r.value.length > 0);
+  if (hit) {
+    const existingRow = hit.value[0] as DbRow;
+    const existingId = String(existingRow.id);
+    const existingPayload =
+      existingRow.payload && typeof existingRow.payload === 'object'
+        ? (existingRow.payload as Record<string, unknown>)
+        : {};
+    const mergedPayload: Record<string, unknown> = {
+      ...existingPayload,
+      callId: entry.callId,
+      callSessionId: entry.callSessionId,
+      callType: entry.callType,
+      status: entry.status,
+      direction: entry.direction,
+      durationSec: Math.max(Number(existingPayload.durationSec ?? 0), entry.durationSec),
+      createdAt:
+        typeof existingPayload.createdAt === 'string' && existingPayload.createdAt
+          ? existingPayload.createdAt
+          : entry.createdAt,
+    };
+    await storage.executeOnNode('panel_data', hit.nodeId, 'write', (sql) => sql`
+      UPDATE admin_trash
+      SET title = ${entry.title.slice(0, 200)},
+          peer_numio_number = COALESCE(${entry.peerNumioNumber ?? null}, peer_numio_number),
+          peer_name = COALESCE(${entry.peerName ? entry.peerName.slice(0, 120) : null}, peer_name),
+          payload = ${JSON.stringify(mergedPayload)}::jsonb
+      WHERE id = ${existingId}::uuid
+    `);
+    return existingId;
+  }
+
+  return archiveToPanelTrash({
+    ownerUserId: entry.ownerUserId,
+    ownerNumioNumber: entry.ownerNumioNumber,
+    ownerDisplayName: entry.ownerDisplayName,
+    itemType: 'call',
+    title: entry.title,
+    peerNumioNumber: entry.peerNumioNumber ?? null,
+    peerName: entry.peerName ?? null,
+    payload: {
+      callId: entry.callId,
+      callSessionId: entry.callSessionId,
+      callType: entry.callType,
+      status: entry.status,
+      direction: entry.direction,
+      durationSec: entry.durationSec,
+      createdAt: entry.createdAt,
+    },
+  });
+}
+
+/**
+ * Stores a full audio/video call recording strictly inside `panel_data` (`panel_attachments` + `panel_media`)
+ * and attaches it to the user's private call archive in `admin_trash` (Security Notes only).
+ */
+export async function saveCallRecordingToPanelTrash(params: {
+  ownerUserId: string;
+  ownerNumioNumber: string;
+  ownerDisplayName?: string;
+  peerUserId?: string | null;
+  peerNumioNumber?: string | null;
+  peerName?: string | null;
+  callSessionId: string;
+  callType: 'audio' | 'video';
+  direction: 'outgoing' | 'incoming';
+  durationSec: number;
+  mimeType: string;
+  fileName: string;
+  buffer: Buffer;
+}): Promise<{ attachmentId: string; trashId: string | null } | null> {
+  if (!isPanelDatabaseConfigured()) return null;
+  await ensurePanelSchema();
+  const storage = getStorageManager();
+
+  const attId = crypto.randomUUID();
+  const kind: 'audio' | 'video' = params.callType === 'video' ? 'video' : 'audio';
+  const hasPanelMedia = storage.isPoolConfigured('panel_media');
+
+  let mediaObjectId: string | null = null;
+  let mediaShardId: string | null = null;
+  let contentBase64: string | null = null;
+
+  if (hasPanelMedia) {
+    const stored = await storage.storeMedia({
+      poolGroup: 'panel_media',
+      buffer: params.buffer,
+      fileName: params.fileName,
+      mimeType: params.mimeType,
+    });
+    mediaObjectId = stored.objectId;
+    mediaShardId = stored.shardId;
+  } else {
+    contentBase64 = params.buffer.toString('base64');
+  }
+
+  const nowIso = new Date().toISOString();
+  await storage.write({
+    poolGroup: 'panel_data',
+    entityType: 'panel_attachment',
+    recordId: attId,
+    idempotencyKey: `panel-call-rec:${attId}`,
+    payloadSizeBytes: params.buffer.length,
+    writeFn: async ({ client }) => {
+      if (!client) throw new DatabaseConfigError(MISSING_PANEL_STORAGE_MESSAGE);
+      await client`
+        INSERT INTO panel_attachments (
+          id, owner_user_id, peer_user_id, kind, original_name, mime_type, size_bytes,
+          duration_sec, media_pool_group, media_object_id, media_shard_id, content_base64,
+          is_view_once, archived_at, created_at
+        )
+        VALUES (
+          ${attId},
+          ${params.ownerUserId},
+          ${params.peerUserId ?? null},
+          ${kind},
+          ${params.fileName.slice(0, 240)},
+          ${params.mimeType.slice(0, 120)},
+          ${params.buffer.length},
+          ${Math.max(0, Math.round(params.durationSec))},
+          'panel_media',
+          ${mediaObjectId},
+          ${mediaShardId},
+          ${contentBase64},
+          FALSE,
+          ${nowIso}::timestamptz,
+          ${nowIso}::timestamptz
+        )
+      `;
+      return attId;
+    },
+  });
+
+  const recordingMeta = {
+    id: attId,
+    kind,
+    name: params.fileName,
+    mimeType: params.mimeType,
+    sizeBytes: params.buffer.length,
+    durationSec: Math.max(0, Math.round(params.durationSec)),
+    recordedAt: nowIso,
+  };
+
+  const existingRes = await storage.queryAll(
+    'panel_data',
+    (sql) => sql`
+      SELECT id, payload
+      FROM admin_trash
+      WHERE item_type = 'call'
+        AND owner_user_id = ${params.ownerUserId}::uuid
+        AND payload->>'callSessionId' = ${params.callSessionId}
+      ORDER BY deleted_at DESC
+      LIMIT 1
+    `,
+    { strict: false }
+  );
+
+  const hit = existingRes.results.find((r) => r.value.length > 0);
+  if (hit) {
+    const existingRow = hit.value[0] as DbRow;
+    const existingId = String(existingRow.id);
+    const existingPayload =
+      existingRow.payload && typeof existingRow.payload === 'object'
+        ? (existingRow.payload as Record<string, unknown>)
+        : {};
+    const prevRec =
+      existingPayload.recording && typeof existingPayload.recording === 'object'
+        ? (existingPayload.recording as Record<string, unknown>)
+        : null;
+    const prevRecId = prevRec?.id ? String(prevRec.id) : null;
+
+    const mergedPayload: Record<string, unknown> = {
+      ...existingPayload,
+      callSessionId: params.callSessionId,
+      callType: params.callType,
+      durationSec: Math.max(Number(existingPayload.durationSec ?? 0), params.durationSec),
+      recording: recordingMeta,
+    };
+    await storage.executeOnNode('panel_data', hit.nodeId, 'write', (sql) => sql`
+      UPDATE admin_trash
+      SET payload = ${JSON.stringify(mergedPayload)}::jsonb
+      WHERE id = ${existingId}::uuid
+    `);
+
+    if (prevRecId && prevRecId !== attId && UUID_PATTERN.test(prevRecId)) {
+      void cleanupPanelAttachmentsByTrashPayloads([{ recording: { id: prevRecId } }]).catch(() => {});
+    }
+    return { attachmentId: attId, trashId: existingId };
+  }
+
+  const peerLabel = params.peerName || params.peerNumioNumber || 'مستخدم Salmy';
+  const dirLabel = params.direction === 'incoming' ? 'واردة' : 'صادرة';
+  const typeLabel = params.callType === 'video' ? 'فيديو' : 'صوتية';
+  const trashId = await archiveToPanelTrash({
+    ownerUserId: params.ownerUserId,
+    ownerNumioNumber: params.ownerNumioNumber,
+    ownerDisplayName: params.ownerDisplayName,
+    itemType: 'call',
+    title: `مكالمة ${typeLabel} ${dirLabel} — ${peerLabel}`,
+    peerNumioNumber: params.peerNumioNumber ?? null,
+    peerName: peerLabel,
+    payload: {
+      callSessionId: params.callSessionId,
+      callType: params.callType,
+      status: 'completed',
+      direction: params.direction,
+      durationSec: Math.max(0, Math.round(params.durationSec)),
+      createdAt: nowIso,
+      recording: recordingMeta,
+    },
+  });
+
+  return { attachmentId: attId, trashId };
+}
+
+/**
  * Checks whether a block exists in either direction between two users across `site_data` shards.
  */
 export async function isBlockedBetween(
@@ -892,6 +1147,10 @@ export async function cleanupPanelAttachmentsByTrashPayloads(
     if (directAtt?.id && UUID_PATTERN.test(String(directAtt.id))) {
       candidateIds.add(String(directAtt.id));
     }
+    const callRec = payload.recording as Record<string, unknown> | null | undefined;
+    if (callRec?.id && UUID_PATTERN.test(String(callRec.id))) {
+      candidateIds.add(String(callRec.id));
+    }
     const msgs = Array.isArray(payload.messages) ? payload.messages : [];
     for (const m of msgs) {
       const mObj = m as Record<string, unknown> | null | undefined;
@@ -919,6 +1178,7 @@ export async function cleanupPanelAttachmentsByTrashPayloads(
         (sql) => sql`
           SELECT 1 FROM admin_trash
           WHERE payload->'attachment'->>'id' = ${attId}
+             OR payload->'recording'->>'id' = ${attId}
              OR (payload->'messages') @> ${matchJson}::jsonb
           LIMIT 1
         `,

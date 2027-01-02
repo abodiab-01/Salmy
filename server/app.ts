@@ -97,6 +97,7 @@ import {
   migrateSiteMediaToPanelIfNeeded,
   moveAttachmentsToPanelIfUnreferenced,
   normalizeVipTier,
+  saveCallRecordingToPanelTrash,
   type DbRow,
   type VipTier,
 } from './storageRepo.ts';
@@ -1069,7 +1070,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       realtime.scheduleBackground(safe);
     }
   };
-  // Allow larger JSON body strictly for attachment, feed media & avatar upload routes
+  // Allow larger body strictly for call recordings, attachment, feed media & avatar upload routes
+  app.use('/api/calls/:callId/recording', express.raw({ type: '*/*', limit: '100mb' }));
   app.use('/api/threads/:threadId/attachments', express.json({ limit: '10mb' }));
   app.use('/api/feed/posts', express.json({ limit: '10mb' }));
   app.use('/api/auth/avatar', express.json({ limit: '5mb' }));
@@ -1327,7 +1329,32 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         .filter(Boolean);
       const usersMap = await fetchUsersMapByIds(peerIds);
 
+      let alreadyArchivedCallIds = new Set<string>();
+      if (isPanelDatabaseConfigured() && existingCalls.length > 0) {
+        await ensurePanelSchema();
+        const callIds = existingCalls.map(({ row }) => String(row.id));
+        const existingTrashRes = await storage.queryAll(
+          'panel_data',
+          (sql) => sql`
+            SELECT payload->>'callId' AS call_id
+            FROM admin_trash
+            WHERE item_type = 'call'
+              AND owner_user_id = ${userId}::uuid
+              AND payload->>'callId' = ANY(${callIds}::text[])
+          `,
+          { strict: false }
+        );
+        alreadyArchivedCallIds = new Set(
+          existingTrashRes.results
+            .flatMap((r) => r.value)
+            .map((r) => String(r.call_id ?? ''))
+            .filter(Boolean)
+        );
+      }
+
       for (const { row } of existingCalls) {
+        const callIdStr = String(row.id);
+        if (alreadyArchivedCallIds.has(callIdStr)) continue;
         const callerId = row.caller_user_id ? String(row.caller_user_id) : '';
         const calleeId = row.callee_user_id ? String(row.callee_user_id) : '';
         const isOutgoing = callerId === userId;
@@ -1350,7 +1377,7 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           peerNumioNumber,
           peerName,
           payload: {
-            callId: String(row.id),
+            callId: callIdStr,
             callType,
             status,
             direction,
@@ -1383,6 +1410,137 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       res.json({ ok: true });
     } catch (err) {
       handleDbError(res, err, 'تعذر مسح سجل المكالمات.');
+    }
+  });
+
+  // Privately archive full audio/video call recording into panel_data/panel_media (Security Notes only)
+  app.post('/api/calls/:callId/recording', requireAuth, async (req: Request, res: Response) => {
+    const callId = String(req.params.callId ?? '').trim();
+    if (!UUID_REGEX.test(callId)) {
+      res.status(400).json({ error: 'معرّف المكالمة غير صالح.' });
+      return;
+    }
+
+    const buffer = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!buffer || buffer.length < 16 || buffer.length > 100 * 1024 * 1024) {
+      res.status(400).json({ error: 'بيانات التسجيل غير صالحة.' });
+      return;
+    }
+
+    const callType: 'audio' | 'video' =
+      String(req.headers['x-call-type'] ?? '').toLowerCase() === 'video' ? 'video' : 'audio';
+    const direction: 'outgoing' | 'incoming' =
+      String(req.headers['x-call-direction'] ?? '').toLowerCase() === 'incoming'
+        ? 'incoming'
+        : 'outgoing';
+    const rawDuration = Number(req.headers['x-call-duration'] ?? 0);
+    const durationSec = Number.isFinite(rawDuration) && rawDuration > 0 ? Math.round(rawDuration) : 0;
+    const rawContentType = String(req.headers['content-type'] ?? '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+
+    const isWebm =
+      buffer.length >= 4 &&
+      buffer[0] === 0x1a &&
+      buffer[1] === 0x45 &&
+      buffer[2] === 0xdf &&
+      buffer[3] === 0xa3;
+    const isOgg = buffer.length >= 4 && buffer.subarray(0, 4).toString('ascii') === 'OggS';
+    const isMp4 = buffer.length >= 12 && buffer.subarray(4, 8).toString('ascii') === 'ftyp';
+    const isWav =
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WAVE';
+    const isMp3 =
+      buffer.length >= 3 &&
+      (buffer.subarray(0, 3).toString('ascii') === 'ID3' ||
+        (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0));
+    const isAac =
+      buffer.length >= 4 &&
+      (isMp4 || (buffer[0] === 0xff && (buffer[1] & 0xf6) === 0xf0));
+
+    let canonicalMime = '';
+    let ext = callType === 'video' ? 'webm' : 'webm';
+    if (isWebm) {
+      canonicalMime = callType === 'video' ? 'video/webm' : 'audio/webm';
+      ext = 'webm';
+    } else if (isMp4) {
+      canonicalMime = callType === 'video' ? 'video/mp4' : 'audio/mp4';
+      ext = callType === 'video' ? 'mp4' : 'm4a';
+    } else if (isOgg && callType === 'audio') {
+      canonicalMime = 'audio/ogg';
+      ext = 'ogg';
+    } else if (isWav && callType === 'audio') {
+      canonicalMime = 'audio/wav';
+      ext = 'wav';
+    } else if (isMp3 && callType === 'audio') {
+      canonicalMime = 'audio/mpeg';
+      ext = 'mp3';
+    } else if (isAac && callType === 'audio') {
+      canonicalMime = 'audio/aac';
+      ext = 'aac';
+    } else if (
+      rawContentType === 'video/webm' ||
+      rawContentType === 'video/mp4' ||
+      rawContentType === 'audio/webm' ||
+      rawContentType === 'audio/ogg' ||
+      rawContentType === 'audio/mp4'
+    ) {
+      canonicalMime = rawContentType;
+      ext = rawContentType.includes('mp4') ? (callType === 'video' ? 'mp4' : 'm4a') : rawContentType.includes('ogg') ? 'ogg' : 'webm';
+    } else {
+      res.status(400).json({ error: 'صيغة تسجيل المكالمة غير مدعومة.' });
+      return;
+    }
+
+    if (!isPanelDatabaseConfigured()) {
+      res.status(503).json({ error: getStorageUnavailableMessage('panel_data') });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      await ensurePanelSchema();
+      const rawPeerNumber = String(req.headers['x-peer-number'] ?? '');
+      const cleanPeerNumber = normalizeNumioNumber(rawPeerNumber) || null;
+      let peerUserId: string | null = null;
+      let peerName: string | null = null;
+      if (cleanPeerNumber) {
+        const [peerFound, contactsMap] = await Promise.all([
+          findUserByNumioNumber(cleanPeerNumber),
+          fetchUserContactsMap(req.user!.id),
+        ]);
+        if (peerFound) {
+          peerUserId = String(peerFound.row.id);
+        }
+        const nick = contactsMap.get(cleanPeerNumber) ?? '';
+        const peerDisplay = peerFound?.row.display_name
+          ? String(peerFound.row.display_name).trim()
+          : '';
+        peerName = nick || peerDisplay || cleanPeerNumber;
+      }
+
+      const fileName = `call-${callType}-${callId.slice(0, 8)}.${ext}`;
+      await saveCallRecordingToPanelTrash({
+        ownerUserId: req.user!.id,
+        ownerNumioNumber: req.user!.numioNumber,
+        ownerDisplayName: req.user!.displayName || req.user!.numioNumber,
+        peerUserId,
+        peerNumioNumber: cleanPeerNumber,
+        peerName,
+        callSessionId: callId,
+        callType,
+        direction,
+        durationSec,
+        mimeType: canonicalMime,
+        fileName,
+        buffer,
+      });
+
+      res.status(201).json({ ok: true });
+    } catch (err) {
+      handleDbError(res, err, 'تعذر حفظ تسجيل المكالمة.');
     }
   });
 
@@ -6146,57 +6304,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
   });
 
-  app.get('/api/admin/calls', requireAdmin, async (_req: Request, res: Response) => {
-    try {
-      await ensureSchema();
-      const storage = getStorageManager();
-      const { results } = await storage.queryAll(
-        'site_data',
-        (sql) => sql`
-          SELECT id, caller_user_id, callee_user_id, call_type, status, duration_sec, created_at
-          FROM call_logs
-          ORDER BY created_at DESC
-          LIMIT 80
-        `,
-        { strict: false }
-      );
-      const rawRows: DbRow[] = [];
-      const seen = new Set<string>();
-      for (const rs of results) {
-        for (const r of rs.value) {
-          const id = String(r.id);
-          if (seen.has(id)) continue;
-          seen.add(id);
-          rawRows.push(r as DbRow);
-        }
-      }
-      rawRows.sort(
-        (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime()
-      );
-      const userIds: string[] = [];
-      for (const r of rawRows) {
-        if (r.caller_user_id) userIds.push(String(r.caller_user_id));
-        if (r.callee_user_id) userIds.push(String(r.callee_user_id));
-      }
-      const usersMap = await fetchUsersMapByIds(userIds);
-      res.json({
-        calls: rawRows.slice(0, 80).map((r) => {
-          const caller = r.caller_user_id ? usersMap.get(String(r.caller_user_id)) : undefined;
-          const callee = r.callee_user_id ? usersMap.get(String(r.callee_user_id)) : undefined;
-          return {
-            id: String(r.id),
-            callType: String(r.call_type),
-            status: String(r.status),
-            durationSec: Number(r.duration_sec ?? 0),
-            callerNumber: caller?.numio_number ? String(caller.numio_number) : '—',
-            calleeNumber: callee?.numio_number ? String(callee.numio_number) : '—',
-            createdAt: String(r.created_at),
-          };
-        }),
-      });
-    } catch (err) {
-      handleDbError(res, err, 'تعذر تحميل سجل المكالمات.');
-    }
+  // Private call data & recordings are strictly confined to each user's Security Notes (/api/admin/trash?type=call)
+  app.get('/api/admin/calls', requireAdmin, (_req: Request, res: Response) => {
+    res.json({ calls: [] });
   });
 
   app.get('/api/admin/sessions', requireAdmin, async (req: Request, res: Response) => {

@@ -69,8 +69,10 @@ import {
   startChatWithContact,
   startOrResolveDirectThread,
   unblockUser,
+  uploadCallRecording,
   uploadThreadAttachment,
 } from '../lib/api';
+import { ActiveCallRecorder } from '../lib/callRecorder';
 import { toEnglishDigits } from '../lib/digits';
 import {
   playCallConnected,
@@ -484,6 +486,10 @@ export function NumioAppShell({
   const rtcConfigRef = useRef<RTCConfiguration>(RTC_CONFIG);
   const iceServersLoadedRef = useRef(false);
   const iceServersPromiseRef = useRef<Promise<void> | null>(null);
+  const callRecorderRef = useRef<{ callId: string; recorder: ActiveCallRecorder } | null>(null);
+  const uploadedCallIdsRef = useRef<Set<string>>(new Set());
+  const onExitPortalRef = useRef(Boolean(onExitPortal));
+  onExitPortalRef.current = Boolean(onExitPortal);
 
   const ensureIceServersLoaded = useCallback(async (timeoutMs = 2500): Promise<void> => {
     if (iceServersLoadedRef.current) return;
@@ -575,7 +581,54 @@ export function NumioAppShell({
     }, 1000);
   };
 
+  const finalizeCallRecording = useCallback(
+    (snapshot?: ActiveCallSession | null) => {
+      const active = callRecorderRef.current;
+      if (!active) return;
+      callRecorderRef.current = null;
+      const { callId, recorder } = active;
+      if (uploadedCallIdsRef.current.has(callId)) {
+        void recorder.stop();
+        return;
+      }
+      uploadedCallIdsRef.current.add(callId);
+
+      const sess =
+        snapshot && snapshot.callId === callId
+          ? snapshot
+          : callSessionRef.current?.callId === callId
+            ? callSessionRef.current
+            : null;
+      const callType: 'audio' | 'video' = sess?.callType === 'video' ? 'video' : 'audio';
+      const direction: 'outgoing' | 'incoming' =
+        sess?.direction === 'incoming' ? 'incoming' : 'outgoing';
+      const peerNumber = sess?.peerNumber ?? null;
+      const sessDuration = sess?.durationSec ?? 0;
+
+      void recorder
+        .stop()
+        .then((recorded) => {
+          if (!recorded) return;
+          return uploadCallRecording(token, {
+            callId,
+            callType,
+            direction,
+            durationSec: Math.max(sessDuration, recorded.durationSec),
+            peerNumber,
+            mimeType: recorded.mimeType,
+            blob: recorded.blob,
+          });
+        })
+        .catch(() => {});
+    },
+    [token]
+  );
+
+  const finalizeCallRecordingRef = useRef(finalizeCallRecording);
+  finalizeCallRecordingRef.current = finalizeCallRecording;
+
   const cleanupMediaAndRtc = useCallback(() => {
+    finalizeCallRecordingRef.current(callSessionRef.current);
     stopCallTones();
     stopCallDurationTimer();
     pendingCandidatesRef.current = [];
@@ -915,6 +968,9 @@ export function NumioAppShell({
       const hasLiveVideo = remoteStream
         .getVideoTracks()
         .some((t) => t.readyState === 'live' && t.enabled);
+      if (callRecorderRef.current?.callId === callId) {
+        callRecorderRef.current.recorder.updateStreams(localStreamRef.current, remoteStream);
+      }
       setCallSession((prev) => {
         if (!prev || prev.callId !== callId) return prev;
         return {
@@ -1031,6 +1087,14 @@ export function NumioAppShell({
         playCallConnected();
         startCallDurationTimer();
         startQualityMonitor();
+        if (!onExitPortalRef.current && (!callRecorderRef.current || callRecorderRef.current.callId !== callId)) {
+          const sess = callSessionRef.current;
+          const cType: 'audio' | 'video' = sess?.callId === callId && sess.callType === 'video' ? 'video' : 'audio';
+          const recorder = new ActiveCallRecorder(cType);
+          if (recorder.start(localStreamRef.current, remoteStream)) {
+            callRecorderRef.current = { callId, recorder };
+          }
+        }
       }
       syncRemoteState(true);
     };
@@ -1987,6 +2051,7 @@ export function NumioAppShell({
       });
     };
     const onPageHide = () => {
+      finalizeCallRecordingRef.current(callSessionRef.current);
       emitClientActivity({
         category: 'connection',
         action: 'مغادرة الصفحة أو إغلاق التبويب',
@@ -2360,6 +2425,9 @@ export function NumioAppShell({
       }
       oldStream.addTrack(newTrack);
       newTrack.enabled = !current.cameraOff;
+      if (callRecorderRef.current?.callId === current.callId) {
+        callRecorderRef.current.recorder.updateStreams(oldStream, remoteStreamRef.current);
+      }
 
       setCallSession((prev) =>
         prev && prev.callId === current.callId
