@@ -1502,10 +1502,6 @@ export function NumioAppShell({
         setSupportUnreadCount(0);
       }
     },
-    onAccountFeaturesChanged: ({ isVip }) => {
-      onUserUpdated({ ...user, isVip });
-      requestPresenceSyncRef.current();
-    },
     onSessionRevoked: (reason) => {
       if (onExitPortal) return;
       notifyAuthInvalidated({
@@ -1782,26 +1778,14 @@ export function NumioAppShell({
     };
   }, [connected, onExitPortal, emitClientActivity]);
 
-  const effectiveOnlineUserIds = useMemo(
-    () => (user.whoCanSeeOnline === 'nobody' && !user.isVip ? new Set<string>() : onlineUserIds),
-    [user.whoCanSeeOnline, user.isVip, onlineUserIds]
-  );
-  const effectiveTypingUserIds = useMemo(
-    () => (user.whoCanSeeTyping === 'nobody' && !user.isVip ? new Set<string>() : typingUserIds),
-    [user.whoCanSeeTyping, user.isVip, typingUserIds]
-  );
-  const effectiveLastSeenMap = useMemo(
-    () =>
-      (user.whoCanSeeOnline === 'nobody' || user.whoCanSeeLastSeen === 'nobody') && !user.isVip
-        ? ({} as Record<string, string>)
-        : lastSeenMap,
-    [user.whoCanSeeOnline, user.whoCanSeeLastSeen, user.isVip, lastSeenMap]
-  );
+  const effectiveOnlineUserIds = onlineUserIds;
+  const effectiveTypingUserIds = typingUserIds;
+  const effectiveLastSeenMap = lastSeenMap;
 
   useEffect(() => {
     if (!connected) return;
     requestPresenceSyncRef.current();
-  }, [connected, user.whoCanSeeOnline, user.whoCanSeeLastSeen, user.whoCanSeeTyping, user.isVip]);
+  }, [connected, user.whoCanSeeOnline, user.whoCanSeeLastSeen, user.whoCanSeeTyping]);
 
   useEffect(() => {
     const id = window.setInterval(() => {

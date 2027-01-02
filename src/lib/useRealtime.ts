@@ -124,7 +124,6 @@ interface UseRealtimeOptions {
   onGroupUpdated?: (event: { groupId: string }) => void;
   onViewOnceOpened?: (event: { attachmentId: string; openedAt: string }) => void;
   onSupportEvent?: (event: RealtimeSupportEvent) => void;
-  onAccountFeaturesChanged?: (event: { isVip: boolean }) => void;
   onSessionRevoked?: (reason: 'deleted' | 'banned' | 'revoked') => void;
   onAdminActivityMessage?: (msg: AdminActivityMessage) => void;
 }
@@ -144,7 +143,6 @@ export function useRealtime({
   onGroupUpdated,
   onViewOnceOpened,
   onSupportEvent,
-  onAccountFeaturesChanged,
   onSessionRevoked,
   onAdminActivityMessage,
 }: UseRealtimeOptions) {
@@ -168,7 +166,6 @@ export function useRealtime({
     onGroupUpdated,
     onViewOnceOpened,
     onSupportEvent,
-    onAccountFeaturesChanged,
     onSessionRevoked,
     onAdminActivityMessage,
   });
@@ -185,7 +182,6 @@ export function useRealtime({
     onGroupUpdated,
     onViewOnceOpened,
     onSupportEvent,
-    onAccountFeaturesChanged,
     onSessionRevoked,
     onAdminActivityMessage,
   };
@@ -290,13 +286,6 @@ export function useRealtime({
         if (type === 'presence:refresh_required') {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'presence:sync' }));
-          }
-          return;
-        }
-
-        if (type === 'account:features_updated') {
-          if (typeof data.isVip === 'boolean') {
-            callbacksRef.current.onAccountFeaturesChanged?.({ isVip: data.isVip });
           }
           return;
         }

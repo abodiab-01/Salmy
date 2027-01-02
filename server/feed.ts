@@ -117,8 +117,8 @@ function resolveAuthorInfo(
       : numioNumber || 'مستخدم';
 
   const avatarPrivacy =
-    u?.who_can_see_avatar === 'nobody' || u?.who_can_see_avatar === 'contacts'
-      ? u.who_can_see_avatar
+    u?.who_can_see_avatar === 'contacts' || u?.who_can_see_avatar === 'nobody'
+      ? 'contacts'
       : 'everyone';
   const canSeeAvatar =
     isMe ||

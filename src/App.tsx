@@ -248,8 +248,22 @@ export default function App() {
   // Wait briefly for server HttpOnly session restore to avoid flashing the landing page
   if (restoringSession) {
     return (
-      <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[#080B12] text-white">
+      <div
+        role="status"
+        aria-label={tx('جاري التحقق من الجلسة', 'Checking session')}
+        className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[#080B12] text-white"
+      >
         <NumioLogo variant="light" />
+        <div
+          dir="ltr"
+          aria-hidden="true"
+          className="mt-6 flex items-center justify-center gap-2"
+        >
+          <span className="h-2 w-2 rounded-full bg-[#3B82F6] animate-session-dot [animation-delay:0ms]" />
+          <span className="h-2 w-2 rounded-full bg-[#3B82F6] animate-session-dot [animation-delay:140ms]" />
+          <span className="h-2 w-2 rounded-full bg-[#3B82F6] animate-session-dot [animation-delay:280ms]" />
+          <span className="h-2 w-2 rounded-full bg-[#3B82F6] animate-session-dot [animation-delay:420ms]" />
+        </div>
       </div>
     );
   }

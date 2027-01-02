@@ -135,7 +135,7 @@ export interface ApiContact {
 
 export type PrivacyAudience = 'nobody' | 'contacts' | 'everyone';
 export type CallPrivacySetting = PrivacyAudience;
-export type AvatarPrivacySetting = PrivacyAudience;
+export type AvatarPrivacySetting = 'contacts' | 'everyone';
 export type OnlinePrivacySetting = PrivacyAudience;
 export type LastSeenPrivacySetting = PrivacyAudience;
 export type TypingPrivacySetting = PrivacyAudience;
@@ -157,7 +157,6 @@ export interface ApiUser {
   avatarUrl?: string | null;
   isNamedAccount?: boolean;
   isVerified?: boolean;
-  isVip?: boolean;
   isAdmin?: boolean;
 }
 

@@ -174,7 +174,7 @@ const updateAccountSchema = z
       .max(120)
       .optional(),
     whoCanCall: z.enum(['nobody', 'contacts', 'everyone']).optional(),
-    whoCanSeeAvatar: z.enum(['nobody', 'contacts', 'everyone']).optional(),
+    whoCanSeeAvatar: z.enum(['contacts', 'everyone']).optional(),
     whoCanSeeOnline: z.enum(['nobody', 'contacts', 'everyone']).optional(),
     whoCanSeeLastSeen: z.enum(['nobody', 'contacts', 'everyone']).optional(),
     whoCanSeeTyping: z.enum(['nobody', 'contacts', 'everyone']).optional(),
@@ -550,8 +550,6 @@ async function resolveVisibleAvatarUrlMap(
     const privacy = normalizeAvatarPrivacy(row.who_can_see_avatar);
     if (privacy === 'everyone') {
       result.set(id, url);
-    } else if (privacy === 'nobody') {
-      result.set(id, null);
     } else {
       contactsCheckIds.push(id);
     }
@@ -602,7 +600,6 @@ async function canViewerSeeUserAvatar(
   if (targetId === viewerUserId) return true;
   const privacy = normalizeAvatarPrivacy(targetRow.who_can_see_avatar);
   if (privacy === 'everyone') return true;
-  if (privacy === 'nobody') return false;
   if (!viewerNumioNumber) return false;
 
   const storage = getStorageManager();
@@ -1465,7 +1462,6 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           whoCanSeeTyping: 'everyone',
           whoCanSeeFeed: 'everyone',
           avatarUrl: null,
-          isVip: false,
           isAdmin: isAdminNumber(numioNumber),
         },
       });
@@ -1572,7 +1568,6 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
           isNamedAccount: Boolean(userRow.is_named_account),
           isVerified: Boolean(userRow.is_verified),
-          isVip: Boolean(userRow.is_vip),
           isAdmin: isAdminNumber(String(userRow.numio_number)),
         },
       });
@@ -1667,6 +1662,8 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
       );
       if (presencePrivacyChanged) {
         const typingChanged = Boolean(parsed.data.whoCanSeeTyping);
+        const viewerIsVip = Boolean(row.is_vip);
+        const clearViewerTyping = parsed.data.whoCanSeeTyping === 'nobody' && !viewerIsVip;
         runInBackground(
           (async () => {
             const peerIds = await getRelatedPeerIdsForUser(userId);
@@ -1676,6 +1673,13 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
                 realtime.sendToUser(peerId, {
                   type: 'typing:update',
                   fromUserId: userId,
+                  typing: false,
+                });
+              }
+              if (clearViewerTyping) {
+                realtime.sendToUser(userId, {
+                  type: 'typing:update',
+                  fromUserId: peerId,
                   typing: false,
                 });
               }
@@ -1702,7 +1706,6 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
-          isVip: Boolean(row.is_vip),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -1792,7 +1795,6 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
-          isVip: Boolean(row.is_vip),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -1846,7 +1848,6 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           avatarUrl: null,
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
-          isVip: Boolean(row.is_vip),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -1999,7 +2000,6 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
-          isVip: Boolean(row.is_vip),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -2058,7 +2058,6 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           avatarUrl: buildAvatarUrl(String(row.id), row.avatar_version),
           isNamedAccount: Boolean(row.is_named_account),
           isVerified: Boolean(row.is_verified),
-          isVip: Boolean(row.is_vip),
           isAdmin: isAdminNumber(String(row.numio_number)),
         },
       });
@@ -5352,10 +5351,6 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
           `);
           runInBackground(
             (async () => {
-              realtime.sendToUser(userId, {
-                type: 'account:features_updated',
-                isVip: effectiveIsVip,
-              });
               realtime.sendToUser(userId, { type: 'presence:refresh_required' });
               if (!effectiveIsVip) {
                 const peerIds = await getRelatedPeerIdsForUser(userId);

@@ -32,7 +32,7 @@ const MAX_ACTIVE_SESSIONS_PER_USER = 25;
 
 export type PrivacyAudience = 'nobody' | 'contacts' | 'everyone';
 export type CallPrivacySetting = PrivacyAudience;
-export type AvatarPrivacySetting = PrivacyAudience;
+export type AvatarPrivacySetting = 'contacts' | 'everyone';
 export type OnlinePrivacySetting = PrivacyAudience;
 export type LastSeenPrivacySetting = PrivacyAudience;
 export type TypingPrivacySetting = PrivacyAudience;
@@ -53,7 +53,8 @@ export function normalizeCallPrivacy(value: unknown): CallPrivacySetting {
 }
 
 export function normalizeAvatarPrivacy(value: unknown): AvatarPrivacySetting {
-  return normalizePrivacyAudience(value, 'everyone');
+  if (value === 'contacts' || value === 'nobody') return 'contacts';
+  return 'everyone';
 }
 
 /**
@@ -97,7 +98,6 @@ export interface AuthenticatedUser {
   avatarUrl: string | null;
   isNamedAccount?: boolean;
   isVerified?: boolean;
-  isVip?: boolean;
   isAdmin: boolean;
 }
 
@@ -320,7 +320,6 @@ export function mapUserRowToAuthenticatedUser(
     avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
     isNamedAccount: Boolean(userRow.is_named_account),
     isVerified: Boolean(userRow.is_verified),
-    isVip: Boolean(userRow.is_vip),
     isAdmin: isAdminNumber(numioNumber),
   };
 }
@@ -544,7 +543,6 @@ export async function authenticateSessionToken(
       avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
       isNamedAccount: Boolean(userRow.is_named_account),
       isVerified: Boolean(userRow.is_verified),
-      isVip: Boolean(userRow.is_vip),
       isAdmin: isAdminNumber(String(userRow.numio_number ?? '')),
     },
     sessionId,

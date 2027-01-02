@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   Check,
   Clock,
-  Crown,
   Eye,
   EyeOff,
   Globe,
@@ -307,20 +306,16 @@ const PRIVACY_CONFIGS: ReadonlyArray<PrivacyConfig> = [
     titleEn: 'Who can see my profile photo',
     subtitleAr: 'تحديد من تظهر له صورتك الشخصية في الدردشات وجهات الاتصال',
     subtitleEn: 'Choose who can see your avatar in chats and contacts',
+    reciprocalNoteAr:
+      'لا يخضع هذا الخيار لمبدأ المعاملة بالمثل: اختيارك يحدد فقط من يرى صورتك الشخصية ولا يؤثر على رؤيتك لصور الآخرين.',
+    reciprocalNoteEn:
+      'No reciprocal rule applies here: your choice only controls who sees your photo and does not affect seeing others’ photos.',
     savedAr: 'تم حفظ خصوصية الصورة الشخصية.',
     savedEn: 'Profile photo privacy saved.',
     notifyAr: 'تم تحديث خصوصية الصورة الشخصية',
     notifyEn: 'Profile photo privacy updated',
     defaultValue: 'everyone',
     options: [
-      {
-        value: 'nobody',
-        label: 'لا أحد',
-        labelEn: 'Nobody',
-        description: 'إخفاء صورتك عن الجميع',
-        descriptionEn: 'Hide your photo from others',
-        icon: EyeOff,
-      },
       {
         value: 'contacts',
         label: 'جهات اتصالي',
@@ -331,10 +326,10 @@ const PRIVACY_CONFIGS: ReadonlyArray<PrivacyConfig> = [
       },
       {
         value: 'everyone',
-        label: 'الجميع',
-        labelEn: 'Everyone',
-        description: 'أي مستخدم في Salmy',
-        descriptionEn: 'Any Salmy user',
+        label: 'عامة لأي مستخدم',
+        labelEn: 'Public to everyone',
+        description: 'تظهر لأي مستخدم في Salmy',
+        descriptionEn: 'Visible to any Salmy user',
         icon: Globe,
       },
     ],
@@ -410,31 +405,11 @@ export function PrivacySection({
         </div>
       </div>
 
-      {user.isVip && (
-        <div className="bg-[#FFFBEB] px-4 py-3.5 sm:px-5 dark:bg-[#F59E0B]/10">
-          <div className="flex items-start gap-2.5">
-            <Crown
-              className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706] dark:text-[#FBBF24]"
-              aria-hidden="true"
-            />
-            <div className="min-w-0 text-[12px] leading-relaxed text-[#92400E] dark:text-[#FDE68A]">
-              <p className="font-semibold">
-                {tx('مزايا VIP مفعّلة في حسابك', 'VIP features are active on your account')}
-              </p>
-              <p className="mt-1 opacity-90">
-                {tx(
-                  'يمكنك رؤية حالة «متصل الآن» و«آخر ظهور» و«يكتب الآن...» لدى الآخرين حتى لو كانت خصوصيتهم مضبوطة على «لا أحد»، بينما تبقى خصوصيتك محمية أمام الحسابات العادية.',
-                  'You can view others’ online status, last seen, and typing indicator even when their privacy is set to Nobody, while your own privacy remains protected from non-VIP accounts.'
-                )}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
       {PRIVACY_CONFIGS.map((config) => {
         const HeaderIcon = config.icon;
-        const currentValue = resolveSetting(user[config.key], config.defaultValue);
+        const rawCurrent = resolveSetting(user[config.key], config.defaultValue);
+        const currentValue =
+          config.key === 'whoCanSeeAvatar' && rawCurrent === 'nobody' ? 'contacts' : rawCurrent;
         const isSaving = savingKey === config.key;
         const errText = errors[config.key];
         const savedText = savedMessages[config.key];
@@ -468,7 +443,9 @@ export function PrivacySection({
             <div
               role="radiogroup"
               aria-label={isEn ? config.titleEn : config.titleAr}
-              className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3"
+              className={`mt-3 grid grid-cols-1 gap-2 ${
+                config.options.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+              }`}
             >
               {config.options.map((option) => {
                 const Icon = option.icon;

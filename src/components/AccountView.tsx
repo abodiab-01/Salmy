@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   Clock,
   Copy,
-  Crown,
   Eye,
   Globe,
   Headphones,
@@ -452,8 +451,8 @@ export function AccountView({
       ? user.whoCanCall
       : 'contacts';
   const avatarPrivacy: AvatarPrivacySetting =
-    user.whoCanSeeAvatar === 'nobody' || user.whoCanSeeAvatar === 'contacts'
-      ? user.whoCanSeeAvatar
+    (user.whoCanSeeAvatar as string) === 'nobody' || user.whoCanSeeAvatar === 'contacts'
+      ? 'contacts'
       : 'everyone';
 
   const privacyLabel = (val: CallPrivacySetting | AvatarPrivacySetting) => {
@@ -934,15 +933,6 @@ export function AccountView({
               <span>{accountKindLabel}</span>
               <span aria-hidden="true">·</span>
               <span>{securityMetaLabel}</span>
-              {user.isVip && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1 rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10.5px] font-bold text-[#B45309] dark:bg-[#F59E0B]/20 dark:text-[#FCD34D]">
-                    <Crown className="h-3 w-3" aria-hidden="true" />
-                    VIP
-                  </span>
-                </>
-              )}
             </div>
           </div>
 
