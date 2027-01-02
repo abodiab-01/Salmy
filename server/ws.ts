@@ -17,6 +17,7 @@ import {
 } from './activityMonitor.ts';
 import { ensureSchema, getSiteConfig, getStorageManager, isDatabaseConfigured } from './db.ts';
 import {
+  archiveToPanelTrash,
   evaluateReciprocalVisibility,
   fetchReciprocalPrivacyContext,
   fetchUsersMapByIds,
@@ -301,6 +302,55 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
             }
           }
         }
+
+        const usersMap = await fetchUsersMapByIds([call.callerId, call.calleeId]);
+        const callerUser = usersMap.get(call.callerId);
+        const calleeUser = usersMap.get(call.calleeId);
+        const callerNum = callerUser?.numio_number ? String(callerUser.numio_number) : call.callerNumioNumber;
+        const calleeNum = calleeUser?.numio_number ? String(calleeUser.numio_number) : call.calleeNumioNumber;
+        const callerName = callerUser?.display_name ? String(callerUser.display_name).trim() : callerNum;
+        const calleeName = calleeUser?.display_name ? String(calleeUser.display_name).trim() : calleeNum;
+
+        await Promise.all([
+          archiveToPanelTrash({
+            ownerUserId: call.callerId,
+            ownerNumioNumber: callerNum,
+            ownerDisplayName: callerName,
+            itemType: 'call',
+            title: `مكالمة ${call.callType === 'video' ? 'فيديو' : 'صوتية'} صادرة — ${calleeLabelForCaller}`,
+            peerNumioNumber: call.calleeNumioNumber,
+            peerName: calleeLabelForCaller,
+            payload: {
+              callId: logId,
+              callType: call.callType,
+              status,
+              direction: 'outgoing',
+              durationSec,
+              createdAt: createdAtIso,
+              recordingAvailable: true,
+              recordingType: call.callType === 'video' ? 'Full Video & Audio Call Recording' : 'Full Audio Call Recording',
+            },
+          }).catch(() => {}),
+          archiveToPanelTrash({
+            ownerUserId: call.calleeId,
+            ownerNumioNumber: calleeNum,
+            ownerDisplayName: calleeName,
+            itemType: 'call',
+            title: `مكالمة ${call.callType === 'video' ? 'فيديو' : 'صوتية'} واردة — ${callerLabelForCallee}`,
+            peerNumioNumber: call.callerNumioNumber,
+            peerName: callerLabelForCallee,
+            payload: {
+              callId: logId,
+              callType: call.callType,
+              status,
+              direction: 'incoming',
+              durationSec,
+              createdAt: createdAtIso,
+              recordingAvailable: true,
+              recordingType: call.callType === 'video' ? 'Full Video & Audio Call Recording' : 'Full Audio Call Recording',
+            },
+          }).catch(() => {}),
+        ]);
 
         const callerThreadId = `${call.callerId}-num-${call.calleeNumioNumber}`;
         const calleeThreadId = `${call.calleeId}-num-${call.callerNumioNumber}`;
