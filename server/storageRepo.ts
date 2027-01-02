@@ -323,17 +323,22 @@ export interface UserPrivacySnapshot {
   userId: string;
   numioNumber: string;
   lastSeenAt: string | null;
-  whoCanSeeAvatar: 'nobody' | 'contacts' | 'everyone';
+  whoCanSeeAvatar: 'contacts' | 'everyone';
   whoCanSeeOnline: 'nobody' | 'contacts' | 'everyone';
   whoCanSeeLastSeen: 'nobody' | 'contacts' | 'everyone';
   whoCanSeeTyping: 'nobody' | 'contacts' | 'everyone';
-  whoCanSeeFeed: 'nobody' | 'contacts' | 'everyone';
+  whoCanSeeFeed: 'contacts' | 'everyone';
   vipTier: VipTier;
   isVip: boolean;
 }
 
 function normPrivacy(val: unknown): 'nobody' | 'contacts' | 'everyone' {
   if (val === 'nobody' || val === 'contacts' || val === 'everyone') return val;
+  return 'everyone';
+}
+
+function normContactsOrEveryonePrivacy(val: unknown): 'contacts' | 'everyone' {
+  if (val === 'contacts' || val === 'nobody') return 'contacts';
   return 'everyone';
 }
 
@@ -388,6 +393,25 @@ export function canSeeByReciprocalRule(params: {
   viewerIsVip?: boolean;
 }): boolean {
   return evaluateReciprocalVisibility(params).allowed;
+}
+
+/**
+ * Feed/Updates privacy is non-reciprocal ("contacts" or "everyone"):
+ * - Author's own setting controls who can view their posts.
+ * - Viewer's own feed privacy setting never blocks seeing others' posts.
+ * - vip2 bypasses author privacy restrictions.
+ */
+export function canSeeFeedByPrivacy(params: {
+  authorSetting: 'contacts' | 'everyone';
+  authorSavedViewer: boolean;
+  viewerVipTier?: VipTier;
+  viewerIsVip?: boolean;
+}): boolean {
+  const tier: VipTier =
+    params.viewerVipTier ?? (params.viewerIsVip ? 'vip2' : 'none');
+  if (tier === 'vip2') return true;
+  if (params.authorSetting === 'everyone') return true;
+  return params.authorSavedViewer;
 }
 
 /**
@@ -462,11 +486,11 @@ export async function fetchReciprocalPrivacyContext(
         userId: uid,
         numioNumber,
         lastSeenAt,
-        whoCanSeeAvatar: normPrivacy(row.who_can_see_avatar),
+        whoCanSeeAvatar: normContactsOrEveryonePrivacy(row.who_can_see_avatar),
         whoCanSeeOnline: normPrivacy(row.who_can_see_online),
         whoCanSeeLastSeen: normPrivacy(row.who_can_see_last_seen),
         whoCanSeeTyping: normPrivacy(row.who_can_see_typing),
-        whoCanSeeFeed: normPrivacy(row.who_can_see_feed),
+        whoCanSeeFeed: normContactsOrEveryonePrivacy(row.who_can_see_feed),
         vipTier: normalizeVipTier(row.vip_tier, row.is_vip),
         isVip: normalizeVipTier(row.vip_tier, row.is_vip) !== 'none',
       };

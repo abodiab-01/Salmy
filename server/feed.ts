@@ -13,7 +13,7 @@ import {
 import type { RealtimeHub } from './realtimeTypes.ts';
 import { ShardUnavailableError } from './sharding/databaseManager.ts';
 import {
-  canSeeByReciprocalRule,
+  canSeeFeedByPrivacy,
   fetchReciprocalPrivacyContext,
   fetchUsersMapByIds,
   getStorageUnavailableMessage,
@@ -340,11 +340,9 @@ async function canViewerAccessFeedAuthor(viewerId: string, authorId: string): Pr
   if (viewerId === authorId) return true;
   const ctx = await fetchReciprocalPrivacyContext(viewerId, [authorId]);
   const peerSnap = ctx.peers.get(authorId);
-  return canSeeByReciprocalRule({
-    viewerSetting: ctx.viewer?.whoCanSeeFeed ?? 'everyone',
-    targetSetting: peerSnap?.whoCanSeeFeed ?? 'everyone',
-    viewerSavedTarget: ctx.viewerSavedPeerIds.has(authorId),
-    targetSavedViewer: ctx.peerSavedViewerIds.has(authorId),
+  return canSeeFeedByPrivacy({
+    authorSetting: peerSnap?.whoCanSeeFeed ?? 'everyone',
+    authorSavedViewer: ctx.peerSavedViewerIds.has(authorId),
     viewerVipTier: ctx.viewer?.vipTier ?? 'none',
   });
 }
@@ -429,20 +427,17 @@ export function registerFeedRoutes(
           new Set(rawPosts.map((p) => String(p.author_user_id ?? '')).filter(Boolean))
         );
 
-        // Apply strict reciprocal feed privacy before fetching reactions/comments
+        // Apply non-reciprocal feed privacy (author's audience setting) before fetching reactions/comments
         privacyCtx = await fetchReciprocalPrivacyContext(currentUserId, authorIds);
-        const viewerFeedSetting = privacyCtx.viewer?.whoCanSeeFeed ?? 'everyone';
         const viewerVipTier = privacyCtx.viewer?.vipTier ?? 'none';
         visiblePosts = rawPosts.filter((p) => {
           const authorId = String(p.author_user_id ?? '');
           if (!authorId) return false;
           if (authorId === currentUserId) return true;
           const peerSnap = privacyCtx!.peers.get(authorId);
-          return canSeeByReciprocalRule({
-            viewerSetting: viewerFeedSetting,
-            targetSetting: peerSnap?.whoCanSeeFeed ?? 'everyone',
-            viewerSavedTarget: privacyCtx!.viewerSavedPeerIds.has(authorId),
-            targetSavedViewer: privacyCtx!.peerSavedViewerIds.has(authorId),
+          return canSeeFeedByPrivacy({
+            authorSetting: peerSnap?.whoCanSeeFeed ?? 'everyone',
+            authorSavedViewer: privacyCtx!.peerSavedViewerIds.has(authorId),
             viewerVipTier,
           });
         });

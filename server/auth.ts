@@ -36,7 +36,7 @@ export type AvatarPrivacySetting = 'contacts' | 'everyone';
 export type OnlinePrivacySetting = PrivacyAudience;
 export type LastSeenPrivacySetting = PrivacyAudience;
 export type TypingPrivacySetting = PrivacyAudience;
-export type FeedPrivacySetting = PrivacyAudience;
+export type FeedPrivacySetting = 'contacts' | 'everyone';
 
 export function normalizePrivacyAudience(
   value: unknown,
@@ -53,6 +53,11 @@ export function normalizeCallPrivacy(value: unknown): CallPrivacySetting {
 }
 
 export function normalizeAvatarPrivacy(value: unknown): AvatarPrivacySetting {
+  if (value === 'contacts' || value === 'nobody') return 'contacts';
+  return 'everyone';
+}
+
+export function normalizeFeedPrivacy(value: unknown): FeedPrivacySetting {
   if (value === 'contacts' || value === 'nobody') return 'contacts';
   return 'everyone';
 }
@@ -316,7 +321,7 @@ export function mapUserRowToAuthenticatedUser(
     whoCanSeeOnline: normalizePrivacyAudience(userRow.who_can_see_online, 'everyone'),
     whoCanSeeLastSeen: normalizePrivacyAudience(userRow.who_can_see_last_seen, 'everyone'),
     whoCanSeeTyping: normalizePrivacyAudience(userRow.who_can_see_typing, 'everyone'),
-    whoCanSeeFeed: normalizePrivacyAudience(userRow.who_can_see_feed, 'everyone'),
+    whoCanSeeFeed: normalizeFeedPrivacy(userRow.who_can_see_feed),
     avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
     isNamedAccount: Boolean(userRow.is_named_account),
     isVerified: Boolean(userRow.is_verified),
@@ -539,7 +544,7 @@ export async function authenticateSessionToken(
       whoCanSeeOnline: normalizePrivacyAudience(userRow.who_can_see_online, 'everyone'),
       whoCanSeeLastSeen: normalizePrivacyAudience(userRow.who_can_see_last_seen, 'everyone'),
       whoCanSeeTyping: normalizePrivacyAudience(userRow.who_can_see_typing, 'everyone'),
-      whoCanSeeFeed: normalizePrivacyAudience(userRow.who_can_see_feed, 'everyone'),
+      whoCanSeeFeed: normalizeFeedPrivacy(userRow.who_can_see_feed),
       avatarUrl: buildAvatarUrl(userId, userRow.avatar_version),
       isNamedAccount: Boolean(userRow.is_named_account),
       isVerified: Boolean(userRow.is_verified),

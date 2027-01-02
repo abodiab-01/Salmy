@@ -139,7 +139,7 @@ export type AvatarPrivacySetting = 'contacts' | 'everyone';
 export type OnlinePrivacySetting = PrivacyAudience;
 export type LastSeenPrivacySetting = PrivacyAudience;
 export type TypingPrivacySetting = PrivacyAudience;
-export type FeedPrivacySetting = PrivacyAudience;
+export type FeedPrivacySetting = 'contacts' | 'everyone';
 
 export interface ApiUser {
   id: string;

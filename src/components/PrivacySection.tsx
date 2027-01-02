@@ -219,13 +219,9 @@ const PRIVACY_CONFIGS: ReadonlyArray<PrivacyConfig> = [
     subtitleAr: 'تحديد من يمكنه مشاهدة منشوراتك والتفاعل والتعليق عليها في المستجدات',
     subtitleEn: 'Choose who can view, react to, and comment on your updates',
     reciprocalNoteAr:
-      'مبدأ المعاملة بالمثل: إذا أخفيت مستجداتك وجعلتها «لا أحد»، فلن تظهر منشوراتك لأي مستخدم ولن تظهر لك مستجدات الآخرين أيضاً (ستظل ترى منشوراتك أنت فقط). وإذا اخترت «جهات اتصالي»، تقتصر المستجدات على جهات الاتصال المتبادلة.',
+      'لا يخضع هذا الخيار لمبدأ المعاملة بالمثل: اختيارك يحدد فقط من يرى منشوراتك في المستجدات ولا يؤثر على رؤيتك لمستجدات الآخرين.',
     reciprocalNoteEn:
-      'Reciprocal rule: if you set Updates to Nobody, others cannot see your posts and you cannot see anyone else’s posts (you will still see your own). Contacts only applies mutually.',
-    nobodyWarningAr:
-      'المستجدات مخفية حالياً للطرفين — تظهر لك منشوراتك أنت فقط.',
-    nobodyWarningEn:
-      'Updates are currently hidden both ways — only your own posts are visible to you.',
+      'No reciprocal rule applies here: your choice only controls who sees your updates and does not affect seeing others’ updates.',
     savedAr: 'تم حفظ خصوصية المستجدات.',
     savedEn: 'Updates privacy saved.',
     notifyAr: 'تم تحديث خصوصية المستجدات',
@@ -233,27 +229,19 @@ const PRIVACY_CONFIGS: ReadonlyArray<PrivacyConfig> = [
     defaultValue: 'everyone',
     options: [
       {
-        value: 'nobody',
-        label: 'لا أحد',
-        labelEn: 'Nobody',
-        description: 'منشوراتك لك فقط وتُخفى مستجدات الغير',
-        descriptionEn: 'Hidden both ways (own posts only)',
-        icon: EyeOff,
-      },
-      {
         value: 'contacts',
         label: 'جهات اتصالي',
         labelEn: 'My contacts',
-        description: 'جهات الاتصال المتبادلة',
-        descriptionEn: 'Mutual contacts only',
+        description: 'الأشخاص المحفوظون لديك فقط',
+        descriptionEn: 'Only people you saved',
         icon: Users,
       },
       {
         value: 'everyone',
-        label: 'الجميع',
-        labelEn: 'Everyone',
-        description: 'أي مستخدم في Salmy',
-        descriptionEn: 'Any Salmy user',
+        label: 'العامة',
+        labelEn: 'Public',
+        description: 'تظهر لأي مستخدم في Salmy',
+        descriptionEn: 'Visible to any Salmy user',
         icon: Globe,
       },
     ],
@@ -397,8 +385,8 @@ export function PrivacySection({
             </p>
             <p className="mt-1 opacity-90">
               {tx(
-                'عند إيقاف أي حالة من حالات النشاط أو إخفائها وجعلها «لا أحد» (متصل الآن، آخر ظهور، جاري الكتابة، أو المستجدات)، يتم إلغاؤها وإخفاؤها لدى الطرفين: لن يراها الآخرون لديك ولن تتمكن أنت أيضاً من رؤيتها لديهم.',
-                'When you turn off or set any activity status to Nobody (Online, Last seen, Typing, or Updates), it is hidden on both sides: others cannot see yours and you cannot see theirs.'
+                'عند إيقاف أي حالة من حالات النشاط أو إخفائها وجعلها «لا أحد» (متصل الآن، آخر ظهور، أو جاري الكتابة)، يتم إلغاؤها وإخفاؤها لدى الطرفين: لن يراها الآخرون لديك ولن تتمكن أنت أيضاً من رؤيتها لديهم.',
+                'When you turn off or set any activity status to Nobody (Online, Last seen, or Typing), it is hidden on both sides: others cannot see yours and you cannot see theirs.'
               )}
             </p>
           </div>
@@ -409,7 +397,10 @@ export function PrivacySection({
         const HeaderIcon = config.icon;
         const rawCurrent = resolveSetting(user[config.key], config.defaultValue);
         const currentValue =
-          config.key === 'whoCanSeeAvatar' && rawCurrent === 'nobody' ? 'contacts' : rawCurrent;
+          (config.key === 'whoCanSeeAvatar' || config.key === 'whoCanSeeFeed') &&
+          rawCurrent === 'nobody'
+            ? 'contacts'
+            : rawCurrent;
         const isSaving = savingKey === config.key;
         const errText = errors[config.key];
         const savedText = savedMessages[config.key];
