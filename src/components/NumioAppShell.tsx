@@ -734,12 +734,23 @@ export function NumioAppShell({
     };
   }, [cleanupMediaAndRtc]);
 
+  const isMountedRef = useRef(true);
+  const loadThreadsSeqRef = useRef(0);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const loadThreads = useCallback(
     async (preferredThreadId?: string, silent = false) => {
+      const reqSeq = ++loadThreadsSeqRef.current;
       if (!silent) setLoadingThreads(true);
       setThreadsError('');
-      try {
-        const list = await fetchUserThreads(token);
+
+      const applyThreads = (list: ApiThread[]) => {
+        if (!isMountedRef.current || loadThreadsSeqRef.current !== reqSeq) return;
         const normalized = list.map((t) => ({
           ...t,
           unreadCount:
@@ -756,10 +767,45 @@ export function NumioAppShell({
           return normalized[0]?.id ?? null;
         });
         requestPresenceSyncRef.current();
+      };
+
+      const isTransientLoadError = (err: unknown) => {
+        if (err instanceof ApiError) {
+          return err.status === 0 || err.status >= 500;
+        }
+        return true;
+      };
+
+      try {
+        try {
+          const list = await fetchUserThreads(token);
+          applyThreads(list);
+        } catch (firstErr) {
+          if (
+            !silent &&
+            isTransientLoadError(firstErr) &&
+            isMountedRef.current &&
+            loadThreadsSeqRef.current === reqSeq
+          ) {
+            await new Promise((resolve) => window.setTimeout(resolve, 850));
+            if (!isMountedRef.current || loadThreadsSeqRef.current !== reqSeq) return;
+            const retryList = await fetchUserThreads(token);
+            applyThreads(retryList);
+          } else {
+            throw firstErr;
+          }
+        }
       } catch (err) {
-        setThreadsError(err instanceof ApiError ? err.message : txGlobal('تعذر تحميل الدردشات.', 'Failed to load chats.'));
+        if (!isMountedRef.current || loadThreadsSeqRef.current !== reqSeq) return;
+        setThreadsError(
+          err instanceof ApiError
+            ? err.message
+            : txGlobal('تعذر تحميل الدردشات.', 'Failed to load chats.')
+        );
       } finally {
-        if (!silent) setLoadingThreads(false);
+        if (!silent && isMountedRef.current && loadThreadsSeqRef.current === reqSeq) {
+          setLoadingThreads(false);
+        }
       }
     },
     [token]
@@ -1802,6 +1848,17 @@ export function NumioAppShell({
     },
     [onExitPortal]
   );
+
+  const threadsErrorRef = useRef(threadsError);
+  threadsErrorRef.current = threadsError;
+  const prevConnectedForThreadsRef = useRef(false);
+  useEffect(() => {
+    const wasConnected = prevConnectedForThreadsRef.current;
+    prevConnectedForThreadsRef.current = connected;
+    if (connected && !wasConnected && threadsErrorRef.current) {
+      void loadThreads(undefined, true);
+    }
+  }, [connected, loadThreads]);
 
   useEffect(() => {
     if (!connected || onExitPortal) return;
@@ -4272,9 +4329,20 @@ export function NumioAppShell({
               </div>
 
               {threadsError && (
-                <p className="px-3 py-2 text-[12px] font-medium text-[#DC2626]" role="alert">
-                  {threadsError}
-                </p>
+                <div
+                  className="mx-2 mt-2 flex items-center justify-between gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[12px] font-medium text-[#DC2626]"
+                  role="alert"
+                >
+                  <span className="min-w-0 flex-1 leading-snug">{threadsError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadThreads()}
+                    disabled={loadingThreads}
+                    className="shrink-0 rounded-lg border border-[#FCA5A5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#B91C1C] transition-colors hover:bg-[#FEE2E2] disabled:opacity-50"
+                  >
+                    {loadingThreads ? tx('جاري...', 'Loading...') : tx('إعادة المحاولة', 'Retry')}
+                  </button>
+                </div>
               )}
 
               <div className="flex-1 space-y-0.5 overflow-y-auto p-1.5">

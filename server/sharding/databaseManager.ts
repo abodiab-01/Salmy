@@ -656,7 +656,7 @@ export class DatabaseManager {
     }
 
     const ring = this.getRingForPool(poolGroup);
-    const candidates = ring.getPreferenceList(recordId, nodes.length);
+    const candidates = ring.getPreferenceList(`${entityType}:${recordId}`, nodes.length);
     const chosenId =
       candidates.find((id) => {
         const n = this.nodes.get(id);

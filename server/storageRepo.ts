@@ -12,6 +12,7 @@ import {
 import { ShardUnavailableError } from './sharding/databaseManager.ts';
 
 export type DbRow = Record<string, unknown>;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface NodeSqlHandle {
   nodeId: string;
@@ -146,7 +147,7 @@ export async function findNamedAccountByName(
  * Fetches multiple users by UUID across `site_data` shards without relying on cross-shard SQL JOINs.
  */
 export async function fetchUsersMapByIds(userIds: string[]): Promise<Map<string, DbRow>> {
-  const unique = Array.from(new Set(userIds.filter((id) => Boolean(id))));
+  const unique = Array.from(new Set(userIds.filter((id) => Boolean(id) && UUID_REGEX.test(id))));
   const map = new Map<string, DbRow>();
   if (unique.length === 0) return map;
 

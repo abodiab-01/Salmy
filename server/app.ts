@@ -267,7 +267,7 @@ function handleDbError(res: Response, err: unknown, fallbackMessage: string): vo
 }
 
 async function fetchAttachmentMetaMap(attachmentIds: string[]): Promise<Map<string, DbRow>> {
-  const unique = Array.from(new Set(attachmentIds.filter(Boolean)));
+  const unique = Array.from(new Set(attachmentIds.filter((id) => Boolean(id) && UUID_REGEX.test(id))));
   const map = new Map<string, DbRow>();
   if (unique.length === 0) return map;
   const storage = getStorageManager();
@@ -559,55 +559,62 @@ async function resolveVisibleAvatarUrlMap(
     }
   }
 
-  if (contactsCheckIds.length > 0 && viewerNumioNumber) {
-    const storage = getStorageManager();
-    const [viewerRes, contactsRes] = await Promise.all([
-      storage.queryAll(
-        'site_data',
-        (sql) => sql`
-          SELECT COALESCE(is_vip, FALSE) AS is_vip,
-                 COALESCE(vip_tier, CASE WHEN COALESCE(is_vip, FALSE) THEN 'vip2' ELSE 'none' END) AS vip_tier
-          FROM users
-          WHERE id = ${viewerUserId}
-          LIMIT 1
-        `,
-        { strict: false }
-      ),
-      storage.queryAll(
-        'site_data',
-        (sql) => sql`
-          SELECT DISTINCT owner_user_id
-          FROM contacts
-          WHERE owner_user_id = ANY(${contactsCheckIds}::uuid[])
-            AND contact_numio_number = ${viewerNumioNumber}
-        `,
-        { strict: false }
-      ),
-    ]);
-    const viewerHit = viewerRes.results.find((r) => r.value.length > 0)?.value[0];
-    const viewerVipTier = viewerHit
-      ? normalizeVipTier(viewerHit.vip_tier, viewerHit.is_vip)
-      : 'none';
-    if (viewerVipTier === 'vip2') {
+  const validContactsCheckIds = contactsCheckIds.filter((id) => UUID_REGEX.test(id));
+  if (validContactsCheckIds.length > 0 && viewerNumioNumber && UUID_REGEX.test(viewerUserId)) {
+    try {
+      const storage = getStorageManager();
+      const [viewerRes, contactsRes] = await Promise.all([
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT COALESCE(is_vip, FALSE) AS is_vip,
+                   COALESCE(vip_tier, CASE WHEN COALESCE(is_vip, FALSE) THEN 'vip2' ELSE 'none' END) AS vip_tier
+            FROM users
+            WHERE id = ${viewerUserId}
+            LIMIT 1
+          `,
+          { strict: false }
+        ),
+        storage.queryAll(
+          'site_data',
+          (sql) => sql`
+            SELECT DISTINCT owner_user_id
+            FROM contacts
+            WHERE owner_user_id = ANY(${validContactsCheckIds}::uuid[])
+              AND contact_numio_number = ${viewerNumioNumber}
+          `,
+          { strict: false }
+        ),
+      ]);
+      const viewerHit = viewerRes.results.find((r) => r.value.length > 0)?.value[0];
+      const viewerVipTier = viewerHit
+        ? normalizeVipTier(viewerHit.vip_tier, viewerHit.is_vip)
+        : 'none';
+      if (viewerVipTier === 'vip2') {
+        for (const id of contactsCheckIds) {
+          const peerRow = candidateRows.get(id);
+          result.set(id, peerRow ? buildAvatarUrl(id, peerRow.avatar_version) : null);
+        }
+        return result;
+      }
+
+      const allowedOwners = new Set<string>();
+      for (const r of contactsRes.results) {
+        for (const row of r.value) {
+          if (row.owner_user_id) allowedOwners.add(String(row.owner_user_id));
+        }
+      }
       for (const id of contactsCheckIds) {
         const peerRow = candidateRows.get(id);
-        result.set(id, peerRow ? buildAvatarUrl(id, peerRow.avatar_version) : null);
+        result.set(
+          id,
+          allowedOwners.has(id) && peerRow ? buildAvatarUrl(id, peerRow.avatar_version) : null
+        );
       }
-      return result;
-    }
-
-    const allowedOwners = new Set<string>();
-    for (const r of contactsRes.results) {
-      for (const row of r.value) {
-        if (row.owner_user_id) allowedOwners.add(String(row.owner_user_id));
+    } catch {
+      for (const id of contactsCheckIds) {
+        result.set(id, null);
       }
-    }
-    for (const id of contactsCheckIds) {
-      const peerRow = candidateRows.get(id);
-      result.set(
-        id,
-        allowedOwners.has(id) && peerRow ? buildAvatarUrl(id, peerRow.avatar_version) : null
-      );
     }
   } else {
     for (const id of contactsCheckIds) {
@@ -789,16 +796,55 @@ async function fetchThreadsWithMessages(
     }
 
     const allMessageRows: DbRow[] = [];
+    const seenMessageIds = new Set<string>();
+    const pushMessageRows = (rows: readonly unknown[]) => {
+      for (const r of rows) {
+        const row = r as DbRow;
+        const mid = String(row.id ?? '');
+        if (mid && seenMessageIds.has(mid)) continue;
+        if (mid) seenMessageIds.add(mid);
+        allMessageRows.push(row);
+      }
+    };
+
     await Promise.all(
       Array.from(byNode.entries()).map(async ([nodeId, threadIds]) => {
-        const rows = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
-          SELECT id, thread_id, sender, body, is_read, deleted_for_all, created_at,
-                 attachment_id, call_meta
-          FROM messages
-          WHERE thread_id = ANY(${threadIds}::text[])
-          ORDER BY created_at ASC
-        `);
-        for (const r of rows) allMessageRows.push(r as DbRow);
+        try {
+          const rows = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
+            SELECT id, thread_id, sender, body, is_read, deleted_for_all, created_at,
+                   attachment_id, call_meta
+            FROM messages
+            WHERE thread_id = ANY(${threadIds}::text[])
+            ORDER BY created_at ASC
+          `);
+          pushMessageRows(rows);
+        } catch (nodeErr) {
+          console.warn(
+            `[threads] Node ${nodeId} direct message read failed, falling back across shards:`,
+            formatDatabaseError(nodeErr).message
+          );
+          try {
+            const fallback = await storage.queryAll(
+              'site_data',
+              (sql) => sql`
+                SELECT id, thread_id, sender, body, is_read, deleted_for_all, created_at,
+                       attachment_id, call_meta
+                FROM messages
+                WHERE thread_id = ANY(${threadIds}::text[])
+                ORDER BY created_at ASC
+              `,
+              { strict: false }
+            );
+            for (const rs of fallback.results) {
+              pushMessageRows(rs.value);
+            }
+          } catch (fallbackErr) {
+            console.warn(
+              `[threads] Fallback direct message read skipped for ${nodeId}:`,
+              formatDatabaseError(fallbackErr).message
+            );
+          }
+        }
       })
     );
 
@@ -923,21 +969,65 @@ async function fetchThreadsWithMessages(
     }
 
     const groupMsgRows: DbRow[] = [];
+    const seenGroupMessageIds = new Set<string>();
+    const pushGroupMessageRows = (rows: readonly unknown[]) => {
+      for (const r of rows) {
+        const row = r as DbRow;
+        const mid = String(row.id ?? '');
+        if (mid && seenGroupMessageIds.has(mid)) continue;
+        if (mid) seenGroupMessageIds.add(mid);
+        groupMsgRows.push(row);
+      }
+    };
+
     await Promise.all(
       Array.from(byNode.entries()).map(async ([nodeId, groupIds]) => {
-        const rows = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
-          SELECT m.id, m.thread_id, m.sender_user_id, m.body, m.is_read, m.deleted_for_all,
-                 COALESCE(m.is_system, FALSE) AS is_system,
-                 m.created_at, m.attachment_id
-          FROM messages m
-          WHERE m.thread_id = ANY(${groupIds}::text[])
-            AND NOT EXISTS (
-              SELECT 1 FROM group_message_deletions d
-              WHERE d.message_id = m.id AND d.user_id = ${ownerUserId}
-            )
-          ORDER BY m.created_at ASC
-        `);
-        for (const r of rows) groupMsgRows.push(r as DbRow);
+        try {
+          const rows = await storage.executeOnNode('site_data', nodeId, 'read', (sql) => sql`
+            SELECT m.id, m.thread_id, m.sender_user_id, m.body, m.is_read, m.deleted_for_all,
+                   COALESCE(m.is_system, FALSE) AS is_system,
+                   m.created_at, m.attachment_id
+            FROM messages m
+            WHERE m.thread_id = ANY(${groupIds}::text[])
+              AND NOT EXISTS (
+                SELECT 1 FROM group_message_deletions d
+                WHERE d.message_id = m.id AND d.user_id = ${ownerUserId}
+              )
+            ORDER BY m.created_at ASC
+          `);
+          pushGroupMessageRows(rows);
+        } catch (nodeErr) {
+          console.warn(
+            `[threads] Node ${nodeId} group message read failed, falling back across shards:`,
+            formatDatabaseError(nodeErr).message
+          );
+          try {
+            const fallback = await storage.queryAll(
+              'site_data',
+              (sql) => sql`
+                SELECT m.id, m.thread_id, m.sender_user_id, m.body, m.is_read, m.deleted_for_all,
+                       COALESCE(m.is_system, FALSE) AS is_system,
+                       m.created_at, m.attachment_id
+                FROM messages m
+                WHERE m.thread_id = ANY(${groupIds}::text[])
+                  AND NOT EXISTS (
+                    SELECT 1 FROM group_message_deletions d
+                    WHERE d.message_id = m.id AND d.user_id = ${ownerUserId}
+                  )
+                ORDER BY m.created_at ASC
+              `,
+              { strict: false }
+            );
+            for (const rs of fallback.results) {
+              pushGroupMessageRows(rs.value);
+            }
+          } catch (fallbackErr) {
+            console.warn(
+              `[threads] Fallback group message read skipped for ${nodeId}:`,
+              formatDatabaseError(fallbackErr).message
+            );
+          }
+        }
       })
     );
 
@@ -6270,7 +6360,9 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
         }
       }
       const usersMap = await fetchUsersMapByIds(
-        rawRows.map((r) => String(r.owner_user_id ?? '')).filter(Boolean)
+        rawRows
+          .map((r) => String(r.owner_user_id ?? ''))
+          .filter((id) => UUID_REGEX.test(id))
       );
       const threads = rawRows
         .map((r) => {
