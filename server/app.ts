@@ -1062,6 +1062,39 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    const allowedRaw = process.env.ALLOWED_ORIGINS?.trim() ?? '';
+    if (origin && allowedRaw) {
+      const allowedSet = new Set(
+        allowedRaw
+          .split(/[\s,;]+/)
+          .map((item) => item.trim().toLowerCase().replace(/\/+$/, ''))
+          .filter(Boolean)
+      );
+      let normalizedOrigin = '';
+      try {
+        normalizedOrigin = new URL(origin).origin.toLowerCase();
+      } catch {
+        normalizedOrigin = '';
+      }
+      if (normalizedOrigin && (allowedSet.has(normalizedOrigin) || allowedSet.has('*'))) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+        res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          'Content-Type,Authorization,X-Requested-With,X-Portal-Mode,X-Portal-Token,X-Call-Type,X-Call-Direction,X-Call-Duration,X-Peer-Number'
+        );
+        if (req.method === 'OPTIONS') {
+          res.status(204).end();
+          return;
+        }
+      }
+    }
+    next();
+  });
   const runInBackground = (task: Promise<unknown>) => {
     const safe = task.then(() => undefined).catch((err) => {
       console.error('Background task error:', err instanceof Error ? err.message : err);
@@ -1112,31 +1145,41 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     }
   });
 
-  const parseConfiguredIceUrlList = (raw: string): string[] => {
-    const trimmed = raw.trim();
-    if (!trimmed) return [];
+  const parseConfiguredIceUrlList = (raw: unknown): string[] => {
     let candidates: string[] = [];
-    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          candidates = parsed.filter((item): item is string => typeof item === 'string');
-        } else if (parsed && typeof parsed === 'object') {
-          const obj = parsed as { urls?: unknown; url?: unknown };
-          if (Array.isArray(obj.urls)) {
-            candidates = obj.urls.filter((item): item is string => typeof item === 'string');
-          } else if (typeof obj.urls === 'string') {
-            candidates = obj.urls.split(/[\n,;\s]+/);
-          } else if (typeof obj.url === 'string') {
-            candidates = obj.url.split(/[\n,;\s]+/);
-          }
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (typeof item === 'string') {
+          candidates.push(...item.split(/[\n,;\s]+/));
         }
-      } catch {
-        candidates = trimmed.replace(/^\s*\[|\]\s*$/g, '').split(/[\n,;\s]+/);
+      }
+    } else if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (!trimmed) return [];
+      if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          if (Array.isArray(parsed)) {
+            return parseConfiguredIceUrlList(parsed);
+          }
+          if (parsed && typeof parsed === 'object') {
+            const obj = parsed as Record<string, unknown>;
+            const nestedUrls =
+              obj.TURN_URL ?? obj.turnUrl ?? obj.turn_url ?? obj.urls ?? obj.url;
+            if (nestedUrls !== undefined) {
+              return parseConfiguredIceUrlList(nestedUrls);
+            }
+          }
+        } catch {
+          candidates = trimmed.replace(/^\s*\[|\]\s*$/g, '').split(/[\n,;\s]+/);
+        }
+      } else {
+        candidates = trimmed.split(/[\n,;\s]+/);
       }
     } else {
-      candidates = trimmed.split(/[\n,;\s]+/);
+      return [];
     }
+
     const seen = new Set<string>();
     const valid: string[] = [];
     for (const item of candidates) {
@@ -1152,42 +1195,283 @@ export function createExpressApp(realtime: RealtimeHub): express.Express {
     return valid;
   };
 
-  app.get('/api/calls/ice-servers', requireAuth, (_req: Request, res: Response) => {
-    const iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> = [
+  type IceServerEntry = { urls: string | string[]; username?: string; credential?: string };
+
+  const extractStringField = (obj: Record<string, unknown>, keys: string[]): string => {
+    for (const key of keys) {
+      const val = obj[key];
+      if (typeof val === 'string' && val.trim()) {
+        return val.trim();
+      }
+    }
+    return '';
+  };
+
+  interface ParsedTurnJsonConfig {
+    entries: Array<{ urls: string[]; username: string; credential: string }>;
+    turnKeyId: string;
+    turnApiToken: string;
+    turnKeyTtl: string;
+  }
+
+  const parseTurnConfigObject = (raw: string): ParsedTurnJsonConfig | null => {
+    const trimmed = raw.trim();
+    if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) {
+      return null;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+
+    const out: ParsedTurnJsonConfig = {
+      entries: [],
+      turnKeyId: '',
+      turnApiToken: '',
+      turnKeyTtl: '',
+    };
+
+    const pushObjectEntry = (obj: Record<string, unknown>) => {
+      if (!out.turnKeyId) {
+        out.turnKeyId = extractStringField(obj, ['TURN_KEY_ID', 'turnKeyId', 'turn_key_id', 'keyId']);
+      }
+      if (!out.turnApiToken) {
+        out.turnApiToken = extractStringField(obj, ['TURN_API_TOKEN', 'turnApiToken', 'turn_api_token', 'apiToken']);
+      }
+      if (!out.turnKeyTtl) {
+        const rawTtlVal = obj.TURN_KEY_TTL ?? obj.turnKeyTtl ?? obj.turn_key_ttl ?? obj.ttl;
+        if (typeof rawTtlVal === 'number' && Number.isFinite(rawTtlVal)) {
+          out.turnKeyTtl = String(Math.round(rawTtlVal));
+        } else if (typeof rawTtlVal === 'string' && rawTtlVal.trim()) {
+          out.turnKeyTtl = rawTtlVal.trim();
+        }
+      }
+
+      const rawUrls =
+        obj.TURN_URL ?? obj.turnUrl ?? obj.turn_url ?? obj.urls ?? obj.url;
+      const urls = parseConfiguredIceUrlList(rawUrls);
+      if (urls.length === 0) return;
+
+      const username = extractStringField(obj, [
+        'TURN_USERNAME',
+        'turnUsername',
+        'turn_username',
+        'username',
+      ]);
+      const credential = extractStringField(obj, [
+        'TURN_CREDENTIAL',
+        'turnCredential',
+        'turn_credential',
+        'credential',
+      ]);
+
+      out.entries.push({ urls, username, credential });
+    };
+
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item && typeof item === 'object' && !Array.isArray(item)) {
+          pushObjectEntry(item as Record<string, unknown>);
+        }
+      }
+      return out;
+    }
+
+    if (parsed && typeof parsed === 'object') {
+      const rootObj = parsed as Record<string, unknown>;
+      pushObjectEntry(rootObj);
+      const listField = rootObj.iceServers ?? rootObj.servers ?? rootObj.entries;
+      if (Array.isArray(listField)) {
+        const rootUser = extractStringField(rootObj, ['TURN_USERNAME', 'turnUsername', 'turn_username', 'username']);
+        const rootCred = extractStringField(rootObj, ['TURN_CREDENTIAL', 'turnCredential', 'turn_credential', 'credential']);
+        for (const item of listField) {
+          if (item && typeof item === 'object' && !Array.isArray(item)) {
+            const subObj = item as Record<string, unknown>;
+            const rawUrls = subObj.TURN_URL ?? subObj.turnUrl ?? subObj.turn_url ?? subObj.urls ?? subObj.url;
+            const urls = parseConfiguredIceUrlList(rawUrls);
+            if (urls.length === 0) continue;
+            out.entries.push({
+              urls,
+              username: extractStringField(subObj, ['TURN_USERNAME', 'turnUsername', 'turn_username', 'username']) || rootUser,
+              credential: extractStringField(subObj, ['TURN_CREDENTIAL', 'turnCredential', 'turn_credential', 'credential']) || rootCred,
+            });
+          }
+        }
+      }
+      return out;
+    }
+
+    return null;
+  };
+
+  let cfTurnCache: {
+    keyId: string;
+    servers: IceServerEntry[];
+    expiresAtMs: number;
+    ttlSec: number;
+  } | null = null;
+  let cfTurnInFlight: Promise<{ servers: IceServerEntry[]; ttlSec: number } | null> | null = null;
+
+  const fetchCloudflareTurnServers = async (overrides?: {
+    keyId?: string;
+    apiToken?: string;
+    ttlRaw?: string;
+  }): Promise<{
+    servers: IceServerEntry[];
+    ttlSec: number;
+  } | null> => {
+    const keyId = overrides?.keyId || process.env.TURN_KEY_ID?.trim() || '';
+    const apiToken = overrides?.apiToken || process.env.TURN_API_TOKEN?.trim() || '';
+    if (!keyId || !apiToken) return null;
+
+    const rawTtl = Number.parseInt((overrides?.ttlRaw || process.env.TURN_KEY_TTL || '').trim(), 10);
+    const ttlSec = Number.isFinite(rawTtl) ? Math.min(86400, Math.max(300, rawTtl)) : 14400;
+    const now = Date.now();
+    if (cfTurnCache && cfTurnCache.keyId === keyId && cfTurnCache.expiresAtMs > now) {
+      return { servers: cfTurnCache.servers, ttlSec: cfTurnCache.ttlSec };
+    }
+    if (cfTurnInFlight) {
+      return cfTurnInFlight;
+    }
+
+    cfTurnInFlight = (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      try {
+        const resp = await fetch(
+          `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-credentials`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${apiToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ ttl: ttlSec }),
+            signal: controller.signal,
+          }
+        );
+        if (!resp.ok) {
+          console.warn(`Cloudflare TURN API returned HTTP ${resp.status}`);
+          return null;
+        }
+        const data = (await resp.json()) as { iceServers?: unknown };
+        const rawList = Array.isArray(data.iceServers)
+          ? data.iceServers
+          : data.iceServers && typeof data.iceServers === 'object'
+            ? [data.iceServers]
+            : [];
+        const validServers: IceServerEntry[] = [];
+        for (const item of rawList) {
+          if (!item || typeof item !== 'object') continue;
+          const entry = item as Record<string, unknown>;
+          const urlsRaw = Array.isArray(entry.urls)
+            ? entry.urls.filter((u): u is string => typeof u === 'string' && /^(turns?|stuns?):/i.test(u))
+            : typeof entry.urls === 'string' && /^(turns?|stuns?):/i.test(entry.urls)
+              ? entry.urls
+              : null;
+          if (!urlsRaw || (Array.isArray(urlsRaw) && urlsRaw.length === 0)) continue;
+          const out: IceServerEntry = { urls: urlsRaw };
+          if (typeof entry.username === 'string' && entry.username) out.username = entry.username;
+          if (typeof entry.credential === 'string' && entry.credential) out.credential = entry.credential;
+          validServers.push(out);
+        }
+        if (validServers.length === 0) return null;
+        const refreshBufferMs = Math.min(600_000, Math.floor((ttlSec * 1000) / 4));
+        cfTurnCache = {
+          keyId,
+          servers: validServers,
+          expiresAtMs: Date.now() + ttlSec * 1000 - refreshBufferMs,
+          ttlSec,
+        };
+        return { servers: validServers, ttlSec };
+      } catch (err) {
+        console.warn('Cloudflare TURN API fetch error:', err instanceof Error ? err.name : 'UnknownError');
+        return null;
+      } finally {
+        clearTimeout(timer);
+        cfTurnInFlight = null;
+      }
+    })();
+
+    return cfTurnInFlight;
+  };
+
+  app.get('/api/calls/ice-servers', requireAuth, async (_req: Request, res: Response) => {
+    const iceServers: IceServerEntry[] = [
+      { urls: 'stun:stun.cloudflare.com:3478' },
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
       { urls: 'stun:stun2.l.google.com:19302' },
       { urls: 'stun:stun3.l.google.com:19302' },
-      { urls: 'stun:stun.cloudflare.com:3478' },
     ];
-    const rawTurnUrl = process.env.TURN_URL?.trim() ?? '';
-    const turnUsername = process.env.TURN_USERNAME?.trim() ?? '';
-    const turnCredential = process.env.TURN_CREDENTIAL?.trim() ?? '';
     let turnConfigured = false;
-    if (rawTurnUrl) {
-      const parsedUrls = parseConfiguredIceUrlList(rawTurnUrl);
-      const stunUrls = parsedUrls.filter((u) => /^stuns?:/i.test(u));
-      const turnUrls = parsedUrls.filter((u) => /^turns?:/i.test(u));
+    let ttlSec = 1800;
+
+    const rawTurnConfig = process.env.TURN_CONFIG?.trim() ?? '';
+    const parsedTurnConfig = rawTurnConfig ? parseTurnConfigObject(rawTurnConfig) : null;
+    if (rawTurnConfig && !parsedTurnConfig) {
+      console.warn('TURN_CONFIG is set but is not valid JSON.');
+    }
+
+    const cfTurn = await fetchCloudflareTurnServers(
+      parsedTurnConfig
+        ? {
+            keyId: parsedTurnConfig.turnKeyId,
+            apiToken: parsedTurnConfig.turnApiToken,
+            ttlRaw: parsedTurnConfig.turnKeyTtl,
+          }
+        : undefined
+    );
+    if (cfTurn && cfTurn.servers.length > 0) {
+      for (const srv of cfTurn.servers) {
+        iceServers.push(srv);
+        if (srv.username && srv.credential) {
+          turnConfigured = true;
+        }
+      }
+      ttlSec = cfTurn.ttlSec;
+    }
+
+    const addedSignatures = new Set<string>();
+    const appendConfiguredBlock = (urlsList: string[], username: string, credential: string) => {
+      const stunUrls = urlsList.filter((u) => /^stuns?:/i.test(u));
+      const turnUrls = urlsList.filter((u) => /^turns?:/i.test(u));
 
       if (stunUrls.length > 0) {
-        iceServers.push({
-          urls: stunUrls.length === 1 ? stunUrls[0] : stunUrls,
-        });
+        const stunSig = `stun|${stunUrls.join(',')}`;
+        if (!addedSignatures.has(stunSig)) {
+          addedSignatures.add(stunSig);
+          iceServers.push({
+            urls: stunUrls.length === 1 ? stunUrls[0] : stunUrls,
+          });
+        }
       }
-      if (turnUrls.length > 0 && turnUsername && turnCredential) {
-        iceServers.push({
-          urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
-          username: turnUsername,
-          credential: turnCredential,
-        });
+      if (turnUrls.length > 0 && username && credential) {
+        const turnSig = `turn|${turnUrls.join(',')}|${username}`;
+        if (!addedSignatures.has(turnSig)) {
+          addedSignatures.add(turnSig);
+          iceServers.push({
+            urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
+            username,
+            credential,
+          });
+        }
         turnConfigured = true;
-      } else if (turnUrls.length === 0) {
-        console.warn('TURN_URL is set but yielded no valid turn:/turns: URLs.');
-      } else {
-        console.warn('TURN_URL is set but TURN_USERNAME or TURN_CREDENTIAL is missing.');
+      } else if (turnUrls.length > 0) {
+        console.warn('TURN_CONFIG contains TURN URLs but TURN_USERNAME or TURN_CREDENTIAL is missing.');
+      }
+    };
+
+    if (parsedTurnConfig) {
+      for (const entry of parsedTurnConfig.entries) {
+        appendConfiguredBlock(entry.urls, entry.username, entry.credential);
       }
     }
-    res.json({ iceServers, turnConfigured });
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ iceServers, turnConfigured, ttlSec });
   });
 
   app.get('/api/calls/history', requireAuth, async (req: Request, res: Response) => {

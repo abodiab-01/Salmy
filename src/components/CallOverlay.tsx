@@ -419,7 +419,13 @@ export function CallOverlay({
   ) {
     return (
       <>
-        <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+        <audio
+          ref={remoteAudioRef}
+          autoPlay
+          playsInline
+          aria-hidden="true"
+          className="pointer-events-none absolute h-0 w-0 opacity-0"
+        />
         <div
           className="fixed end-4 top-14 z-[70] flex items-center gap-3 rounded-full border border-white/15 bg-[#0D1526]/95 py-1.5 pe-2 ps-3 text-white shadow-[0_16px_38px_-10px_rgba(7,12,24,0.6)] backdrop-blur-xl"
           role="region"
@@ -503,8 +509,14 @@ export function CallOverlay({
       aria-modal="true"
       aria-label={isVideo ? tx('مكالمة فيديو', 'Video call') : tx('مكالمة صوتية', 'Voice call')}
     >
-      {/* Hidden audio element ensures remote voice always plays even in video calls */}
-      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+      {/* Off-layout audio element ensures remote voice always plays cleanly across browsers including Safari */}
+      <audio
+        ref={remoteAudioRef}
+        autoPlay
+        playsInline
+        aria-hidden="true"
+        className="pointer-events-none absolute h-0 w-0 opacity-0"
+      />
 
       {/* Full-viewport Remote Video (or soft local preview backdrop before remote connects) */}
       {hasRemoteVideo ? (

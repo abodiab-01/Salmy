@@ -89,6 +89,7 @@ export interface RealtimeCallEvent {
     | 'call:offer'
     | 'call:answer'
     | 'call:ice'
+    | 'call:ice_restart'
     | 'call:media_state';
   callId: string;
   fromUserId?: string;
@@ -147,6 +148,11 @@ export function useRealtime({
   onAdminActivityMessage,
 }: UseRealtimeOptions) {
   const wsRef = useRef<WebSocket | null>(null);
+  const authenticatedRef = useRef(false);
+  const outboundQueueRef = useRef<Array<{ payload: Record<string, unknown>; enqueuedAt: number }>>([]);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+  const triggerConnectRef = useRef<(() => void) | null>(null);
   const [connected, setConnected] = useState(false);
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => new Set());
   const [lastSeenMap, setLastSeenMap] = useState<Record<string, string>>({});
@@ -191,13 +197,30 @@ export function useRealtime({
 
   const sendEvent = useCallback((payload: Record<string, unknown>): boolean => {
     const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
+    if (ws && ws.readyState === WebSocket.OPEN && authenticatedRef.current) {
       try {
         ws.send(JSON.stringify(payload));
         return true;
       } catch {
-        return false;
+        // Fall through to queue/reconnect below
       }
+    }
+
+    const eventType = typeof payload.type === 'string' ? payload.type : '';
+    const isCriticalSignal =
+      eventType.startsWith('call:') || eventType === 'presence:sync';
+    const browserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+    if (enabledRef.current && isCriticalSignal && browserOnline) {
+      const now = Date.now();
+      const filtered = outboundQueueRef.current.filter((item) => now - item.enqueuedAt < 12_000);
+      if (filtered.length < 40) {
+        filtered.push({ payload, enqueuedAt: now });
+      }
+      outboundQueueRef.current = filtered;
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        triggerConnectRef.current?.();
+      }
+      return true;
     }
     return false;
   }, []);
@@ -213,27 +236,54 @@ export function useRealtime({
     let revokedNotified = false;
     let reconnectTimer: number | null = null;
     let pingTimer: number | null = null;
+    let pongWatchdogTimer: number | null = null;
     let attempt = 0;
+
+    const clearHeartbeatTimers = () => {
+      if (pingTimer !== null) {
+        window.clearInterval(pingTimer);
+        pingTimer = null;
+      }
+      if (pongWatchdogTimer !== null) {
+        window.clearTimeout(pongWatchdogTimer);
+        pongWatchdogTimer = null;
+      }
+    };
 
     const triggerRevoked = (reason: 'deleted' | 'banned' | 'revoked') => {
       closed = true;
+      authenticatedRef.current = false;
+      outboundQueueRef.current = [];
       if (revokedNotified) return;
       revokedNotified = true;
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
         reconnectTimer = null;
       }
-      if (pingTimer !== null) {
-        window.clearInterval(pingTimer);
-        pingTimer = null;
-      }
+      clearHeartbeatTimers();
       callbacksRef.current.onSessionRevoked?.(reason);
     };
 
     const connect = () => {
       if (closed) return;
+      const existing = wsRef.current;
+      if (
+        existing &&
+        (existing.readyState === WebSocket.CONNECTING || existing.readyState === WebSocket.OPEN)
+      ) {
+        return;
+      }
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      const envWsBase =
+        typeof import.meta !== 'undefined' &&
+        typeof (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_WS_URL === 'string'
+          ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_WS_URL?.trim()
+          : '';
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${protocol}//${window.location.host}/ws`;
+      const url = envWsBase || `${protocol}//${window.location.host}/ws`;
 
       let ws: WebSocket;
       try {
@@ -243,6 +293,7 @@ export function useRealtime({
         return;
       }
       wsRef.current = ws;
+      authenticatedRef.current = false;
 
       ws.onopen = () => {
         attempt = 0;
@@ -250,15 +301,35 @@ export function useRealtime({
         if (token && token.length >= 32) {
           ws.send(JSON.stringify({ type: 'auth', token }));
         }
-        if (pingTimer !== null) window.clearInterval(pingTimer);
+        clearHeartbeatTimers();
         pingTimer = window.setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          try {
             ws.send(JSON.stringify({ type: 'ping' }));
+            if (pongWatchdogTimer !== null) {
+              window.clearTimeout(pongWatchdogTimer);
+            }
+            pongWatchdogTimer = window.setTimeout(() => {
+              pongWatchdogTimer = null;
+              if (wsRef.current === ws && ws.readyState === WebSocket.OPEN) {
+                try {
+                  ws.close(4000, 'Heartbeat timeout');
+                } catch {
+                  // onclose handles reconnect
+                }
+              }
+            }, 8_000);
+          } catch {
+            // ignore send failure
           }
-        }, 18_000);
+        }, 15_000);
       };
 
       ws.onmessage = (event) => {
+        if (pongWatchdogTimer !== null) {
+          window.clearTimeout(pongWatchdogTimer);
+          pongWatchdogTimer = null;
+        }
         let data: Record<string, unknown>;
         try {
           data = JSON.parse(String(event.data)) as Record<string, unknown>;
@@ -267,9 +338,25 @@ export function useRealtime({
         }
 
         const type = typeof data.type === 'string' ? data.type : '';
+        if (type === 'pong') {
+          return;
+        }
         if (type === 'auth:ok' || type === 'presence:sync_ok') {
           if (type === 'auth:ok') {
+            authenticatedRef.current = true;
             setConnected(true);
+            if (outboundQueueRef.current.length > 0 && ws.readyState === WebSocket.OPEN) {
+              const now = Date.now();
+              const pending = outboundQueueRef.current.splice(0, outboundQueueRef.current.length);
+              for (const item of pending) {
+                if (now - item.enqueuedAt >= 12_000) continue;
+                try {
+                  ws.send(JSON.stringify(item.payload));
+                } catch {
+                  // ignore individual flush error
+                }
+              }
+            }
           }
           if (Array.isArray(data.onlinePeerIds)) {
             setOnlineUserIds(
@@ -577,11 +664,9 @@ export function useRealtime({
       };
 
       ws.onclose = (event) => {
+        authenticatedRef.current = false;
         setConnected(false);
-        if (pingTimer !== null) {
-          window.clearInterval(pingTimer);
-          pingTimer = null;
-        }
+        clearHeartbeatTimers();
         if (wsRef.current === ws) {
           wsRef.current = null;
         }
@@ -601,6 +686,8 @@ export function useRealtime({
       };
     };
 
+    triggerConnectRef.current = connect;
+
     const scheduleReconnect = () => {
       if (closed) return;
       const delay = Math.min(12_000, 1200 * Math.pow(1.5, attempt));
@@ -611,27 +698,28 @@ export function useRealtime({
     const handleSyncTrigger = () => {
       if (document.visibilityState === 'visible') {
         const ws = wsRef.current;
-        if (ws && ws.readyState === WebSocket.OPEN) {
+        if (ws && ws.readyState === WebSocket.OPEN && authenticatedRef.current) {
           try {
             ws.send(JSON.stringify({ type: 'presence:sync' }));
           } catch {
             // ignore
           }
-        } else if (!closed && !ws) {
+        } else if (!closed) {
           connect();
         }
       }
     };
 
     const handleOnline = () => {
+      attempt = 0;
       const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
+      if (ws && ws.readyState === WebSocket.OPEN && authenticatedRef.current) {
         try {
           ws.send(JSON.stringify({ type: 'presence:sync' }));
         } catch {
           // ignore
         }
-      } else if (!closed && !ws) {
+      } else if (!closed) {
         connect();
       }
     };
@@ -643,10 +731,13 @@ export function useRealtime({
 
     return () => {
       closed = true;
+      authenticatedRef.current = false;
+      triggerConnectRef.current = null;
+      outboundQueueRef.current = [];
       document.removeEventListener('visibilitychange', handleSyncTrigger);
       window.removeEventListener('online', handleOnline);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      if (pingTimer !== null) window.clearInterval(pingTimer);
+      clearHeartbeatTimers();
       if (wsRef.current) {
         try {
           wsRef.current.close();

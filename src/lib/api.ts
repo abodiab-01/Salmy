@@ -1072,11 +1072,33 @@ export async function clearCallHistory(token: string): Promise<void> {
   });
 }
 
-export async function fetchIceServers(token: string): Promise<RTCIceServer[]> {
-  const data = await requestJson<{ iceServers: RTCIceServer[] }>('/api/calls/ice-servers', {
+export interface IceServersResponse {
+  iceServers: RTCIceServer[];
+  turnConfigured: boolean;
+  ttlSec: number;
+}
+
+export async function fetchIceServersWithMeta(token: string): Promise<IceServersResponse> {
+  const data = await requestJson<{
+    iceServers?: RTCIceServer[];
+    turnConfigured?: boolean;
+    ttlSec?: number;
+  }>('/api/calls/ice-servers', {
     headers: buildAuthHeaders(token),
   });
-  return Array.isArray(data.iceServers) ? data.iceServers : [];
+  return {
+    iceServers: Array.isArray(data.iceServers) ? data.iceServers : [],
+    turnConfigured: Boolean(data.turnConfigured),
+    ttlSec:
+      typeof data.ttlSec === 'number' && Number.isFinite(data.ttlSec) && data.ttlSec > 0
+        ? data.ttlSec
+        : 1800,
+  };
+}
+
+export async function fetchIceServers(token: string): Promise<RTCIceServer[]> {
+  const { iceServers } = await fetchIceServersWithMeta(token);
+  return iceServers;
 }
 
 export async function uploadCallRecording(

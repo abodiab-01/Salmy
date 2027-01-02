@@ -102,6 +102,20 @@ function isOriginAllowed(req: IncomingMessage): boolean {
   if (!origin) return true;
   try {
     const originUrl = new URL(origin);
+    const originOrigin = originUrl.origin.toLowerCase();
+    const allowedRaw = process.env.ALLOWED_ORIGINS?.trim() ?? '';
+    if (allowedRaw) {
+      const allowedSet = new Set(
+        allowedRaw
+          .split(/[\s,;]+/)
+          .map((item) => item.trim().toLowerCase().replace(/\/+$/, ''))
+          .filter(Boolean)
+      );
+      if (allowedSet.has('*') || allowedSet.has(originOrigin)) {
+        return true;
+      }
+    }
+
     const originHost = originUrl.host.toLowerCase();
     const originHostname = originUrl.hostname.toLowerCase();
     const candidates = new Set<string>();
@@ -833,20 +847,8 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
       } else if (directPeerUserId) {
         const directPeer = await findUserById(directPeerUserId);
         if (directPeer) {
-          const candidateNum = String(directPeer.row.numio_number ?? '');
-          const { results: contactHits } = await storage.queryAll(
-            'site_data',
-            (sql) => sql`
-              SELECT 1 FROM contacts
-              WHERE owner_user_id = ${caller.id} AND contact_numio_number = ${candidateNum}
-              LIMIT 1
-            `,
-            { strict: false }
-          );
-          if (contactHits.some((r) => r.value.length > 0)) {
-            peerUserId = String(directPeer.row.id);
-            peerNumioNumber = candidateNum;
-          }
+          peerUserId = String(directPeer.row.id);
+          peerNumioNumber = String(directPeer.row.numio_number ?? '');
         }
       }
 
@@ -1064,6 +1066,15 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         callId,
         fromUserId: userId,
         candidate: msg.candidate,
+      });
+      return;
+    }
+
+    if (type === 'call:ice_restart') {
+      sendToUser(otherId, {
+        type: 'call:ice_restart',
+        callId,
+        fromUserId: userId,
       });
       return;
     }
@@ -1302,6 +1313,7 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
         type === 'call:offer' ||
         type === 'call:answer' ||
         type === 'call:ice' ||
+        type === 'call:ice_restart' ||
         type === 'call:media_state'
       ) {
         handleCallSignal(ws, type, msg);

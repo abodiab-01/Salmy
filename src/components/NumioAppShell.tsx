@@ -56,7 +56,7 @@ import {
   fetchCallHistory,
   fetchContacts,
   fetchGroupInvitePreview,
-  fetchIceServers,
+  fetchIceServersWithMeta,
   fetchSupportUnread,
   fetchUserThreads,
   lookupContact,
@@ -214,6 +214,22 @@ function tuneOpusSdp(sdp?: string): string | undefined {
     return `${fmtpPrefix}${serialized}`;
   });
   return updated ? out.join('\r\n') : sdp;
+}
+
+async function applyLocalDescription(
+  pc: RTCPeerConnection,
+  desc: RTCSessionDescriptionInit
+): Promise<void> {
+  const tunedSdp = tuneOpusSdp(desc.sdp);
+  if (tunedSdp && tunedSdp !== desc.sdp) {
+    try {
+      await pc.setLocalDescription({ type: desc.type, sdp: tunedSdp });
+      return;
+    } catch {
+      // Browser rejected tuned SDP; fall back to unmodified browser-generated SDP
+    }
+  }
+  await pc.setLocalDescription(desc);
 }
 
 const SMART_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
@@ -485,25 +501,36 @@ export function NumioAppShell({
   const prevStatsRef = useRef<{ packetsLost: number; packetsReceived: number } | null>(null);
   const rtcConfigRef = useRef<RTCConfiguration>(RTC_CONFIG);
   const iceServersLoadedRef = useRef(false);
+  const iceServersLoadedAtRef = useRef(0);
+  const iceServersTtlMsRef = useRef(30 * 60_000);
   const iceServersPromiseRef = useRef<Promise<void> | null>(null);
+  const signalingChainRef = useRef<Promise<void>>(Promise.resolve());
+  const connectingTimeoutRef = useRef<number | null>(null);
+  const callingTimeoutRef = useRef<number | null>(null);
   const callRecorderRef = useRef<{ callId: string; recorder: ActiveCallRecorder } | null>(null);
   const uploadedCallIdsRef = useRef<Set<string>>(new Set());
   const onExitPortalRef = useRef(Boolean(onExitPortal));
   onExitPortalRef.current = Boolean(onExitPortal);
 
   const ensureIceServersLoaded = useCallback(async (timeoutMs = 2500): Promise<void> => {
-    if (iceServersLoadedRef.current) return;
+    const isFresh =
+      iceServersLoadedRef.current &&
+      Date.now() - iceServersLoadedAtRef.current < iceServersTtlMsRef.current;
+    if (isFresh) return;
     if (!iceServersPromiseRef.current) {
-      iceServersPromiseRef.current = fetchIceServers(token)
-        .then((servers) => {
-          if (servers.length > 0) {
+      iceServersPromiseRef.current = fetchIceServersWithMeta(token)
+        .then(({ iceServers, ttlSec }) => {
+          if (iceServers.length > 0) {
             rtcConfigRef.current = {
-              iceServers: servers,
+              iceServers,
               iceCandidatePoolSize: 10,
               bundlePolicy: 'max-bundle',
               rtcpMuxPolicy: 'require',
             };
             iceServersLoadedRef.current = true;
+            iceServersLoadedAtRef.current = Date.now();
+            const halfTtlMs = Math.floor((ttlSec * 1000) / 2);
+            iceServersTtlMsRef.current = Math.min(30 * 60_000, Math.max(120_000, halfTtlMs));
           }
         })
         .catch(() => {
@@ -524,6 +551,7 @@ export function NumioAppShell({
   // Preload server-provided STUN/TURN configuration on session mount
   useEffect(() => {
     iceServersLoadedRef.current = false;
+    iceServersLoadedAtRef.current = 0;
     void ensureIceServersLoaded(8000);
   }, [ensureIceServersLoaded]);
 
@@ -643,6 +671,14 @@ export function NumioAppShell({
     if (disconnectGraceTimerRef.current !== null) {
       window.clearTimeout(disconnectGraceTimerRef.current);
       disconnectGraceTimerRef.current = null;
+    }
+    if (connectingTimeoutRef.current !== null) {
+      window.clearTimeout(connectingTimeoutRef.current);
+      connectingTimeoutRef.current = null;
+    }
+    if (callingTimeoutRef.current !== null) {
+      window.clearTimeout(callingTimeoutRef.current);
+      callingTimeoutRef.current = null;
     }
 
     if (peerConnectionRef.current) {
@@ -1081,6 +1117,10 @@ export function NumioAppShell({
         window.clearTimeout(disconnectGraceTimerRef.current);
         disconnectGraceTimerRef.current = null;
       }
+      if (connectingTimeoutRef.current !== null) {
+        window.clearTimeout(connectingTimeoutRef.current);
+        connectingTimeoutRef.current = null;
+      }
       if (!callConnectedRef.current) {
         callConnectedRef.current = true;
         stopCallTones();
@@ -1099,16 +1139,57 @@ export function NumioAppShell({
       syncRemoteState(true);
     };
 
-    const attemptIceRestart = async () => {
+    const handleFatalDisconnect = () => {
+      const wasConnected = callConnectedRef.current;
+      if (callSessionRef.current?.callId === callId) {
+        sendRealtimeEventRef.current({ type: 'call:end', callId });
+      }
+      cleanupMediaAndRtc();
+      playCallEnded();
+      setCallSession((prev) =>
+        prev && prev.callId === callId
+          ? {
+              ...prev,
+              phase: 'ended',
+              statusMessage: wasConnected
+                ? txGlobal('انقطع الاتصال بالمكالمة', 'Call disconnected')
+                : txGlobal('تعذر ربط الصوت بين الجهازين، تحقق من الشبكة أو إعداد TURN', 'Could not connect audio between devices; check network or TURN settings'),
+            }
+          : prev
+      );
+      scheduleCallClose(2800);
+    };
+
+    const attemptIceRestart = async (force = false): Promise<boolean> => {
       if (
-        iceRestartAttemptedRef.current ||
+        (!force && iceRestartAttemptedRef.current) ||
         peerConnectionRef.current !== pc ||
-        callSessionRef.current?.callId !== callId ||
-        callSessionRef.current?.direction !== 'outgoing'
+        callSessionRef.current?.callId !== callId
       ) {
         return false;
       }
       iceRestartAttemptedRef.current = true;
+
+      if (callSessionRef.current?.direction !== 'outgoing') {
+        // Callee asks caller to issue a fresh ICE-restart offer and grants a brief recovery window
+        sendRealtimeEventRef.current({ type: 'call:ice_restart', callId });
+        if (disconnectGraceTimerRef.current === null) {
+          disconnectGraceTimerRef.current = window.setTimeout(() => {
+            disconnectGraceTimerRef.current = null;
+            if (
+              peerConnectionRef.current === pc &&
+              !callConnectedRef.current &&
+              (pc.connectionState === 'failed' ||
+                pc.connectionState === 'disconnected' ||
+                pc.iceConnectionState === 'failed')
+            ) {
+              handleFatalDisconnect();
+            }
+          }, 4500);
+        }
+        return true;
+      }
+
       try {
         const offer = await pc.createOffer({
           iceRestart: true,
@@ -1118,7 +1199,7 @@ export function NumioAppShell({
         if (peerConnectionRef.current !== pc || callSessionRef.current?.callId !== callId) {
           return false;
         }
-        await pc.setLocalDescription(offer);
+        await applyLocalDescription(pc, offer);
         sendRealtimeEventRef.current({
           type: 'call:offer',
           callId,
@@ -1130,22 +1211,32 @@ export function NumioAppShell({
       }
     };
 
-    const handleFatalDisconnect = () => {
-      cleanupMediaAndRtc();
-      playCallEnded();
-      setCallSession((prev) =>
-        prev && prev.callId === callId
-          ? {
-              ...prev,
-              phase: 'ended',
-              statusMessage: callConnectedRef.current
-                ? txGlobal('انقطع الاتصال بالمكالمة', 'Call disconnected')
-                : txGlobal('تعذر ربط الصوت بين الجهازين، تحقق من الشبكة أو إعداد TURN', 'Could not connect audio between devices; check network or TURN settings'),
+    // Guard against indefinite ICE 'checking' stall on restrictive networks
+    connectingTimeoutRef.current = window.setTimeout(() => {
+      connectingTimeoutRef.current = null;
+      if (
+        peerConnectionRef.current === pc &&
+        callSessionRef.current?.callId === callId &&
+        !callConnectedRef.current
+      ) {
+        void attemptIceRestart(true).then((restarted) => {
+          if (!restarted) {
+            handleFatalDisconnect();
+            return;
+          }
+          connectingTimeoutRef.current = window.setTimeout(() => {
+            connectingTimeoutRef.current = null;
+            if (
+              peerConnectionRef.current === pc &&
+              callSessionRef.current?.callId === callId &&
+              !callConnectedRef.current
+            ) {
+              handleFatalDisconnect();
             }
-          : prev
-      );
-      scheduleCallClose(2800);
-    };
+          }, 8000);
+        });
+      }
+    }, 22_000);
 
     pc.onicecandidate = (ev) => {
       if (ev.candidate) {
@@ -1162,12 +1253,20 @@ export function NumioAppShell({
       if (!remoteStream.getTracks().some((t) => t.id === track.id)) {
         remoteStream.addTrack(track);
       }
-      // Track receiving real RTP packets (onunmute) reliably signals connected media
+      // Track receiving real RTP packets (onunmute or already unmuted on connected peer) signals connected media
       track.onunmute = () => markCallConnected();
       track.onmute = () => syncRemoteState(false);
       track.onended = () => syncRemoteState(false);
-      // Do NOT prematurely mark call active before ICE/media packets actually flow
-      syncRemoteState(false);
+      if (
+        pc.connectionState === 'connected' ||
+        pc.iceConnectionState === 'connected' ||
+        pc.iceConnectionState === 'completed' ||
+        !track.muted
+      ) {
+        markCallConnected();
+      } else {
+        syncRemoteState(false);
+      }
     };
 
     pc.onconnectionstatechange = () => {
@@ -1179,7 +1278,7 @@ export function NumioAppShell({
           if (!restarted) handleFatalDisconnect();
         });
       } else if (state === 'disconnected') {
-        // Allow transient Wi-Fi/mobile handoffs up to 10s (attempting ICE restart) before ending
+        // Allow transient Wi-Fi/mobile handoffs up to 6s (attempting ICE restart) before ending
         if (disconnectGraceTimerRef.current === null) {
           disconnectGraceTimerRef.current = window.setTimeout(() => {
             disconnectGraceTimerRef.current = null;
@@ -1221,6 +1320,20 @@ export function NumioAppShell({
       }
     }
   }, []);
+
+  const enqueueSignalingTask = useCallback(
+    (callId: string, taskFn: () => Promise<void>) => {
+      signalingChainRef.current = signalingChainRef.current
+        .then(async () => {
+          if (callSessionRef.current?.callId !== callId) return;
+          await taskFn();
+        })
+        .catch(() => {
+          // Keep signaling chain alive even if an individual step rejects
+        });
+    },
+    []
+  );
 
   const handleCallEvent = useCallback(
     async (event: RealtimeCallEvent) => {
@@ -1272,6 +1385,10 @@ export function NumioAppShell({
       if (!current || current.callId !== event.callId) return;
 
       if (event.type === 'call:ringing') {
+        if (callingTimeoutRef.current !== null) {
+          window.clearTimeout(callingTimeoutRef.current);
+          callingTimeoutRef.current = null;
+        }
         setCallSession((prev) =>
           prev && prev.callId === event.callId ? { ...prev, phase: 'ringing' } : prev
         );
@@ -1354,150 +1471,204 @@ export function NumioAppShell({
       }
 
       if (event.type === 'call:accepted') {
+        if (callingTimeoutRef.current !== null) {
+          window.clearTimeout(callingTimeoutRef.current);
+          callingTimeoutRef.current = null;
+        }
         stopCallTones();
         setCallSession((prev) =>
           prev && prev.callId === event.callId
             ? { ...prev, phase: 'connecting', statusMessage: txGlobal('جاري الاتصال...', 'Connecting...') }
             : prev
         );
-        try {
+        enqueueSignalingTask(event.callId, async () => {
+          const activeSnap = callSessionRef.current;
+          if (!activeSnap || activeSnap.callId !== event.callId) return;
           let stream = localStreamRef.current;
           let videoAvailable = Boolean(stream && stream.getVideoTracks().length > 0);
           if (!stream) {
-            const acquired = await acquireCallMedia(
-              current.callType,
-              current.facingMode ?? 'user'
-            );
-            // Abort cleanly if user hung up while permission dialog was open
-            if (callSessionRef.current?.callId !== event.callId) {
-              for (const t of acquired.stream.getTracks()) t.stop();
+            try {
+              const acquired = await acquireCallMedia(
+                activeSnap.callType,
+                activeSnap.facingMode ?? 'user'
+              );
+              // Abort cleanly if user hung up while permission dialog was open
+              if (callSessionRef.current?.callId !== event.callId) {
+                for (const t of acquired.stream.getTracks()) t.stop();
+                return;
+              }
+              stream = acquired.stream;
+              videoAvailable = acquired.videoAvailable;
+              localStreamRef.current = stream;
+              setCallSession((prev) =>
+                prev && prev.callId === event.callId
+                  ? {
+                      ...prev,
+                      localStream: stream,
+                      cameraOff: activeSnap.callType === 'video' && !videoAvailable,
+                    }
+                  : prev
+              );
+            } catch {
+              sendRealtimeEventRef.current({ type: 'call:end', callId: event.callId });
+              cleanupMediaAndRtc();
+              playCallEnded();
+              setCallSession((prev) =>
+                prev && prev.callId === event.callId
+                  ? {
+                      ...prev,
+                      phase: 'unavailable',
+                      statusMessage:
+                        activeSnap.callType === 'video'
+                          ? txGlobal('يرجى السماح بالوصول إلى الميكروفون والكاميرا', 'Please allow microphone and camera access')
+                          : txGlobal('يرجى السماح بالوصول إلى الميكروفون', 'Please allow microphone access'),
+                    }
+                  : prev
+              );
+              scheduleCallClose(3200);
               return;
             }
-            stream = acquired.stream;
-            videoAvailable = acquired.videoAvailable;
-            localStreamRef.current = stream;
+          }
+
+          try {
+            if (callSessionRef.current?.callId !== event.callId) return;
+            await ensureIceServersLoaded();
+            if (callSessionRef.current?.callId !== event.callId) return;
+            const pc = peerConnectionRef.current ?? buildPeerConnection(event.callId, stream);
+            const offer = await pc.createOffer({
+              offerToReceiveAudio: true,
+              offerToReceiveVideo: activeSnap.callType === 'video',
+            });
+            if (callSessionRef.current?.callId !== event.callId) return;
+            await applyLocalDescription(pc, offer);
+            sendRealtimeEventRef.current({
+              type: 'call:offer',
+              callId: event.callId,
+              sdp: pc.localDescription ?? offer,
+            });
+            sendRealtimeEventRef.current({
+              type: 'call:media_state',
+              callId: event.callId,
+              muted: Boolean(callSessionRef.current?.muted),
+              cameraOff: Boolean(callSessionRef.current?.cameraOff || (activeSnap.callType === 'video' && !videoAvailable)),
+            });
+          } catch {
+            sendRealtimeEventRef.current({ type: 'call:end', callId: event.callId });
+            cleanupMediaAndRtc();
+            playCallEnded();
             setCallSession((prev) =>
               prev && prev.callId === event.callId
                 ? {
                     ...prev,
-                    localStream: stream,
-                    cameraOff: current.callType === 'video' && !videoAvailable,
+                    phase: 'ended',
+                    statusMessage: txGlobal('تعذر تهيئة اتصال WebRTC بين الجهازين', 'Failed to initialize WebRTC connection between devices'),
                   }
                 : prev
             );
+            scheduleCallClose(3200);
           }
-
-          if (callSessionRef.current?.callId !== event.callId) return;
-
-          await ensureIceServersLoaded();
-          if (callSessionRef.current?.callId !== event.callId) return;
-          const pc = peerConnectionRef.current ?? buildPeerConnection(event.callId, stream);
-          const offer = await pc.createOffer({
-            offerToReceiveAudio: true,
-            offerToReceiveVideo: current.callType === 'video',
-          });
-          if (callSessionRef.current?.callId !== event.callId) return;
-          const tunedOffer: RTCSessionDescriptionInit = {
-            type: offer.type,
-            sdp: tuneOpusSdp(offer.sdp),
-          };
-          await pc.setLocalDescription(tunedOffer);
-          sendRealtimeEventRef.current({
-            type: 'call:offer',
-            callId: event.callId,
-            sdp: pc.localDescription ?? tunedOffer,
-          });
-          sendRealtimeEventRef.current({
-            type: 'call:media_state',
-            callId: event.callId,
-            muted: Boolean(callSessionRef.current?.muted),
-            cameraOff: Boolean(callSessionRef.current?.cameraOff || (current.callType === 'video' && !videoAvailable)),
-          });
-        } catch {
-          sendRealtimeEventRef.current({ type: 'call:end', callId: event.callId });
-          cleanupMediaAndRtc();
-          playCallEnded();
-          setCallSession((prev) =>
-            prev && prev.callId === event.callId
-              ? {
-                  ...prev,
-                  phase: 'unavailable',
-                  statusMessage:
-                    current.callType === 'video'
-                      ? txGlobal('يرجى السماح بالوصول إلى الميكروفون والكاميرا', 'Please allow microphone and camera access')
-                      : txGlobal('يرجى السماح بالوصول إلى الميكروفون', 'Please allow microphone access'),
-                }
-              : prev
-          );
-          scheduleCallClose(3200);
-        }
+        });
         return;
       }
 
       if (event.type === 'call:offer' && event.sdp) {
-        try {
-          let pc = peerConnectionRef.current;
-          if (!pc) {
-            const stream = localStreamRef.current;
-            if (!stream) return;
-            pc = buildPeerConnection(event.callId, stream);
+        const offerSdp = event.sdp;
+        enqueueSignalingTask(event.callId, async () => {
+          try {
+            let pc = peerConnectionRef.current;
+            if (!pc) {
+              const stream = localStreamRef.current;
+              if (!stream) return;
+              pc = buildPeerConnection(event.callId, stream);
+            }
+            if (pc.signalingState !== 'stable' && pc.signalingState !== 'have-local-offer') {
+              return;
+            }
+            await pc.setRemoteDescription(new RTCSessionDescription(offerSdp));
+            await flushPendingCandidates(pc);
+            const answer = await pc.createAnswer();
+            if (callSessionRef.current?.callId !== event.callId) return;
+            await applyLocalDescription(pc, answer);
+            sendRealtimeEventRef.current({
+              type: 'call:answer',
+              callId: event.callId,
+              sdp: pc.localDescription ?? answer,
+            });
+            sendRealtimeEventRef.current({
+              type: 'call:media_state',
+              callId: event.callId,
+              muted: Boolean(callSessionRef.current?.muted),
+              cameraOff: Boolean(callSessionRef.current?.cameraOff),
+            });
+          } catch {
+            // ignore duplicate/out-of-order signaling errors
           }
-          if (pc.signalingState !== 'stable' && pc.signalingState !== 'have-local-offer') {
-            return;
-          }
-          await pc.setRemoteDescription(new RTCSessionDescription(event.sdp));
-          await flushPendingCandidates(pc);
-          const answer = await pc.createAnswer();
-          if (callSessionRef.current?.callId !== event.callId) return;
-          const tunedAnswer: RTCSessionDescriptionInit = {
-            type: answer.type,
-            sdp: tuneOpusSdp(answer.sdp),
-          };
-          await pc.setLocalDescription(tunedAnswer);
-          sendRealtimeEventRef.current({
-            type: 'call:answer',
-            callId: event.callId,
-            sdp: pc.localDescription ?? tunedAnswer,
-          });
-          sendRealtimeEventRef.current({
-            type: 'call:media_state',
-            callId: event.callId,
-            muted: Boolean(callSessionRef.current?.muted),
-            cameraOff: Boolean(callSessionRef.current?.cameraOff),
-          });
-        } catch {
-          // ignore duplicate/out-of-order signaling errors
-        }
+        });
         return;
       }
 
       if (event.type === 'call:answer' && event.sdp) {
-        const pc = peerConnectionRef.current;
-        if (pc && pc.signalingState === 'have-local-offer') {
-          try {
-            await pc.setRemoteDescription(new RTCSessionDescription(event.sdp));
-            await flushPendingCandidates(pc);
-          } catch {
-            // ignore duplicate answers
+        const answerSdp = event.sdp;
+        enqueueSignalingTask(event.callId, async () => {
+          const pc = peerConnectionRef.current;
+          if (pc && pc.signalingState === 'have-local-offer') {
+            try {
+              await pc.setRemoteDescription(new RTCSessionDescription(answerSdp));
+              await flushPendingCandidates(pc);
+            } catch {
+              // ignore duplicate answers
+            }
           }
-        }
+        });
         return;
       }
 
       if (event.type === 'call:ice' && event.candidate) {
-        const pc = peerConnectionRef.current;
-        if (pc && pc.remoteDescription) {
-          try {
-            await pc.addIceCandidate(new RTCIceCandidate(event.candidate));
-          } catch {
-            // ignore stale ICE
+        const iceCandidate = event.candidate;
+        enqueueSignalingTask(event.callId, async () => {
+          const pc = peerConnectionRef.current;
+          if (pc && pc.remoteDescription) {
+            try {
+              await pc.addIceCandidate(new RTCIceCandidate(iceCandidate));
+            } catch {
+              // ignore stale ICE
+            }
+          } else {
+            pendingCandidatesRef.current.push(iceCandidate);
           }
-        } else {
-          pendingCandidatesRef.current.push(event.candidate);
-        }
+        });
+        return;
+      }
+
+      if (event.type === 'call:ice_restart') {
+        enqueueSignalingTask(event.callId, async () => {
+          const pc = peerConnectionRef.current;
+          const activeSnap = callSessionRef.current;
+          if (!pc || !activeSnap || activeSnap.callId !== event.callId) return;
+          if (activeSnap.direction !== 'outgoing' || iceRestartAttemptedRef.current) return;
+          iceRestartAttemptedRef.current = true;
+          try {
+            const offer = await pc.createOffer({
+              iceRestart: true,
+              offerToReceiveAudio: true,
+              offerToReceiveVideo: activeSnap.callType === 'video',
+            });
+            if (peerConnectionRef.current !== pc || callSessionRef.current?.callId !== event.callId) {
+              return;
+            }
+            await applyLocalDescription(pc, offer);
+            sendRealtimeEventRef.current({
+              type: 'call:offer',
+              callId: event.callId,
+              sdp: pc.localDescription ?? offer,
+            });
+          } catch {
+            // ignore failed restart offer
+          }
+        });
       }
     },
-    [buildPeerConnection, cleanupMediaAndRtc, flushPendingCandidates, scheduleCallClose]
+    [buildPeerConnection, cleanupMediaAndRtc, enqueueSignalingTask, ensureIceServersLoaded, flushPendingCandidates, scheduleCallClose]
   );
 
   const handleCallLogUpdated = useCallback((entry: ApiCallLogItem) => {
@@ -2267,7 +2438,32 @@ export function NumioAppShell({
             : prev
         );
         scheduleCallClose(3000);
+        return;
       }
+
+      if (callingTimeoutRef.current !== null) {
+        window.clearTimeout(callingTimeoutRef.current);
+      }
+      callingTimeoutRef.current = window.setTimeout(() => {
+        callingTimeoutRef.current = null;
+        if (
+          callSessionRef.current?.callId === callId &&
+          callSessionRef.current?.phase === 'calling'
+        ) {
+          cleanupMediaAndRtc();
+          playCallEnded();
+          setCallSession((prev) =>
+            prev && prev.callId === callId
+              ? {
+                  ...prev,
+                  phase: 'unavailable',
+                  statusMessage: txGlobal('تعذر الاتصال بخادم المكالمات الآن', 'Unable to reach call server right now'),
+                }
+              : prev
+          );
+          scheduleCallClose(3000);
+        }
+      }, 12_000);
     },
     [cleanupMediaAndRtc, scheduleCallClose, sendEvent]
   );
@@ -2299,13 +2495,17 @@ export function NumioAppShell({
               ...prev,
               localStream: acquired.stream,
               cameraOff: current.callType === 'video' && !acquired.videoAvailable,
+              statusMessage: txGlobal('جاري ربط الاتصال...', 'Connecting call...'),
             }
           : prev
       );
       await ensureIceServersLoaded();
       if (callSessionRef.current?.callId !== current.callId) return;
       buildPeerConnection(current.callId, acquired.stream);
-      sendEvent({ type: 'call:accept', callId: current.callId });
+      const sent = sendEvent({ type: 'call:accept', callId: current.callId });
+      if (!sent) {
+        throw new Error('ws_accept_failed');
+      }
     } catch {
       sendEvent({ type: 'call:reject', callId: current.callId, reason: 'declined' });
       cleanupMediaAndRtc();

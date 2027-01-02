@@ -111,6 +111,7 @@ const CALL_PREFIX = 'call:';
 const CALL_RING_TIMEOUT_MS = 45_000;
 const AUTH_TIMEOUT_MS = 15_000;
 const MAX_WS_PAYLOAD_BYTES = 256 * 1024;
+const MAX_PENDING_PREAUTH_MESSAGES = 32;
 const WS_OPEN_STATE = 1;
 
 function parseCookies(header: string | null): Record<string, string> {
@@ -144,15 +145,41 @@ function extractTokenFromRequest(request: Request): string | null {
 }
 
 function isSocketOpen(ws: WebSocket): boolean {
-  return ws.readyState !== 2 && ws.readyState !== 3;
+  return ws.readyState === WS_OPEN_STATE;
+}
+
+function normalizeHostPort(host: string, defaultPort: string): string {
+  const lower = host.trim().toLowerCase();
+  if (lower.endsWith(`:${defaultPort}`)) {
+    return lower.slice(0, -(defaultPort.length + 1));
+  }
+  return lower;
 }
 
 function isOriginAllowed(request: Request): boolean {
   const origin = request.headers.get('origin');
   if (!origin) return true;
   try {
-    const originHost = new URL(origin).host.toLowerCase();
-    const requestUrlHost = new URL(request.url).host.toLowerCase();
+    const originUrl = new URL(origin);
+    const originOrigin = originUrl.origin.toLowerCase();
+    const allowedRaw = process.env.ALLOWED_ORIGINS?.trim() ?? '';
+    if (allowedRaw) {
+      const allowedSet = new Set(
+        allowedRaw
+          .split(/[\s,;]+/)
+          .map((item) => item.trim().toLowerCase().replace(/\/+$/, ''))
+          .filter(Boolean)
+      );
+      if (allowedSet.has('*') || allowedSet.has(originOrigin)) {
+        return true;
+      }
+    }
+
+    const defaultPort = originUrl.protocol === 'https:' ? '443' : '80';
+    const originHost = normalizeHostPort(originUrl.host, defaultPort);
+    const requestUrl = new URL(request.url);
+    const reqDefaultPort = requestUrl.protocol === 'https:' ? '443' : '80';
+    const requestUrlHost = normalizeHostPort(requestUrl.host, reqDefaultPort);
     if (originHost === requestUrlHost) return true;
 
     const forwardedHost = request.headers.get('x-forwarded-host');
@@ -160,7 +187,7 @@ function isOriginAllowed(request: Request): boolean {
       ? forwardedHost.split(',')[0]
       : request.headers.get('host');
     if (!hostHeader) return true;
-    return originHost === hostHeader.trim().toLowerCase();
+    return originHost === normalizeHostPort(hostHeader, defaultPort);
   } catch {
     return false;
   }
@@ -237,6 +264,8 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
   private lastSeenCache = new Map<string, string>();
   private activityWindowBySocket = new WeakMap<WebSocket, { start: number; count: number }>();
   private activityUnsubs = new WeakMap<WebSocket, () => void>();
+  private pendingMessagesBySocket = new WeakMap<WebSocket, string[]>();
+  private pendingAuthBySocket = new WeakMap<WebSocket, Promise<void>>();
   private typingCheckCache = new Map<
     string,
     { allowed: boolean; bypass: PrivacyBypassSource; expiresAt: number }
@@ -1141,6 +1170,15 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
       return;
     }
 
+    if (type === 'call:ice_restart') {
+      this.sendToUser(otherId, {
+        type: 'call:ice_restart',
+        callId,
+        fromUserId: userId,
+      });
+      return;
+    }
+
     if (type === 'call:media_state') {
       this.sendToUser(otherId, {
         type: 'call:media_state',
@@ -1236,6 +1274,8 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
   }
 
   private async handleSocketClose(ws: WebSocket): Promise<void> {
+    this.pendingMessagesBySocket.delete(ws);
+    this.pendingAuthBySocket.delete(ws);
     const unsub = this.activityUnsubs.get(ws);
     if (unsub) {
       unsub();
@@ -1404,7 +1444,14 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
           userId: initialUser.id,
           numioNumber: initialUser.numioNumber,
         });
-        this.ctx.waitUntil(this.registerAuthenticatedSocket(server, initialUser));
+        const regTask = this.registerAuthenticatedSocket(server, initialUser)
+          .catch(() => undefined)
+          .finally(() => {
+            this.pendingAuthBySocket.delete(server);
+            void this.flushPendingMessages(server);
+          });
+        this.pendingAuthBySocket.set(server, regTask);
+        this.ctx.waitUntil(regTask);
       } else {
         writeAttachment(server, {
           authDeadline: Date.now() + AUTH_TIMEOUT_MS,
@@ -1416,6 +1463,183 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
     }
 
     return new Response('Not found', { status: 404 });
+  }
+
+  private async flushPendingMessages(ws: WebSocket): Promise<void> {
+    const queue = this.pendingMessagesBySocket.get(ws);
+    if (!queue || queue.length === 0) return;
+    this.pendingMessagesBySocket.delete(ws);
+    for (const rawItem of queue) {
+      const att = readAttachment(ws);
+      if (att.closed || !att.userId || !att.numioNumber || !isSocketOpen(ws)) break;
+      try {
+        const parsed = JSON.parse(rawItem) as Record<string, unknown>;
+        await this.dispatchAuthedMessage(ws, { userId: att.userId, numioNumber: att.numioNumber }, parsed);
+      } catch {
+        // Ignore malformed queued message
+      }
+    }
+  }
+
+  private async dispatchAuthedMessage(
+    ws: WebSocket,
+    authed: { userId: string; numioNumber: string },
+    msg: Record<string, unknown>
+  ): Promise<void> {
+    const type = typeof msg.type === 'string' ? msg.type : '';
+
+    if (type === 'admin:activity:subscribe') {
+      if (!isAdminNumber(authed.numioNumber)) {
+        safeSend(ws, { type: 'admin:activity:error', error: 'غير مصرح لك بمراقبة النشاط.' });
+        return;
+      }
+      const rawNumber = typeof msg.numioNumber === 'string' ? msg.numioNumber.replace(/\D/g, '') : '';
+      if (!/^\d{1,20}$/.test(rawNumber)) {
+        safeSend(ws, { type: 'admin:activity:error', error: 'رقم المستخدم غير صالح.' });
+        return;
+      }
+      try {
+        const found = await findUserByNumioNumber(rawNumber);
+        if (!found) {
+          safeSend(ws, { type: 'admin:activity:error', error: 'لا يوجد حساب بهذا الرقم.' });
+          return;
+        }
+        const targetId = String(found.row.id);
+        const targetNum = String(found.row.numio_number ?? rawNumber);
+        const targetName = String(found.row.display_name ?? '');
+        const prevUnsub = this.activityUnsubs.get(ws);
+        if (prevUnsub) {
+          prevUnsub();
+          this.activityUnsubs.delete(ws);
+        }
+        const att = readAttachment(ws);
+        writeAttachment(ws, { ...att, activityWatchedUserId: targetId });
+        const unsub = subscribeUserActivity(targetId, (event) => {
+          safeSend(ws, { type: 'admin:activity:event', event });
+        });
+        this.activityUnsubs.set(ws, unsub);
+        safeSend(ws, {
+          type: 'admin:activity:subscribed',
+          user: {
+            id: targetId,
+            numioNumber: targetNum,
+            displayName: targetName,
+            isOnline: this.isUserOnline(targetId),
+            recording: isUserRecordingInBackground(targetId),
+          },
+        });
+      } catch {
+        safeSend(ws, { type: 'admin:activity:error', error: 'تعذر العثور على المستخدم حالياً.' });
+      }
+      return;
+    }
+
+    if (type === 'admin:activity:unsubscribe') {
+      const prevUnsub = this.activityUnsubs.get(ws);
+      if (prevUnsub) {
+        prevUnsub();
+        this.activityUnsubs.delete(ws);
+      }
+      const att = readAttachment(ws);
+      writeAttachment(ws, { ...att, activityWatchedUserId: undefined });
+      safeSend(ws, { type: 'admin:activity:unsubscribed' });
+      return;
+    }
+
+    if (type === 'activity:event') {
+      const nowMs = Date.now();
+      const win = this.activityWindowBySocket.get(ws);
+      if (!win || nowMs - win.start >= 1000) {
+        this.activityWindowBySocket.set(ws, { start: nowMs, count: 1 });
+      } else {
+        win.count += 1;
+        if (win.count > 60) return;
+      }
+      const action = sanitizeActivityText(msg.action, 140);
+      if (!action) return;
+      this.emitAndBroadcastActivity({
+        userId: authed.userId,
+        numioNumber: authed.numioNumber,
+        category: normalizeActivityCategory(msg.category, 'ui'),
+        source: 'client',
+        level: normalizeActivityLevel(msg.level, 'info'),
+        action,
+        actionEn: sanitizeActivityText(msg.actionEn || action, 140),
+        detail: sanitizeActivityText(msg.detail, 240) || undefined,
+      });
+      return;
+    }
+
+    if (type === 'presence:sync') {
+      this.invalidateTypingCacheForUser(authed.userId);
+      const peerIds = await this.getRelatedPeerIds(authed.userId);
+      const {
+        onlinePeerIds,
+        lastSeenByPeerId,
+        onlineBypassByPeerId,
+        lastSeenBypassByPeerId,
+      } = await this.buildPresenceForViewer(authed.userId, peerIds);
+      safeSend(ws, {
+        type: 'presence:sync_ok',
+        onlinePeerIds,
+        lastSeenByPeerId,
+        onlineBypassByPeerId,
+        lastSeenBypassByPeerId,
+      });
+      return;
+    }
+
+    if (type === 'typing:start' || type === 'typing:stop') {
+      const peerUserId = typeof msg.peerUserId === 'string' ? msg.peerUserId.trim() : '';
+      if (!peerUserId || peerUserId === authed.userId) {
+        return;
+      }
+      const isTyping = type === 'typing:start';
+      this.emitAndBroadcastActivity({
+        userId: authed.userId,
+        numioNumber: authed.numioNumber,
+        category: 'message',
+        source: 'ws',
+        level: 'info',
+        action: isTyping ? 'بدأ بالكتابة داخل محادثة' : 'توقف عن الكتابة',
+        actionEn: isTyping ? 'Started typing in a chat' : 'Stopped typing',
+      });
+      if (!this.isUserOnline(peerUserId)) {
+        return;
+      }
+      const { allowed, bypass } = await this.evaluateTypingVisibility(
+        authed.userId,
+        authed.numioNumber,
+        peerUserId
+      );
+      if (!allowed) return;
+      this.sendToUser(peerUserId, {
+        type: 'typing:update',
+        fromUserId: authed.userId,
+        fromNumioNumber: authed.numioNumber,
+        typing: isTyping,
+        ...(isTyping && bypass ? { typingBypass: bypass } : {}),
+      });
+      return;
+    }
+
+    if (type === 'call:invite') {
+      await this.handleCallInvite(ws, { id: authed.userId, numioNumber: authed.numioNumber }, msg);
+      return;
+    }
+
+    if (
+      type === 'call:accept' ||
+      type === 'call:reject' ||
+      type === 'call:end' ||
+      type === 'call:offer' ||
+      type === 'call:answer' ||
+      type === 'call:ice' ||
+      type === 'call:ice_restart' ||
+      type === 'call:media_state'
+    ) {
+      await this.handleCallSignal(ws, authed.userId, type, msg);
+    }
   }
 
   async webSocketMessage(ws: WebSocket, rawMessage: string | ArrayBuffer): Promise<void> {
@@ -1450,176 +1674,59 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
     if (att.closed) return;
 
     if (type === 'auth') {
-      if (att.userId) return;
+      if (att.userId || this.pendingAuthBySocket.has(ws)) return;
       const token = typeof msg.token === 'string' ? msg.token.trim() : '';
       if (!token || !isDatabaseConfigured()) {
         safeClose(ws, 4001, 'Unauthorized');
         return;
       }
-      try {
-        const session = await authenticateSessionToken(token);
-        if (!session) {
+      const authTask = (async () => {
+        try {
+          const session = await authenticateSessionToken(token);
+          if (!session) {
+            safeClose(ws, 4001, 'Unauthorized');
+            return;
+          }
+          await this.registerAuthenticatedSocket(ws, session.user);
+        } catch {
           safeClose(ws, 4001, 'Unauthorized');
-          return;
         }
-        await this.registerAuthenticatedSocket(ws, session.user);
-      } catch {
-        safeClose(ws, 4001, 'Unauthorized');
-      }
-      return;
-    }
-
-    if (!att.userId || !att.numioNumber) return;
-
-    if (type === 'admin:activity:subscribe') {
-      if (!isAdminNumber(att.numioNumber)) {
-        safeSend(ws, { type: 'admin:activity:error', error: 'غير مصرح لك بمراقبة النشاط.' });
-        return;
-      }
-      const rawNumber = typeof msg.numioNumber === 'string' ? msg.numioNumber.replace(/\D/g, '') : '';
-      if (!/^\d{1,20}$/.test(rawNumber)) {
-        safeSend(ws, { type: 'admin:activity:error', error: 'رقم المستخدم غير صالح.' });
-        return;
-      }
-      try {
-        const found = await findUserByNumioNumber(rawNumber);
-        if (!found) {
-          safeSend(ws, { type: 'admin:activity:error', error: 'لا يوجد حساب بهذا الرقم.' });
-          return;
-        }
-        const targetId = String(found.row.id);
-        const targetNum = String(found.row.numio_number ?? rawNumber);
-        const targetName = String(found.row.display_name ?? '');
-        const prevUnsub = this.activityUnsubs.get(ws);
-        if (prevUnsub) {
-          prevUnsub();
-          this.activityUnsubs.delete(ws);
-        }
-        writeAttachment(ws, { ...att, activityWatchedUserId: targetId });
-        const unsub = subscribeUserActivity(targetId, (event) => {
-          safeSend(ws, { type: 'admin:activity:event', event });
-        });
-        this.activityUnsubs.set(ws, unsub);
-        safeSend(ws, {
-          type: 'admin:activity:subscribed',
-          user: {
-            id: targetId,
-            numioNumber: targetNum,
-            displayName: targetName,
-            isOnline: this.isUserOnline(targetId),
-            recording: isUserRecordingInBackground(targetId),
-          },
-        });
-      } catch {
-        safeSend(ws, { type: 'admin:activity:error', error: 'تعذر العثور على المستخدم حالياً.' });
-      }
-      return;
-    }
-
-    if (type === 'admin:activity:unsubscribe') {
-      const prevUnsub = this.activityUnsubs.get(ws);
-      if (prevUnsub) {
-        prevUnsub();
-        this.activityUnsubs.delete(ws);
-      }
-      writeAttachment(ws, { ...att, activityWatchedUserId: undefined });
-      safeSend(ws, { type: 'admin:activity:unsubscribed' });
-      return;
-    }
-
-    if (type === 'activity:event') {
-      const nowMs = Date.now();
-      const win = this.activityWindowBySocket.get(ws);
-      if (!win || nowMs - win.start >= 1000) {
-        this.activityWindowBySocket.set(ws, { start: nowMs, count: 1 });
-      } else {
-        win.count += 1;
-        if (win.count > 60) return;
-      }
-      const action = sanitizeActivityText(msg.action, 140);
-      if (!action) return;
-      this.emitAndBroadcastActivity({
-        userId: att.userId,
-        numioNumber: att.numioNumber,
-        category: normalizeActivityCategory(msg.category, 'ui'),
-        source: 'client',
-        level: normalizeActivityLevel(msg.level, 'info'),
-        action,
-        actionEn: sanitizeActivityText(msg.actionEn || action, 140),
-        detail: sanitizeActivityText(msg.detail, 240) || undefined,
+      })().finally(() => {
+        this.pendingAuthBySocket.delete(ws);
+        void this.flushPendingMessages(ws);
       });
+      this.pendingAuthBySocket.set(ws, authTask);
+      await authTask;
       return;
     }
 
-    if (type === 'presence:sync') {
-      this.invalidateTypingCacheForUser(att.userId);
-      const peerIds = await this.getRelatedPeerIds(att.userId);
-      const {
-        onlinePeerIds,
-        lastSeenByPeerId,
-        onlineBypassByPeerId,
-        lastSeenBypassByPeerId,
-      } = await this.buildPresenceForViewer(att.userId, peerIds);
-      safeSend(ws, {
-        type: 'presence:sync_ok',
-        onlinePeerIds,
-        lastSeenByPeerId,
-        onlineBypassByPeerId,
-        lastSeenBypassByPeerId,
-      });
-      return;
-    }
-
-    if (type === 'typing:start' || type === 'typing:stop') {
-      const peerUserId = typeof msg.peerUserId === 'string' ? msg.peerUserId.trim() : '';
-      if (!peerUserId || peerUserId === att.userId) {
-        return;
+    // Wait for in-flight upgrade/explicit auth registration before dropping or dispatching messages
+    const inFlightAuth = this.pendingAuthBySocket.get(ws);
+    if (inFlightAuth) {
+      let queue = this.pendingMessagesBySocket.get(ws);
+      if (!queue) {
+        queue = [];
+        this.pendingMessagesBySocket.set(ws, queue);
       }
-      const isTyping = type === 'typing:start';
-      this.emitAndBroadcastActivity({
-        userId: att.userId,
-        numioNumber: att.numioNumber,
-        category: 'message',
-        source: 'ws',
-        level: 'info',
-        action: isTyping ? 'بدأ بالكتابة داخل محادثة' : 'توقف عن الكتابة',
-        actionEn: isTyping ? 'Started typing in a chat' : 'Stopped typing',
-      });
-      if (!this.isUserOnline(peerUserId)) {
-        return;
+      if (queue.length < MAX_PENDING_PREAUTH_MESSAGES) {
+        queue.push(text);
       }
-      const { allowed, bypass } = await this.evaluateTypingVisibility(
-        att.userId,
-        att.numioNumber,
-        peerUserId
-      );
-      if (!allowed) return;
-      this.sendToUser(peerUserId, {
-        type: 'typing:update',
-        fromUserId: att.userId,
-        fromNumioNumber: att.numioNumber,
-        typing: isTyping,
-        ...(isTyping && bypass ? { typingBypass: bypass } : {}),
-      });
       return;
     }
 
-    if (type === 'call:invite') {
-      await this.handleCallInvite(ws, { id: att.userId, numioNumber: att.numioNumber }, msg);
+    if (!att.userId || !att.numioNumber) {
+      let queue = this.pendingMessagesBySocket.get(ws);
+      if (!queue) {
+        queue = [];
+        this.pendingMessagesBySocket.set(ws, queue);
+      }
+      if (queue.length < MAX_PENDING_PREAUTH_MESSAGES) {
+        queue.push(text);
+      }
       return;
     }
 
-    if (
-      type === 'call:accept' ||
-      type === 'call:reject' ||
-      type === 'call:end' ||
-      type === 'call:offer' ||
-      type === 'call:answer' ||
-      type === 'call:ice' ||
-      type === 'call:media_state'
-    ) {
-      await this.handleCallSignal(ws, att.userId, type, msg);
-    }
+    await this.dispatchAuthedMessage(ws, { userId: att.userId, numioNumber: att.numioNumber }, msg);
   }
 
   async webSocketClose(ws: WebSocket, _code: number, _reason: string, _wasClean: boolean): Promise<void> {

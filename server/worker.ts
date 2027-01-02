@@ -26,7 +26,8 @@ const ONLINE_SNAPSHOT_PATHS = new Set([
 
 const realtimeContext = new AsyncLocalStorage<RequestRealtimeContext>();
 
-function getHubStub(env: WorkerEnv): DurableObjectStub {
+function getHubStub(env: WorkerEnv): DurableObjectStub | null {
+  if (!env.REALTIME_HUB) return null;
   const id = env.REALTIME_HUB.idFromName(DO_HUB_NAME);
   return env.REALTIME_HUB.get(id);
 }
@@ -38,6 +39,10 @@ function dispatchRealtimeEvent(payload: InternalRealtimeEvent): boolean {
     return false;
   }
   const stub = getHubStub(store.env);
+  if (!stub) {
+    console.warn(`REALTIME_HUB binding missing while dispatching ${payload.action}`);
+    return false;
+  }
   const task = stub
     .fetch(`${INTERNAL_HUB_ORIGIN}/internal/event`, {
       method: 'POST',
@@ -53,6 +58,7 @@ function dispatchRealtimeEvent(payload: InternalRealtimeEvent): boolean {
 async function fetchOnlineUserIdsSnapshot(env: WorkerEnv): Promise<Set<string>> {
   try {
     const stub = getHubStub(env);
+    if (!stub) return new Set();
     const res = await stub.fetch(`${INTERNAL_HUB_ORIGIN}/internal/online-users`, {
       method: 'GET',
     });
@@ -140,6 +146,9 @@ export default {
     // Route WebSocket upgrades directly to the global RealtimeHub Durable Object
     if (normalizedPath === '/ws') {
       const stub = getHubStub(env);
+      if (!stub) {
+        return new Response('Realtime hub unavailable', { status: 503 });
+      }
       return stub.fetch(request);
     }
 
@@ -167,6 +176,9 @@ export default {
     }
 
     // Static assets + SPA fallback
+    if (!env.ASSETS) {
+      return new Response('Not found', { status: 404 });
+    }
     return env.ASSETS.fetch(request);
   },
 } satisfies ExportedHandler<WorkerEnv>;
