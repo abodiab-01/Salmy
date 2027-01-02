@@ -34,7 +34,7 @@ interface AdminHealthSectionProps {
   authToken: string;
   wsConnected: boolean;
   sendWsEvent: (payload: Record<string, unknown>) => boolean;
-  latestActivityMessage: { seq: number; msg: AdminActivityMessage } | null;
+  subscribeActivityMessage: (listener: (msg: AdminActivityMessage) => void) => () => void;
   onNotify: (text: string, tone?: 'ok' | 'err') => void;
 }
 
@@ -121,7 +121,7 @@ export function AdminHealthSection({
   authToken,
   wsConnected,
   sendWsEvent,
-  latestActivityMessage,
+  subscribeActivityMessage,
   onNotify,
 }: AdminHealthSectionProps) {
   const { isEn, tx } = useLanguage();
@@ -143,11 +143,41 @@ export function AdminHealthSection({
   const [savedLogs, setSavedLogs] = useState<AdminSavedActivitySummary[]>([]);
   const [loadingWatches, setLoadingWatches] = useState(false);
 
-  const consoleEndRef = useRef<HTMLDivElement | null>(null);
+  const consoleScrollRef = useRef<HTMLDivElement | null>(null);
   const watchingRef = useRef(false);
+  const desiredWatchNumberRef = useRef<string | null>(null);
   const targetUserRef = useRef<AdminActivityTargetUser | null>(null);
+  const localStatusSeqRef = useRef(0);
   watchingRef.current = watching;
   targetUserRef.current = targetUser;
+
+  const appendEventImmediate = useCallback((incoming: AdminActivityEventItem) => {
+    setEvents((prev) => {
+      if (prev.some((e) => e.id === incoming.id)) return prev;
+      const next = [...prev, incoming];
+      return next.length > MAX_LIVE_EVENTS ? next.slice(next.length - MAX_LIVE_EVENTS) : next;
+    });
+  }, []);
+
+  const appendLocalStatusEvent = useCallback(
+    (params: { action: string; actionEn: string; detail?: string; level?: 'info' | 'warn' | 'error' }) => {
+      const target = targetUserRef.current;
+      localStatusSeqRef.current += 1;
+      appendEventImmediate({
+        id: `local-status-${Date.now()}-${localStatusSeqRef.current}`,
+        userId: target?.id ?? 'system',
+        numioNumber: target?.numioNumber ?? '',
+        category: 'connection',
+        source: 'server',
+        level: params.level ?? 'info',
+        action: params.action,
+        actionEn: params.actionEn,
+        detail: params.detail,
+        createdAt: new Date().toISOString(),
+      });
+    },
+    [appendEventImmediate]
+  );
 
   const loadWatches = useCallback(async () => {
     setLoadingWatches(true);
@@ -182,75 +212,89 @@ export function AdminHealthSection({
   // Unsubscribe cleanly when leaving System Health tab (background recording keeps running on server!)
   useEffect(() => {
     return () => {
+      desiredWatchNumberRef.current = null;
       sendWsEvent({ type: 'admin:activity:unsubscribe' });
     };
   }, [sendWsEvent]);
 
-  // Re-subscribe automatically if the WebSocket reconnects while watching
+  // Re-subscribe automatically whenever the WebSocket connects/reconnects while watching
   useEffect(() => {
-    if (wsConnected && watchingRef.current && targetUserRef.current) {
+    const numberToWatch = desiredWatchNumberRef.current ?? targetUserRef.current?.numioNumber ?? null;
+    if (wsConnected && (watchingRef.current || desiredWatchNumberRef.current) && numberToWatch) {
       sendWsEvent({
         type: 'admin:activity:subscribe',
-        numioNumber: targetUserRef.current.numioNumber,
+        numioNumber: numberToWatch,
       });
     }
   }, [wsConnected, sendWsEvent]);
 
-  // Handle incoming live WS messages
+  // Handle EVERY incoming live WS message synchronously (no dropped events in React batching)
   useEffect(() => {
-    if (!latestActivityMessage) return;
-    const { msg } = latestActivityMessage;
-    if (msg.type === 'admin:activity:error') {
-      setError(msg.error);
-      setWatching(false);
-      return;
-    }
-    if (msg.type === 'admin:activity:subscribed') {
-      setError('');
-      setWatching(true);
-      setTargetUser((prev) => ({
-        id: msg.user.id,
-        numioNumber: msg.user.numioNumber,
-        displayName: msg.user.displayName,
-        isOnline: msg.user.isOnline,
-        recording: msg.user.recording,
-        isVerified: prev?.id === msg.user.id ? prev.isVerified : undefined,
-        vipTier: prev?.id === msg.user.id ? prev.vipTier : undefined,
-        isVip: prev?.id === msg.user.id ? prev.isVip : undefined,
-        isBanned: prev?.id === msg.user.id ? prev.isBanned : undefined,
-        savedLogCount: prev?.id === msg.user.id ? prev.savedLogCount : 0,
-      }));
-      return;
-    }
-    if (msg.type === 'admin:activity:unsubscribed') {
-      setWatching(false);
-      return;
-    }
-    if (msg.type === 'admin:activity:event') {
-      const incoming = msg.event;
-      setEvents((prev) => {
-        if (prev.some((e) => e.id === incoming.id)) return prev;
-        const next = [...prev, incoming];
-        return next.length > MAX_LIVE_EVENTS ? next.slice(next.length - MAX_LIVE_EVENTS) : next;
-      });
-      if (incoming.category === 'connection') {
-        if (incoming.actionEn.startsWith('Connected')) {
-          setTargetUser((prev) => (prev && prev.id === incoming.userId ? { ...prev, isOnline: true } : prev));
-        } else if (incoming.actionEn.startsWith('Disconnected')) {
-          setTargetUser((prev) => (prev && prev.id === incoming.userId ? { ...prev, isOnline: false } : prev));
+    return subscribeActivityMessage((msg) => {
+      if (msg.type === 'admin:activity:error') {
+        setError(msg.error);
+        setWatching(false);
+        desiredWatchNumberRef.current = null;
+        appendLocalStatusEvent({
+          action: 'تعذر تفعيل البث المباشر',
+          actionEn: 'Live stream error',
+          detail: msg.error,
+          level: 'error',
+        });
+        return;
+      }
+      if (msg.type === 'admin:activity:subscribed') {
+        setError('');
+        setWatching(true);
+        desiredWatchNumberRef.current = msg.user.numioNumber;
+        const nextTarget: AdminActivityTargetUser = {
+          id: msg.user.id,
+          numioNumber: msg.user.numioNumber,
+          displayName: msg.user.displayName,
+          isOnline: msg.user.isOnline,
+          recording: msg.user.recording,
+          isVerified: targetUserRef.current?.id === msg.user.id ? targetUserRef.current.isVerified : undefined,
+          vipTier: targetUserRef.current?.id === msg.user.id ? targetUserRef.current.vipTier : undefined,
+          isVip: targetUserRef.current?.id === msg.user.id ? targetUserRef.current.isVip : undefined,
+          isBanned: targetUserRef.current?.id === msg.user.id ? targetUserRef.current.isBanned : undefined,
+          savedLogCount: targetUserRef.current?.id === msg.user.id ? targetUserRef.current.savedLogCount : 0,
+        };
+        targetUserRef.current = nextTarget;
+        setTargetUser(nextTarget);
+        appendLocalStatusEvent({
+          action: `بدأ البث المباشر — ${msg.user.isOnline ? 'المستخدم متصل الآن' : 'المستخدم غير متصل حالياً'}`,
+          actionEn: `Live stream active — ${msg.user.isOnline ? 'user is online' : 'user is currently offline'}`,
+          detail: `${msg.user.displayName || msg.user.numioNumber} (${msg.user.numioNumber})`,
+          level: 'info',
+        });
+        return;
+      }
+      if (msg.type === 'admin:activity:unsubscribed') {
+        setWatching(false);
+        return;
+      }
+      if (msg.type === 'admin:activity:event') {
+        const incoming = msg.event;
+        appendEventImmediate(incoming);
+        if (incoming.category === 'connection') {
+          if (incoming.actionEn.startsWith('Connected')) {
+            setTargetUser((prev) => (prev && prev.id === incoming.userId ? { ...prev, isOnline: true } : prev));
+          } else if (incoming.actionEn.startsWith('Disconnected')) {
+            setTargetUser((prev) => (prev && prev.id === incoming.userId ? { ...prev, isOnline: false } : prev));
+          }
+        }
+        if (targetUserRef.current?.id === incoming.userId && targetUserRef.current.recording) {
+          setTargetUser((prev) =>
+            prev ? { ...prev, savedLogCount: (prev.savedLogCount ?? 0) + 1 } : prev
+          );
         }
       }
-      if (targetUserRef.current?.id === incoming.userId && targetUserRef.current.recording) {
-        setTargetUser((prev) =>
-          prev ? { ...prev, savedLogCount: (prev.savedLogCount ?? 0) + 1 } : prev
-        );
-      }
-    }
-  }, [latestActivityMessage]);
+    });
+  }, [subscribeActivityMessage, appendEventImmediate, appendLocalStatusEvent]);
 
   useEffect(() => {
-    if (autoScroll && consoleEndRef.current) {
-      consoleEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (autoScroll && consoleScrollRef.current) {
+      consoleScrollRef.current.scrollTop = consoleScrollRef.current.scrollHeight;
     }
   }, [events.length, autoScroll]);
 
@@ -265,7 +309,9 @@ export function AdminHealthSection({
     try {
       const res = await resolveAdminActivityUser(authToken, clean);
       setInputNumber(res.user.numioNumber);
+      targetUserRef.current = res.user;
       setTargetUser(res.user);
+      desiredWatchNumberRef.current = res.user.numioNumber;
       if (loadSavedFirst) {
         const saved = await fetchAdminActivityLogs(authToken, res.user.numioNumber, 1000);
         setEvents(saved.events);
@@ -279,13 +325,21 @@ export function AdminHealthSection({
         numioNumber: res.user.numioNumber,
       });
       setWatching(true);
+      watchingRef.current = true;
       if (!sent) {
+        appendLocalStatusEvent({
+          action: 'جاري الاتصال بقناة البث المباشر...',
+          actionEn: 'Connecting to live stream channel...',
+          detail: res.user.numioNumber,
+          level: 'warn',
+        });
         onNotify(
           tx('جاري الاتصال المباشر بالخادم وسيبدأ البث تلقائياً...', 'Connecting live; stream will start automatically...'),
           'ok'
         );
       }
     } catch (err) {
+      desiredWatchNumberRef.current = null;
       setError(
         err instanceof ApiError
           ? err.message
@@ -297,8 +351,15 @@ export function AdminHealthSection({
   };
 
   const handleStopWatching = () => {
+    desiredWatchNumberRef.current = null;
     sendWsEvent({ type: 'admin:activity:unsubscribe' });
     setWatching(false);
+    watchingRef.current = false;
+    appendLocalStatusEvent({
+      action: 'تم إيقاف العرض المباشر',
+      actionEn: 'Live view stopped',
+      level: 'info',
+    });
   };
 
   const handleToggleBackgroundSave = async (numioNumber?: string, nextEnabled?: boolean) => {
@@ -739,7 +800,10 @@ export function AdminHealthSection({
         </div>
 
         {/* Stream Body */}
-        <div className="h-[420px] overflow-y-auto px-3 py-2 font-mono text-[11.5px] leading-relaxed">
+        <div
+          ref={consoleScrollRef}
+          className="h-[420px] overflow-y-auto px-3 py-2 font-mono text-[11.5px] leading-relaxed"
+        >
           {filteredEvents.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center px-4 text-center">
               <Radio className="h-8 w-8 text-white/20" aria-hidden="true" />
@@ -792,7 +856,6 @@ export function AdminHealthSection({
                   </div>
                 );
               })}
-              <div ref={consoleEndRef} />
             </div>
           )}
         </div>

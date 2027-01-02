@@ -1522,6 +1522,10 @@ export function NumioAppShell({
   sendRealtimeEventRef.current = sendEvent;
   requestPresenceSyncRef.current = requestPresenceSync;
 
+  const pendingClientActivityRef = useRef<Array<Record<string, unknown>>>([]);
+  const connectedRef = useRef(false);
+  connectedRef.current = connected;
+
   const emitClientActivity = useCallback(
     (payload: {
       category:
@@ -1542,17 +1546,36 @@ export function NumioAppShell({
       level?: 'info' | 'action' | 'warn';
     }) => {
       if (onExitPortal) return;
-      sendRealtimeEventRef.current({
+      const packet: Record<string, unknown> = {
         type: 'activity:event',
         category: payload.category,
         level: payload.level ?? 'info',
         action: payload.action,
         actionEn: payload.actionEn,
         ...(payload.detail ? { detail: payload.detail } : {}),
-      });
+      };
+      if (!connectedRef.current) {
+        if (pendingClientActivityRef.current.length < 30) {
+          pendingClientActivityRef.current.push(packet);
+        }
+        return;
+      }
+      const sent = sendRealtimeEventRef.current(packet);
+      if (!sent && pendingClientActivityRef.current.length < 30) {
+        pendingClientActivityRef.current.push(packet);
+      }
     },
     [onExitPortal]
   );
+
+  useEffect(() => {
+    if (!connected || onExitPortal) return;
+    if (pendingClientActivityRef.current.length === 0) return;
+    const queued = pendingClientActivityRef.current.splice(0, pendingClientActivityRef.current.length);
+    for (const pkt of queued) {
+      sendRealtimeEventRef.current(pkt);
+    }
+  }, [connected, onExitPortal]);
 
   const prevTabRef = useRef<AppTab | null>(null);
   useEffect(() => {
@@ -1699,6 +1722,39 @@ export function NumioAppShell({
     if (!connected || onExitPortal || typeof document === 'undefined') return;
     let lastClickAt = 0;
     let lastClickLabel = '';
+    let lastScrollAt = 0;
+    let lastScrollTop = 0;
+    let lastResizeAt = 0;
+    let lastFocusEl: Element | null = null;
+
+    const describeElementLabel = (el: HTMLElement): string => {
+      if (el.closest('[data-activity-ignore="true"]')) return '';
+      const isPassword =
+        el instanceof HTMLInputElement && el.type === 'password';
+      const custom = el.getAttribute('data-activity-label')?.trim() || '';
+      const aria = el.getAttribute('aria-label')?.trim() || '';
+      const title = el.getAttribute('title')?.trim() || '';
+      const placeholder =
+        !isPassword && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
+          ? (el.placeholder || '').trim()
+          : '';
+      const nameAttr = (el.getAttribute('name') || '').trim();
+      const rawText =
+        el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement
+          ? ''
+          : (el.textContent || '').replace(/\s+/g, ' ').trim();
+      const chosen = custom || aria || title || placeholder || rawText || nameAttr;
+      if (chosen) return chosen.slice(0, 64);
+      const role = el.getAttribute('role') || '';
+      const tag = el.tagName.toLowerCase();
+      if (isPassword) return 'حقل كلمة مرور';
+      if (tag === 'button') return 'زر أيقونة';
+      if (tag === 'a') return 'رابط';
+      if (tag === 'input') return `حقل ${(el as HTMLInputElement).type || 'text'}`;
+      if (tag === 'select') return 'قائمة اختيار';
+      if (tag === 'textarea') return 'حقل نص';
+      return role || tag;
+    };
 
     const onVisibility = () => {
       const hidden = document.visibilityState === 'hidden';
@@ -1744,16 +1800,14 @@ export function NumioAppShell({
     const onClick = (ev: MouseEvent) => {
       const target = ev.target as HTMLElement | null;
       if (!target) return;
-      const el = target.closest('button, [role="tab"], a') as HTMLElement | null;
+      const el = target.closest(
+        'button, a, label, summary, input, select, textarea, [role="tab"], [role="button"], [role="switch"], [role="menuitem"], [role="option"], [role="checkbox"], [role="radio"], [data-activity-label]'
+      ) as HTMLElement | null;
       if (!el) return;
-      // Never capture text from password/sensitive inputs
-      if (el.closest('[data-activity-ignore="true"]')) return;
-      const aria = el.getAttribute('aria-label')?.trim() || '';
-      const rawText = (aria || el.textContent || '').replace(/\s+/g, ' ').trim();
-      const label = rawText.slice(0, 64);
+      const label = describeElementLabel(el);
       if (!label) return;
       const now = Date.now();
-      if (label === lastClickLabel && now - lastClickAt < 250) return;
+      if (label === lastClickLabel && now - lastClickAt < 220) return;
       lastClickAt = now;
       lastClickLabel = label;
       emitClientActivity({
@@ -1764,20 +1818,224 @@ export function NumioAppShell({
         level: 'info',
       });
     };
+    const onFocusIn = (ev: FocusEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target || target === lastFocusEl) return;
+      if (
+        !(target instanceof HTMLInputElement) &&
+        !(target instanceof HTMLTextAreaElement) &&
+        !(target instanceof HTMLSelectElement)
+      ) {
+        return;
+      }
+      if (target.closest('[data-activity-ignore="true"]')) return;
+      lastFocusEl = target;
+      const label = describeElementLabel(target);
+      if (!label) return;
+      emitClientActivity({
+        category: 'ui',
+        action: 'التركيز على حقل إدخال',
+        actionEn: 'Focused input field',
+        detail: label,
+        level: 'info',
+      });
+    };
+    const onChange = (ev: Event) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target || target.closest('[data-activity-ignore="true"]')) return;
+      if (target instanceof HTMLInputElement) {
+        if (target.type === 'checkbox' || target.type === 'radio') {
+          emitClientActivity({
+            category: 'ui',
+            action: 'تغيير خيار أو مفتاح تبديل',
+            actionEn: 'Toggled option',
+            detail: `${describeElementLabel(target)} (${target.checked ? 'مفعّل' : 'متوقف'})`,
+            level: 'info',
+          });
+        } else if (target.type === 'file') {
+          const count = target.files?.length ?? 0;
+          emitClientActivity({
+            category: 'media',
+            action: 'اختيار ملف للرفع',
+            actionEn: 'Selected file(s)',
+            detail: `${count} file(s)`,
+            level: 'info',
+          });
+        } else if (target.type === 'range') {
+          emitClientActivity({
+            category: 'ui',
+            action: 'تعديل شريط القيمة',
+            actionEn: 'Adjusted slider',
+            detail: describeElementLabel(target),
+            level: 'info',
+          });
+        }
+      } else if (target instanceof HTMLSelectElement) {
+        emitClientActivity({
+          category: 'ui',
+          action: 'تغيير اختيار من قائمة',
+          actionEn: 'Changed dropdown option',
+          detail: describeElementLabel(target),
+          level: 'info',
+        });
+      }
+    };
+    const onScroll = (ev: Event) => {
+      const now = Date.now();
+      if (now - lastScrollAt < 900) return;
+      const target = ev.target;
+      let scrollTop = 0;
+      let maxScroll = 0;
+      if (target === document || target === window) {
+        scrollTop = window.scrollY;
+        maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      } else if (target instanceof HTMLElement) {
+        if (target.closest('[data-activity-ignore="true"]')) return;
+        scrollTop = target.scrollTop;
+        maxScroll = Math.max(0, target.scrollHeight - target.clientHeight);
+      } else {
+        return;
+      }
+      if (Math.abs(scrollTop - lastScrollTop) < 60) return;
+      const dir = scrollTop >= lastScrollTop ? 'للأسفل' : 'للأعلى';
+      const dirEn = scrollTop >= lastScrollTop ? 'down' : 'up';
+      lastScrollTop = scrollTop;
+      lastScrollAt = now;
+      const pct = maxScroll > 0 ? Math.min(100, Math.round((scrollTop / maxScroll) * 100)) : 0;
+      emitClientActivity({
+        category: 'navigation',
+        action: `التمرير ${dir} داخل الصفحة`,
+        actionEn: `Scrolled ${dirEn}`,
+        detail: `${pct}%`,
+        level: 'info',
+      });
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Enter' && ev.key !== 'Escape') return;
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest('[data-activity-ignore="true"]')) return;
+      emitClientActivity({
+        category: 'ui',
+        action: ev.key === 'Enter' ? 'ضغط زر Enter' : 'ضغط زر Escape',
+        actionEn: `Pressed ${ev.key}`,
+        level: 'info',
+      });
+    };
+    const onCopy = () => {
+      emitClientActivity({
+        category: 'ui',
+        action: 'نسخ نص من التطبيق',
+        actionEn: 'Copied text',
+        level: 'info',
+      });
+    };
+    const onPaste = () => {
+      emitClientActivity({
+        category: 'ui',
+        action: 'لصق محتوى داخل حقل',
+        actionEn: 'Pasted content',
+        level: 'info',
+      });
+    };
+    const onRouteChange = () => {
+      emitClientActivity({
+        category: 'navigation',
+        action: 'تنقل عبر سجل المتصفح أو الرابط',
+        actionEn: 'Browser history/hash navigation',
+        detail: `${window.location.pathname}${window.location.hash}`,
+        level: 'info',
+      });
+    };
+    const onMediaEvent = (ev: Event) => {
+      const el = ev.target;
+      if (!(el instanceof HTMLMediaElement)) return;
+      const kind = el.tagName === 'VIDEO' ? 'فيديو' : 'صوت';
+      const kindEn = el.tagName === 'VIDEO' ? 'video' : 'audio';
+      const act =
+        ev.type === 'play'
+          ? `تشغيل ${kind}`
+          : ev.type === 'pause'
+            ? `إيقاف مؤقت لـ ${kind}`
+            : `انتهاء تشغيل ${kind}`;
+      emitClientActivity({
+        category: 'media',
+        action: act,
+        actionEn: `Media ${ev.type} (${kindEn})`,
+        level: 'info',
+      });
+    };
+    const onResize = () => {
+      const now = Date.now();
+      if (now - lastResizeAt < 2000) return;
+      lastResizeAt = now;
+      emitClientActivity({
+        category: 'ui',
+        action: 'تغيير حجم الشاشة أو اتجاه الجهاز',
+        actionEn: 'Viewport resized',
+        detail: `${window.innerWidth}x${window.innerHeight}`,
+        level: 'info',
+      });
+    };
+    const onRuntimeError = (ev: ErrorEvent) => {
+      const msg = (ev.message || '').slice(0, 120);
+      emitClientActivity({
+        category: 'connection',
+        action: 'خطأ برمجي في واجهة المستخدم',
+        actionEn: 'Client runtime error',
+        detail: msg || 'Error',
+        level: 'warn',
+      });
+    };
+    const onPageHide = () => {
+      emitClientActivity({
+        category: 'connection',
+        action: 'مغادرة الصفحة أو إغلاق التبويب',
+        actionEn: 'Page hidden/closing',
+        level: 'info',
+      });
+    };
 
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onFocus);
     window.addEventListener('blur', onBlur);
     window.addEventListener('online', onNetOnline);
     window.addEventListener('offline', onNetOffline);
+    window.addEventListener('popstate', onRouteChange);
+    window.addEventListener('hashchange', onRouteChange);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('error', onRuntimeError);
+    window.addEventListener('pagehide', onPageHide);
     document.addEventListener('click', onClick, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    document.addEventListener('change', onChange, true);
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('copy', onCopy, true);
+    document.addEventListener('paste', onPaste, true);
+    document.addEventListener('play', onMediaEvent, true);
+    document.addEventListener('pause', onMediaEvent, true);
+    document.addEventListener('ended', onMediaEvent, true);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('online', onNetOnline);
       window.removeEventListener('offline', onNetOffline);
+      window.removeEventListener('popstate', onRouteChange);
+      window.removeEventListener('hashchange', onRouteChange);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('error', onRuntimeError);
+      window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('click', onClick, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+      document.removeEventListener('change', onChange, true);
+      document.removeEventListener('scroll', onScroll, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('copy', onCopy, true);
+      document.removeEventListener('paste', onPaste, true);
+      document.removeEventListener('play', onMediaEvent, true);
+      document.removeEventListener('pause', onMediaEvent, true);
+      document.removeEventListener('ended', onMediaEvent, true);
     };
   }, [connected, onExitPortal, emitClientActivity]);
 
@@ -4891,6 +5149,7 @@ export function NumioAppShell({
             token={token}
             whoCanSeeFeed={user.whoCanSeeFeed}
             onNotify={showActionToast}
+            onActivity={emitClientActivity}
           />
         )}
 
@@ -4914,6 +5173,7 @@ export function NumioAppShell({
               }
               supportOpenRef.current = open;
             }}
+            onActivity={emitClientActivity}
             onUserUpdated={onUserUpdated}
             onOpenQrModal={() => setQrModalOpen(true)}
             onOpenAdmin={onOpenAdmin}

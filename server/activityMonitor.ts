@@ -486,6 +486,12 @@ export function describeHttpActivity(
   if (/^\/api\/threads\/[^/]+\/messages\/[^/]+$/.test(path) && upper === 'DELETE') {
     return { category: 'message', action: 'حذف رسالة', actionEn: 'Deleted a message', level };
   }
+  if (/^\/api\/threads\/[^/]+\/messages\/[^/]+$/.test(path) && upper === 'PATCH') {
+    return { category: 'message', action: 'تعديل رسالة', actionEn: 'Edited a message', level };
+  }
+  if (/^\/api\/threads\/[^/]+\/messages$/.test(path) && upper === 'GET') {
+    return { category: 'navigation', action: 'تحميل رسائل محادثة', actionEn: 'Loaded chat messages', level };
+  }
   if (/^\/api\/threads\/[^/]+$/.test(path) && upper === 'DELETE') {
     return { category: 'message', action: 'حذف محادثة', actionEn: 'Deleted a conversation', level };
   }

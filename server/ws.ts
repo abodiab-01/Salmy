@@ -42,6 +42,8 @@ interface AuthedSocket extends WebSocket {
   user?: AuthenticatedUser;
   isAlive?: boolean;
   authTimer?: NodeJS.Timeout;
+  pendingAuthPromise?: Promise<void> | null;
+  pendingMessages?: string[];
   activityUnsub?: () => void;
   activityWatchedUserId?: string;
   activityWindowStart?: number;
@@ -62,6 +64,7 @@ interface ActiveCall {
 }
 
 const CALL_RING_TIMEOUT_MS = 45_000;
+const MAX_PENDING_PREAUTH_MESSAGES = 32;
 
 function parseCookies(header: string | undefined): Record<string, string> {
   const result: Record<string, string> = {};
@@ -97,15 +100,34 @@ function isOriginAllowed(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
   if (!origin) return true;
   try {
-    const originHost = new URL(origin).host.toLowerCase();
+    const originUrl = new URL(origin);
+    const originHost = originUrl.host.toLowerCase();
+    const originHostname = originUrl.hostname.toLowerCase();
+    const candidates = new Set<string>();
     const forwardedHost = req.headers['x-forwarded-host'];
-    const hostHeader = Array.isArray(forwardedHost)
-      ? forwardedHost[0]
-      : typeof forwardedHost === 'string'
-        ? forwardedHost.split(',')[0]
-        : req.headers.host;
-    if (!hostHeader) return true;
-    return originHost === hostHeader.trim().toLowerCase();
+    if (Array.isArray(forwardedHost)) {
+      for (const h of forwardedHost) {
+        if (h.trim()) candidates.add(h.trim().toLowerCase());
+      }
+    } else if (typeof forwardedHost === 'string') {
+      for (const h of forwardedHost.split(',')) {
+        if (h.trim()) candidates.add(h.trim().toLowerCase());
+      }
+    }
+    if (typeof req.headers.host === 'string' && req.headers.host.trim()) {
+      candidates.add(req.headers.host.trim().toLowerCase());
+    }
+    if (candidates.size === 0) return true;
+    for (const candidate of candidates) {
+      if (originHost === candidate || originHostname === candidate.split(':')[0]) {
+        // Require exact host match when ports are explicit and non-default
+        if (originHost === candidate) return true;
+        if (!originUrl.port && (candidate.endsWith(':443') || candidate.endsWith(':80'))) {
+          return true;
+        }
+      }
+    }
+    return false;
   } catch {
     return false;
   }
@@ -1032,21 +1054,46 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
   wss.on('connection', (socket: WebSocket, req: IncomingMessage) => {
     const ws = socket as AuthedSocket;
     ws.isAlive = true;
+    ws.pendingMessages = [];
 
     ws.on('pong', () => {
       ws.isAlive = true;
     });
 
+    const flushPendingMessages = () => {
+      if (!ws.userId || !ws.pendingMessages || ws.pendingMessages.length === 0) return;
+      const queue = ws.pendingMessages.splice(0, ws.pendingMessages.length);
+      for (const rawItem of queue) {
+        try {
+          const parsed = JSON.parse(rawItem) as Record<string, unknown>;
+          dispatchAuthedMessage(parsed);
+        } catch {
+          // ignore malformed queued message
+        }
+      }
+    };
+
+    const completeAuthAndFlush = (user: AuthenticatedUser) => {
+      return registerAuthenticatedSocket(ws, user).then(() => {
+        flushPendingMessages();
+      });
+    };
+
     const initialToken = extractTokenFromUpgrade(req);
     if (initialToken && isDatabaseConfigured()) {
-      void authenticateSessionToken(initialToken)
+      ws.pendingAuthPromise = authenticateSessionToken(initialToken)
         .then((session) => {
           if (session) {
-            void registerAuthenticatedSocket(ws, session.user);
+            return completeAuthAndFlush(session.user);
           }
+          return undefined;
         })
         .catch(() => {
           // Wait for explicit auth message or timeout
+          return undefined;
+        })
+        .finally(() => {
+          ws.pendingAuthPromise = null;
         });
     }
 
@@ -1056,42 +1103,9 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
       }
     }, 15_000);
 
-    ws.on('message', (raw) => {
-      let msg: Record<string, unknown>;
-      try {
-        msg = JSON.parse(String(raw)) as Record<string, unknown>;
-      } catch {
-        return;
-      }
-
-      const type = typeof msg.type === 'string' ? msg.type : '';
-      if (type === 'ping') {
-        safeSend(ws, { type: 'pong' });
-        return;
-      }
-
-      if (type === 'auth') {
-        if (ws.userId) return;
-        const token = typeof msg.token === 'string' ? msg.token.trim() : '';
-        if (!token || !isDatabaseConfigured()) {
-          ws.close(4001, 'Unauthorized');
-          return;
-        }
-        void authenticateSessionToken(token)
-          .then((session) => {
-            if (!session) {
-              ws.close(4001, 'Unauthorized');
-              return;
-            }
-            void registerAuthenticatedSocket(ws, session.user);
-          })
-          .catch(() => {
-            ws.close(4001, 'Unauthorized');
-          });
-        return;
-      }
-
+    const dispatchAuthedMessage = (msg: Record<string, unknown>) => {
       if (!ws.userId) return;
+      const type = typeof msg.type === 'string' ? msg.type : '';
 
       if (type === 'admin:activity:subscribe') {
         const caller = ws.user;
@@ -1158,7 +1172,7 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
           ws.activityWindowCount = 0;
         }
         ws.activityWindowCount = (ws.activityWindowCount ?? 0) + 1;
-        if (ws.activityWindowCount > 25) return; // per-socket rate cap
+        if (ws.activityWindowCount > 60) return; // per-socket rate cap
 
         const action = sanitizeActivityText(msg.action, 140);
         if (!action) return;
@@ -1250,9 +1264,62 @@ export function attachRealtimeServer(httpServer: HttpServer): RealtimeHub {
       ) {
         handleCallSignal(ws, type, msg);
       }
+    };
+
+    ws.on('message', (raw) => {
+      const rawText = String(raw);
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      const type = typeof msg.type === 'string' ? msg.type : '';
+      if (type === 'ping') {
+        safeSend(ws, { type: 'pong' });
+        return;
+      }
+
+      if (type === 'auth') {
+        if (ws.userId) return;
+        const token = typeof msg.token === 'string' ? msg.token.trim() : '';
+        if (!token || !isDatabaseConfigured()) {
+          ws.close(4001, 'Unauthorized');
+          return;
+        }
+        ws.pendingAuthPromise = authenticateSessionToken(token)
+          .then((session) => {
+            if (!session) {
+              ws.close(4001, 'Unauthorized');
+              return undefined;
+            }
+            return completeAuthAndFlush(session.user);
+          })
+          .catch(() => {
+            ws.close(4001, 'Unauthorized');
+            return undefined;
+          })
+          .finally(() => {
+            ws.pendingAuthPromise = null;
+          });
+        return;
+      }
+
+      if (!ws.userId) {
+        if (ws.pendingMessages && ws.pendingMessages.length < MAX_PENDING_PREAUTH_MESSAGES) {
+          ws.pendingMessages.push(rawText);
+        }
+        return;
+      }
+
+      dispatchAuthedMessage(msg);
     });
 
     ws.on('close', () => {
+      if (ws.pendingMessages) {
+        ws.pendingMessages.length = 0;
+      }
       if (ws.activityUnsub) {
         ws.activityUnsub();
         ws.activityUnsub = undefined;

@@ -70,6 +70,13 @@ interface AccountViewProps {
   supportEvent?: { seq: number; event: RealtimeSupportEvent } | null;
   onSupportUnreadCleared?: () => void;
   onSupportOpenChange?: (open: boolean) => void;
+  onActivity?: (payload: {
+    category: 'navigation' | 'media' | 'feed' | 'account' | 'ui' | 'support';
+    action: string;
+    actionEn: string;
+    detail?: string;
+    level?: 'info' | 'action' | 'warn';
+  }) => void;
   onUserUpdated: (user: ApiUser) => void;
   onOpenQrModal: () => void;
   onOpenAdmin?: () => void;
@@ -296,6 +303,7 @@ export function AccountView({
   supportEvent = null,
   onSupportUnreadCleared,
   onSupportOpenChange,
+  onActivity,
   onUserUpdated,
   onOpenQrModal,
   onOpenAdmin,
@@ -327,6 +335,51 @@ export function AccountView({
   const [editingPost, setEditingPost] = useState<ApiFeedPost | null>(null);
   const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<{ url: string; alt: string } | null>(null);
+
+  const prevAccountModalsRef = useRef({ avatar: false, createPost: false, editPost: false, preview: false });
+  useEffect(() => {
+    const prev = prevAccountModalsRef.current;
+    if (prev.avatar !== avatarModalOpen) {
+      onActivity?.({
+        category: 'media',
+        action: avatarModalOpen ? 'فتح محرر الصورة الشخصية' : 'إغلاق محرر الصورة الشخصية',
+        actionEn: avatarModalOpen ? 'Opened avatar editor' : 'Closed avatar editor',
+        level: 'info',
+      });
+    }
+    if (prev.createPost !== createPostOpen) {
+      onActivity?.({
+        category: 'feed',
+        action: createPostOpen ? 'فتح نافذة إنشاء منشور' : 'إغلاق نافذة إنشاء منشور',
+        actionEn: createPostOpen ? 'Opened create post modal' : 'Closed create post modal',
+        level: 'info',
+      });
+    }
+    const hasEdit = Boolean(editingPost);
+    if (prev.editPost !== hasEdit) {
+      onActivity?.({
+        category: 'feed',
+        action: hasEdit ? 'فتح نافذة تعديل منشور' : 'إغلاق نافذة تعديل منشور',
+        actionEn: hasEdit ? 'Opened edit post modal' : 'Closed edit post modal',
+        level: 'info',
+      });
+    }
+    const hasPrev = Boolean(previewImage);
+    if (prev.preview !== hasPrev) {
+      onActivity?.({
+        category: 'media',
+        action: hasPrev ? 'معاينة صورة منشور' : 'إغلاق معاينة صورة',
+        actionEn: hasPrev ? 'Previewed post image' : 'Closed image preview',
+        level: 'info',
+      });
+    }
+    prevAccountModalsRef.current = {
+      avatar: avatarModalOpen,
+      createPost: createPostOpen,
+      editPost: hasEdit,
+      preview: hasPrev,
+    };
+  }, [avatarModalOpen, createPostOpen, editingPost, previewImage, onActivity]);
 
   useEffect(() => {
     return subscribeThemeChange((nextMode) => {
@@ -383,6 +436,24 @@ export function AccountView({
   }, [activePage, avatarModalOpen, createPostOpen, editingPost, previewImage, supportBackTarget]);
 
   const navigateTo = (page: AccountSubPage) => {
+    const labels: Record<AccountSubPage, { ar: string; en: string }> = {
+      root: { ar: 'صفحة حسابي الرئيسية', en: 'Account root' },
+      settings: { ar: 'إعدادات الحساب', en: 'Account settings' },
+      language: { ar: 'إعدادات اللغة', en: 'Language settings' },
+      appearance: { ar: 'إعدادات المظهر', en: 'Appearance settings' },
+      privacy: { ar: 'إعدادات الخصوصية', en: 'Privacy settings' },
+      password: { ar: 'إعدادات كلمة المرور', en: 'Password settings' },
+      '2fa': { ar: 'المصادقة الثنائية (2FA)', en: 'Two-factor authentication' },
+      sounds: { ar: 'إعدادات الصوت والتنبيهات', en: 'Sound settings' },
+      support: { ar: 'الدعم الفني', en: 'Support chat' },
+    };
+    const next = labels[page];
+    onActivity?.({
+      category: page === 'support' ? 'support' : 'account',
+      action: `الانتقال إلى ${next.ar}`,
+      actionEn: `Opened ${next.en}`,
+      level: 'info',
+    });
     setActivePage(page);
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTo({ top: 0, behavior: 'auto' });
@@ -393,6 +464,12 @@ export function AccountView({
     try {
       await navigator.clipboard.writeText(user.numioNumber);
       setCopiedNum(true);
+      onActivity?.({
+        category: 'account',
+        action: 'نسخ رقم الحساب الشخصي',
+        actionEn: 'Copied account number',
+        level: 'info',
+      });
       onNotify(tx('تم نسخ رقم Salmy', 'Salmy number copied'));
       window.setTimeout(() => setCopiedNum(false), 1600);
     } catch {

@@ -2,9 +2,18 @@ import { DurableObject } from 'cloudflare:workers';
 import crypto from 'node:crypto';
 import {
   authenticateSessionToken,
+  isAdminNumber,
   normalizeCallPrivacy,
   type AuthenticatedUser,
 } from './auth.ts';
+import {
+  emitUserActivity,
+  isUserRecordingInBackground,
+  normalizeActivityCategory,
+  normalizeActivityLevel,
+  sanitizeActivityText,
+  subscribeUserActivity,
+} from './activityMonitor.ts';
 import { ensureSchema, formatDatabaseError, getSiteConfig, getStorageManager, isDatabaseConfigured } from './db.ts';
 import {
   evaluateReciprocalVisibility,
@@ -25,6 +34,7 @@ interface SocketAttachment {
   numioNumber?: string;
   authDeadline?: number;
   closed?: boolean;
+  activityWatchedUserId?: string;
 }
 
 interface StoredCall {
@@ -224,10 +234,48 @@ function buildCallMessageText(callType: CallType, status: CallStatus, durationSe
 
 export class RealtimeHubDO extends DurableObject<WorkerEnv> {
   private lastSeenCache = new Map<string, string>();
+  private activityWindowBySocket = new WeakMap<WebSocket, { start: number; count: number }>();
+  private activityUnsubs = new WeakMap<WebSocket, () => void>();
   private typingCheckCache = new Map<
     string,
     { allowed: boolean; bypass: PrivacyBypassSource; expiresAt: number }
   >();
+
+  private emitAndBroadcastActivity(params: {
+    userId: string;
+    numioNumber: string;
+    category: Parameters<typeof emitUserActivity>[0]['category'];
+    source: Parameters<typeof emitUserActivity>[0]['source'];
+    level?: Parameters<typeof emitUserActivity>[0]['level'];
+    action: string;
+    actionEn?: string;
+    detail?: string;
+  }): void {
+    const action = sanitizeActivityText(params.action, 140);
+    if (!action) return;
+    const actionEn = sanitizeActivityText(params.actionEn || action, 140);
+    const detail = params.detail ? sanitizeActivityText(params.detail, 260) : undefined;
+    const event = {
+      id: crypto.randomUUID(),
+      userId: params.userId,
+      numioNumber: sanitizeActivityText(params.numioNumber, 24),
+      category: normalizeActivityCategory(params.category, 'api'),
+      source: params.source,
+      level: normalizeActivityLevel(params.level, 'info'),
+      action,
+      actionEn,
+      ...(detail ? { detail } : {}),
+      createdAt: new Date().toISOString(),
+    };
+    for (const sock of this.ctx.getWebSockets()) {
+      if (!isSocketOpen(sock)) continue;
+      const att = readAttachment(sock);
+      if (!att.closed && att.activityWatchedUserId === params.userId && isAdminNumber(att.numioNumber)) {
+        safeSend(sock, { type: 'admin:activity:event', event });
+      }
+    }
+    emitUserActivity(params);
+  }
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
@@ -784,6 +832,16 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
       lastSeenBypassByPeerId,
     });
 
+    this.emitAndBroadcastActivity({
+      userId: user.id,
+      numioNumber: user.numioNumber,
+      category: 'connection',
+      source: 'ws',
+      level: 'info',
+      action: wasOnline ? 'فتح اتصال مباشر جديد (تبويب/جهاز إضافي)' : 'اتصل بالتطبيق الآن (متصل)',
+      actionEn: wasOnline ? 'Opened additional live connection' : 'Connected live (online)',
+    });
+
     if (!wasOnline && peerIds.length > 0) {
       const subjectOnline = ctx?.viewer?.whoCanSeeOnline ?? user.whoCanSeeOnline ?? 'everyone';
       const subjectLastSeen = ctx?.viewer?.whoCanSeeLastSeen ?? user.whoCanSeeLastSeen ?? 'everyone';
@@ -1136,16 +1194,34 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
   }
 
   private async handleSocketClose(ws: WebSocket): Promise<void> {
+    const unsub = this.activityUnsubs.get(ws);
+    if (unsub) {
+      unsub();
+      this.activityUnsubs.delete(ws);
+    }
     const att = readAttachment(ws);
     // Guard against duplicate webSocketError + webSocketClose callbacks on the same socket
     if (att.closed) return;
-    writeAttachment(ws, { ...att, closed: true, authDeadline: undefined });
+    writeAttachment(ws, { ...att, closed: true, authDeadline: undefined, activityWatchedUserId: undefined });
 
     const userId = att.userId;
     if (!userId) return;
 
+    const stillOnline = this.isUserOnline(userId, ws);
+    if (att.numioNumber) {
+      this.emitAndBroadcastActivity({
+        userId,
+        numioNumber: att.numioNumber,
+        category: 'connection',
+        source: 'ws',
+        level: 'info',
+        action: stillOnline ? 'إغلاق أحد التبويبات/الأجهزة المتصلة' : 'انقطع عن التطبيق الآن (غير متصل)',
+        actionEn: stillOnline ? 'Closed one live connection' : 'Disconnected (offline)',
+      });
+    }
+
     // Only mark offline if the user has NO other active non-closed socket
-    if (this.isUserOnline(userId, ws)) {
+    if (stillOnline) {
       return;
     }
 
@@ -1353,6 +1429,86 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
 
     if (!att.userId || !att.numioNumber) return;
 
+    if (type === 'admin:activity:subscribe') {
+      if (!isAdminNumber(att.numioNumber)) {
+        safeSend(ws, { type: 'admin:activity:error', error: 'غير مصرح لك بمراقبة النشاط.' });
+        return;
+      }
+      const rawNumber = typeof msg.numioNumber === 'string' ? msg.numioNumber.replace(/\D/g, '') : '';
+      if (!/^\d{1,20}$/.test(rawNumber)) {
+        safeSend(ws, { type: 'admin:activity:error', error: 'رقم المستخدم غير صالح.' });
+        return;
+      }
+      try {
+        const found = await findUserByNumioNumber(rawNumber);
+        if (!found) {
+          safeSend(ws, { type: 'admin:activity:error', error: 'لا يوجد حساب بهذا الرقم.' });
+          return;
+        }
+        const targetId = String(found.row.id);
+        const targetNum = String(found.row.numio_number ?? rawNumber);
+        const targetName = String(found.row.display_name ?? '');
+        const prevUnsub = this.activityUnsubs.get(ws);
+        if (prevUnsub) {
+          prevUnsub();
+          this.activityUnsubs.delete(ws);
+        }
+        writeAttachment(ws, { ...att, activityWatchedUserId: targetId });
+        const unsub = subscribeUserActivity(targetId, (event) => {
+          safeSend(ws, { type: 'admin:activity:event', event });
+        });
+        this.activityUnsubs.set(ws, unsub);
+        safeSend(ws, {
+          type: 'admin:activity:subscribed',
+          user: {
+            id: targetId,
+            numioNumber: targetNum,
+            displayName: targetName,
+            isOnline: this.isUserOnline(targetId),
+            recording: isUserRecordingInBackground(targetId),
+          },
+        });
+      } catch {
+        safeSend(ws, { type: 'admin:activity:error', error: 'تعذر العثور على المستخدم حالياً.' });
+      }
+      return;
+    }
+
+    if (type === 'admin:activity:unsubscribe') {
+      const prevUnsub = this.activityUnsubs.get(ws);
+      if (prevUnsub) {
+        prevUnsub();
+        this.activityUnsubs.delete(ws);
+      }
+      writeAttachment(ws, { ...att, activityWatchedUserId: undefined });
+      safeSend(ws, { type: 'admin:activity:unsubscribed' });
+      return;
+    }
+
+    if (type === 'activity:event') {
+      const nowMs = Date.now();
+      const win = this.activityWindowBySocket.get(ws);
+      if (!win || nowMs - win.start >= 1000) {
+        this.activityWindowBySocket.set(ws, { start: nowMs, count: 1 });
+      } else {
+        win.count += 1;
+        if (win.count > 60) return;
+      }
+      const action = sanitizeActivityText(msg.action, 140);
+      if (!action) return;
+      this.emitAndBroadcastActivity({
+        userId: att.userId,
+        numioNumber: att.numioNumber,
+        category: normalizeActivityCategory(msg.category, 'ui'),
+        source: 'client',
+        level: normalizeActivityLevel(msg.level, 'info'),
+        action,
+        actionEn: sanitizeActivityText(msg.actionEn || action, 140),
+        detail: sanitizeActivityText(msg.detail, 240) || undefined,
+      });
+      return;
+    }
+
     if (type === 'presence:sync') {
       this.invalidateTypingCacheForUser(att.userId);
       const peerIds = await this.getRelatedPeerIds(att.userId);
@@ -1374,10 +1530,22 @@ export class RealtimeHubDO extends DurableObject<WorkerEnv> {
 
     if (type === 'typing:start' || type === 'typing:stop') {
       const peerUserId = typeof msg.peerUserId === 'string' ? msg.peerUserId.trim() : '';
-      if (!peerUserId || peerUserId === att.userId || !this.isUserOnline(peerUserId)) {
+      if (!peerUserId || peerUserId === att.userId) {
         return;
       }
       const isTyping = type === 'typing:start';
+      this.emitAndBroadcastActivity({
+        userId: att.userId,
+        numioNumber: att.numioNumber,
+        category: 'message',
+        source: 'ws',
+        level: 'info',
+        action: isTyping ? 'بدأ بالكتابة داخل محادثة' : 'توقف عن الكتابة',
+        actionEn: isTyping ? 'Started typing in a chat' : 'Stopped typing',
+      });
+      if (!this.isUserOnline(peerUserId)) {
+        return;
+      }
       const { allowed, bypass } = await this.evaluateTypingVisibility(
         att.userId,
         att.numioNumber,

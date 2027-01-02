@@ -276,11 +276,16 @@ export function AdminDashboard({
     void loadSupportSummary();
   }, [loadSupportSummary]);
 
-  const activitySeqRef = useRef(0);
-  const [latestActivityMessage, setLatestActivityMessage] = useState<{
-    seq: number;
-    msg: AdminActivityMessage;
-  } | null>(null);
+  const activityListenersRef = useRef<Set<(msg: AdminActivityMessage) => void>>(new Set());
+  const subscribeActivityMessage = useCallback(
+    (listener: (msg: AdminActivityMessage) => void) => {
+      activityListenersRef.current.add(listener);
+      return () => {
+        activityListenersRef.current.delete(listener);
+      };
+    },
+    []
+  );
 
   const { connected: adminWsConnected, sendEvent: sendAdminWsEvent } = useRealtime({
     token: authToken,
@@ -293,8 +298,13 @@ export function AdminDashboard({
       }
     },
     onAdminActivityMessage: (msg) => {
-      activitySeqRef.current += 1;
-      setLatestActivityMessage({ seq: activitySeqRef.current, msg });
+      for (const listener of Array.from(activityListenersRef.current)) {
+        try {
+          listener(msg);
+        } catch {
+          // Ignore broken subscriber
+        }
+      }
     },
   });
 
@@ -1884,7 +1894,7 @@ export function AdminDashboard({
               authToken={authToken}
               wsConnected={adminWsConnected}
               sendWsEvent={sendAdminWsEvent}
-              latestActivityMessage={latestActivityMessage}
+              subscribeActivityMessage={subscribeActivityMessage}
               onNotify={showToast}
             />
           )}

@@ -36,6 +36,13 @@ interface FeedViewProps {
   token: string;
   whoCanSeeFeed?: 'nobody' | 'contacts' | 'everyone';
   onNotify: (msg: string) => void;
+  onActivity?: (payload: {
+    category: 'feed' | 'media' | 'ui';
+    action: string;
+    actionEn: string;
+    detail?: string;
+    level?: 'info' | 'action' | 'warn';
+  }) => void;
 }
 
 const mediaBlobCache = new Map<string, string>();
@@ -174,7 +181,7 @@ function FeedMedia({
   );
 }
 
-export function FeedView({ token, whoCanSeeFeed = 'everyone', onNotify }: FeedViewProps) {
+export function FeedView({ token, whoCanSeeFeed = 'everyone', onNotify, onActivity }: FeedViewProps) {
   const { isEn, tx } = useLanguage();
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -196,6 +203,76 @@ export function FeedView({ token, whoCanSeeFeed = 'everyone', onNotify }: FeedVi
   const [sendingComment, setSendingComment] = useState<Record<string, boolean>>({});
   const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<{ url: string; alt: string } | null>(null);
+
+  const prevFeedUiRef = useRef({
+    searchOpen: false,
+    createOpen: false,
+    editing: false,
+    commentsPostId: null as string | null,
+    reactionPostId: null as string | null,
+    preview: false,
+  });
+  useEffect(() => {
+    const prev = prevFeedUiRef.current;
+    if (prev.searchOpen !== searchOpen) {
+      onActivity?.({
+        category: 'feed',
+        action: searchOpen ? 'فتح البحث في اليوميات' : 'إغلاق البحث في اليوميات',
+        actionEn: searchOpen ? 'Opened feed search' : 'Closed feed search',
+        level: 'info',
+      });
+    }
+    if (prev.createOpen !== createOpen) {
+      onActivity?.({
+        category: 'feed',
+        action: createOpen ? 'فتح نافذة إنشاء منشور جديد' : 'إغلاق نافذة إنشاء منشور',
+        actionEn: createOpen ? 'Opened create post modal' : 'Closed create post modal',
+        level: 'info',
+      });
+    }
+    const editing = Boolean(editingPost);
+    if (prev.editing !== editing) {
+      onActivity?.({
+        category: 'feed',
+        action: editing ? 'فتح تعديل منشور' : 'إغلاق تعديل منشور',
+        actionEn: editing ? 'Opened edit post modal' : 'Closed edit post modal',
+        level: 'info',
+      });
+    }
+    if (prev.commentsPostId !== openCommentsPostId) {
+      onActivity?.({
+        category: 'feed',
+        action: openCommentsPostId ? 'فتح تعليقات منشور' : 'إغلاق تعليقات منشور',
+        actionEn: openCommentsPostId ? 'Opened post comments' : 'Closed post comments',
+        level: 'info',
+      });
+    }
+    if (prev.reactionPostId !== reactionPickerPostId && reactionPickerPostId) {
+      onActivity?.({
+        category: 'feed',
+        action: 'فتح قائمة التفاعلات على منشور',
+        actionEn: 'Opened reaction picker',
+        level: 'info',
+      });
+    }
+    const hasPreview = Boolean(previewImage);
+    if (prev.preview !== hasPreview) {
+      onActivity?.({
+        category: 'media',
+        action: hasPreview ? 'معاينة صورة منشور في اليوميات' : 'إغلاق معاينة صورة',
+        actionEn: hasPreview ? 'Previewed feed image' : 'Closed image preview',
+        level: 'info',
+      });
+    }
+    prevFeedUiRef.current = {
+      searchOpen,
+      createOpen,
+      editing,
+      commentsPostId: openCommentsPostId,
+      reactionPostId: reactionPickerPostId,
+      preview: hasPreview,
+    };
+  }, [searchOpen, createOpen, editingPost, openCommentsPostId, reactionPickerPostId, previewImage, onActivity]);
 
   const loadPosts = useCallback(
     async (query?: string, silent = false) => {
